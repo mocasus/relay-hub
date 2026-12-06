@@ -1,16 +1,24 @@
 import { useState, type FormEvent } from 'react';
-import { Eye, Pause, Play, Plus, RefreshCw, Send, Trash2 } from 'lucide-react';
+import { Eye, KeyRound, Pause, Play, Plus, RefreshCw, Send, Trash2 } from 'lucide-react';
 import type { NormalizedPost, SourceRecord, SourceType } from '../../../src/shared/types';
 import { api, formatRelativeTime, formatTime } from '../api';
 import { Drawer } from './Drawer';
 
 interface SourcesTabProps {
   sources: SourceRecord[];
+  xConfigured: boolean;
+  onOpenSettings: () => void;
   onReload: () => void;
   onNotify: (msg: string, isError?: boolean) => void;
 }
 
-export function SourcesTab({ sources, onReload, onNotify }: SourcesTabProps) {
+export function SourcesTab({
+  sources,
+  xConfigured,
+  onOpenSettings,
+  onReload,
+  onNotify,
+}: SourcesTabProps) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [type, setType] = useState<SourceType>('x');
   const [username, setUsername] = useState('');
@@ -37,7 +45,7 @@ export function SourcesTab({ sources, onReload, onNotify }: SourcesTabProps) {
       setFeedUrl('');
       setName('');
       setDrawerOpen(false);
-      onNotify('Sumber berhasil ditambahkan. Baseline awal sedang diambil agar tidak mengirim post lama.');
+      onNotify('Sumber ditambahkan. Baseline awal diambil otomatis agar post lama tidak ikut terkirim.');
       onReload();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
@@ -50,7 +58,9 @@ export function SourcesTab({ sources, onReload, onNotify }: SourcesTabProps) {
     setBusyId(source.id);
     try {
       const { result } = await api.syncSource(source.id, forceEnqueueLatest);
-      if (result.seededNow) {
+      if (forceEnqueueLatest) {
+        onNotify(`${source.name}: postingan terbaru dimasukkan ke antrean kirim (${result.enqueuedCount} job).`);
+      } else if (result.seededNow) {
         onNotify(`${source.name}: baseline ${result.fetchedCount} post lama disimpan.`);
       } else {
         onNotify(
@@ -70,7 +80,11 @@ export function SourcesTab({ sources, onReload, onNotify }: SourcesTabProps) {
     try {
       const res = await api.testSource(source.id);
       setPreview({ sourceName: source.name, posts: res.posts });
-      onNotify(`Berhasil membaca ${res.totalFetched} post terbaru dari ${source.name}.`);
+      if (res.totalFetched === 0 && source.type === 'x' && !xConfigured) {
+        onNotify('0 post terbaca di Guest Mode. Pasang Cookie X di Settings agar timeline bisa dibaca.', true);
+      } else {
+        onNotify(`Berhasil membaca ${res.totalFetched} post terbaru dari ${source.name}.`);
+      }
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
@@ -104,76 +118,96 @@ export function SourcesTab({ sources, onReload, onNotify }: SourcesTabProps) {
     }
   }
 
+  const hasXSource = sources.some((s) => s.type === 'x');
+
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+    <div className="space-y-7">
+      <div className="flex flex-col gap-4 border-b border-white/[0.09] pb-5 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="font-mono text-[11px] font-medium uppercase tracking-[0.08em] text-[#525048]">
-            Pemantauan
-          </p>
-          <h2 className="mt-1 text-2xl font-bold tracking-tight text-[#161614]">Sources</h2>
-          <p className="mt-1 text-sm text-[#525048]">
+          <h2 className="font-display text-2xl font-bold tracking-[-0.03em] text-[#F1F3F5] sm:text-3xl">
+            Sources
+          </h2>
+          <p className="mt-1 text-sm text-[#9EA6B5]">
             Akun X (Twitter) dan RSS/Atom feed yang dipantau secara berkala.
           </p>
         </div>
 
-        <button type="button" onClick={() => setDrawerOpen(true)} className="btn-primary self-start sm:self-auto">
+        <button
+          type="button"
+          onClick={() => setDrawerOpen(true)}
+          className="btn-primary self-start sm:self-auto"
+        >
           <Plus className="h-4 w-4" />
           Tambah Sumber
         </button>
       </div>
 
-      {/* Sources List */}
+      {hasXSource && !xConfigured && (
+        <div className="flex flex-col gap-3 rounded-lg border border-[#E5A93C]/30 bg-[#E5A93C]/10 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-xs leading-relaxed text-[#E5A93C]">
+            Akun X masih dipantau pakai Guest Mode (sering dibatasi atau kosong). Pasang Cookie X 1x paste di Settings agar stabil.
+          </p>
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            className="btn-primary !min-h-8 shrink-0 !text-xs"
+          >
+            <KeyRound className="h-3.5 w-3.5" />
+            Pasang Cookie X
+          </button>
+        </div>
+      )}
+
       <section>
         <div className="mb-3 flex items-center justify-between">
-          <h3 className="text-sm font-semibold text-[#161614]">
-            Daftar Sumber ({sources.length})
+          <h3 className="text-sm font-semibold text-[#F1F3F5]">
+            Sumber Dipantau ({sources.length})
           </h3>
         </div>
 
         {sources.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-[#DCD7CA] bg-white px-6 py-12 text-center">
-            <p className="text-sm font-medium text-[#161614]">Belum ada sumber pantauan</p>
-            <p className="mx-auto mt-1 max-w-md text-xs text-[#525048]">
-              Tambahkan akun X atau RSS feed pertama kamu. Saat pertama kali dibuat, postingan lama otomatis ditandai seen agar saluran tidak terkena spam.
+          <div className="rounded-lg border border-dashed border-white/15 bg-[#12161D] px-6 py-12 text-center">
+            <p className="text-sm font-medium text-[#F1F3F5]">Belum ada sumber pantauan</p>
+            <p className="mx-auto mt-1 max-w-md text-xs text-[#9EA6B5]">
+              Klik "Tambah Sumber" untuk memantau akun X atau RSS feed. Postingan lama ditandai seen secara otomatis pada polling pertama.
             </p>
           </div>
         ) : (
-          <div className="panel-surface divide-y divide-[#DCD7CA] overflow-hidden">
+          <div className="deck-surface divide-y divide-white/[0.07] overflow-hidden">
             {sources.map((s) => (
               <div
                 key={s.id}
-                className="flex flex-col gap-3 px-4 py-4 transition-colors hover:bg-[#FAF9F5] lg:flex-row lg:items-center lg:justify-between"
+                className="flex flex-col gap-3 px-4 py-4 transition-colors hover:bg-white/[0.02] lg:flex-row lg:items-center lg:justify-between"
               >
                 <div className="min-w-0 space-y-1.5">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="rounded-md border border-[#DCD7CA] bg-[#F7F5F0] px-2 py-0.5 font-mono text-[11px] font-medium uppercase text-[#525048]">
+                    <span className="rounded border border-white/10 bg-[#0E1116] px-2 py-0.5 font-mono text-[11px] uppercase text-[#9EA6B5]">
                       {s.type}
                     </span>
-                    <span className="font-semibold text-[#161614]">{s.name}</span>
+                    <span className="font-semibold text-[#F1F3F5]">{s.name}</span>
                     <span
-                      className={`rounded-md px-2 py-0.5 text-[11px] font-medium ${
+                      className={`rounded px-2 py-0.5 text-[11px] font-medium ${
                         s.enabled
-                          ? 'bg-[#DCFCE7] text-[#166534]'
-                          : 'bg-[#E8E4DA] text-[#525048]'
+                          ? 'bg-[#34D399]/12 text-[#34D399]'
+                          : 'bg-white/[0.07] text-[#9EA6B5]'
                       }`}
                     >
                       {s.enabled ? 'Aktif' : 'Jeda'}
                     </span>
                     {!s.seeded && (
-                      <span className="rounded-md bg-[#FEF3C7] px-2 py-0.5 text-[11px] font-medium text-[#92400E]">
+                      <span className="rounded bg-[#E5A93C]/15 px-2 py-0.5 text-[11px] font-medium text-[#E5A93C]">
                         Menunggu baseline
                       </span>
                     )}
                   </div>
-                  <div className="flex flex-wrap gap-x-4 gap-y-1 font-mono text-xs tabular-nums text-[#525048]">
+                  <div className="flex flex-wrap gap-x-4 gap-y-1 font-mono text-xs tabular-nums text-[#9EA6B5]">
                     <span>Interval {s.pollIntervalSec}d</span>
                     <span title={formatTime(s.lastPolledAt)}>
-                      Terakhir cek: {formatRelativeTime(s.lastPolledAt)}
+                      Cek terakhir: {formatRelativeTime(s.lastPolledAt)}
                     </span>
                   </div>
                   {s.lastError && (
-                    <p className="text-xs text-[#B91C1C]">Error terakhir: {s.lastError}</p>
+                    <p className="text-xs text-[#F98383]">Error: {s.lastError}</p>
                   )}
                 </div>
 
@@ -201,9 +235,9 @@ export function SourcesTab({ sources, onReload, onNotify }: SourcesTabProps) {
                     disabled={busyId === s.id}
                     onClick={() => void handleSync(s, true)}
                     className="btn-secondary !min-h-9 !px-3 !text-xs"
-                    title="Paksa kirim 1 postingan terbaru dari akun ini ke semua route aktif"
+                    title="Kirim paksa 1 postingan terbaru ke semua route aktif"
                   >
-                    <Send className="h-3.5 w-3.5" />
+                    <Send className="h-3.5 w-3.5 text-[#E5A93C]" />
                     Kirim Terbaru
                   </button>
                   <button
@@ -231,16 +265,15 @@ export function SourcesTab({ sources, onReload, onNotify }: SourcesTabProps) {
         )}
       </section>
 
-      {/* Add Source Drawer */}
       <Drawer
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
         title="Tambah Sumber Pantauan"
-        subtitle="Postingan baru dari sumber ini akan diteruskan lewat aturan di tab Routes."
+        subtitle="Postingan baru dari sumber ini akan diproses oleh aturan di menu Routes."
       >
         <form onSubmit={handleAdd} className="space-y-5">
           <div>
-            <p className="mb-2 text-xs font-medium text-[#525048]">Platform Sumber</p>
+            <p className="mb-2 text-xs font-medium text-[#9EA6B5]">Platform Sumber</p>
             <div className="segmented-track w-full">
               <button
                 type="button"
@@ -263,8 +296,8 @@ export function SourcesTab({ sources, onReload, onNotify }: SourcesTabProps) {
 
           {type === 'x' ? (
             <div>
-              <label htmlFor="source-x-user" className="mb-1.5 block text-xs font-medium text-[#525048]">
-                Username X
+              <label htmlFor="source-x-user" className="mb-1.5 block text-xs font-medium text-[#9EA6B5]">
+                Username atau URL profil X
               </label>
               <input
                 id="source-x-user"
@@ -272,13 +305,13 @@ export function SourcesTab({ sources, onReload, onNotify }: SourcesTabProps) {
                 required
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                placeholder="@infoteknologi atau https://x.com/..."
+                placeholder="@kulinersemarang atau https://x.com/..."
                 className="field-input font-mono text-xs"
               />
             </div>
           ) : (
             <div>
-              <label htmlFor="source-rss-url" className="mb-1.5 block text-xs font-medium text-[#525048]">
+              <label htmlFor="source-rss-url" className="mb-1.5 block text-xs font-medium text-[#9EA6B5]">
                 URL RSS / Atom Feed
               </label>
               <input
@@ -294,7 +327,7 @@ export function SourcesTab({ sources, onReload, onNotify }: SourcesTabProps) {
           )}
 
           <div>
-            <label htmlFor="source-label" className="mb-1.5 block text-xs font-medium text-[#525048]">
+            <label htmlFor="source-label" className="mb-1.5 block text-xs font-medium text-[#9EA6B5]">
               Label Tampilan (Opsional)
             </label>
             <input
@@ -308,7 +341,7 @@ export function SourcesTab({ sources, onReload, onNotify }: SourcesTabProps) {
           </div>
 
           <div>
-            <label htmlFor="source-interval" className="mb-1.5 block text-xs font-medium text-[#525048]">
+            <label htmlFor="source-interval" className="mb-1.5 block text-xs font-medium text-[#9EA6B5]">
               Interval Cek (detik)
             </label>
             <input
@@ -320,12 +353,12 @@ export function SourcesTab({ sources, onReload, onNotify }: SourcesTabProps) {
               onChange={(e) => setPollIntervalSec(Number(e.target.value))}
               className="field-input font-mono tabular-nums"
             />
-            <p className="mt-1 text-[11px] text-[#525048]">
-              Minimal 30 detik. Untuk akun X, 90–180 detik disarankan agar aman dari rate-limit.
+            <p className="mt-1 text-[11px] text-[#9EA6B5]">
+              Minimal 30 detik. Untuk akun X, 90–180 detik aman dari rate-limit.
             </p>
           </div>
 
-          <div className="flex justify-end gap-2 border-t border-[#DCD7CA] pt-4">
+          <div className="flex justify-end gap-2 border-t border-white/[0.09] pt-4">
             <button type="button" onClick={() => setDrawerOpen(false)} className="btn-secondary">
               Batal
             </button>
@@ -337,36 +370,36 @@ export function SourcesTab({ sources, onReload, onNotify }: SourcesTabProps) {
         </form>
       </Drawer>
 
-      {/* Post Preview Drawer */}
       <Drawer
         open={Boolean(preview)}
         onClose={() => setPreview(null)}
         title={preview ? `Pratinjau: ${preview.sourceName}` : 'Pratinjau Post'}
-        subtitle="5 postingan terbaru yang berhasil diambil dari sumber."
+        subtitle="5 postingan terbaru yang berhasil dibaca dari sumber."
       >
         {!preview || preview.posts.length === 0 ? (
-          <p className="py-6 text-center text-sm text-[#525048]">Tidak ada postingan yang dikembalikan.</p>
+          <p className="py-6 text-center text-sm text-[#9EA6B5]">
+            Tidak ada postingan yang dikembalikan.
+          </p>
         ) : (
           <div className="space-y-3">
             {preview.posts.map((p) => (
-              <article key={p.externalId} className="panel-surface p-3.5 text-sm">
-                <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-[#525048]">
-                  <span className="font-semibold text-[#161614]">@{p.authorHandle}</span>
-                  <span>·</span>
+              <article key={p.externalId} className="deck-surface p-3.5 text-sm">
+                <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-[#9EA6B5]">
+                  <span className="font-semibold text-[#F1F3F5]">@{p.authorHandle}</span>
                   <span className="tabular-nums">{formatTime(p.publishedAt)}</span>
                   {p.media.length > 0 && (
-                    <span className="rounded bg-[#E8E4DA] px-1.5 py-0.5 text-[#161614]">
+                    <span className="rounded bg-white/[0.08] px-1.5 py-0.5 text-[#F1F3F5]">
                       {p.media.map((m) => m.type).join(', ')}
                     </span>
                   )}
                   {p.metadata.isReply && (
-                    <span className="rounded bg-[#FEF3C7] px-1.5 py-0.5 text-[#92400E]">reply</span>
+                    <span className="rounded bg-[#E5A93C]/15 px-1.5 py-0.5 text-[#E5A93C]">reply</span>
                   )}
                   {p.metadata.isRepost && (
-                    <span className="rounded bg-[#FEF3C7] px-1.5 py-0.5 text-[#92400E]">repost</span>
+                    <span className="rounded bg-[#E5A93C]/15 px-1.5 py-0.5 text-[#E5A93C]">repost</span>
                   )}
                 </div>
-                <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-[#161614]">
+                <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-[#F1F3F5]">
                   {p.text || '(hanya media)'}
                 </p>
                 {p.url && (
@@ -374,7 +407,7 @@ export function SourcesTab({ sources, onReload, onNotify }: SourcesTabProps) {
                     href={p.url}
                     target="_blank"
                     rel="noreferrer"
-                    className="mt-2 inline-block break-all font-mono text-[11px] text-[#525048] underline hover:text-[#161614]"
+                    className="mt-2 inline-block break-all font-mono text-[11px] text-[#9EA6B5] underline underline-offset-2 hover:text-[#F1F3F5]"
                   >
                     {p.url}
                   </a>

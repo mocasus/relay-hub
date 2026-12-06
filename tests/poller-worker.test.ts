@@ -139,4 +139,36 @@ describe('Poller baseline seeding, deduplication, and worker delivery', () => {
 
     db.close();
   });
+
+  it('forceEnqueueLatest enqueues the latest already-seen post after baseline seeding', async () => {
+    const db = createDatabase(':memory:');
+    const repo = new RelayRepository(db);
+
+    const source = repo.createSource({ type: 'x', name: '@demo', config: { username: 'demo' } });
+    const dest = repo.createDestination({
+      type: 'whatsapp-channel',
+      name: 'Saluran Force',
+      config: { channelJid: '120363000002@newsletter' },
+    });
+    repo.createRoute({ sourceId: source.id, destinationId: dest.id, autoPublish: true });
+
+    const feed: NormalizedPost[] = [makePost('301', 'Older post'), makePost('302', 'Latest post')];
+    const mockAdapter: SourceAdapter = {
+      type: 'x',
+      label: 'Mock X',
+      validateConfig: () => {},
+      fetchLatest: async () => feed,
+    };
+
+    const poller = new SourcePoller(repo, () => mockAdapter);
+    await poller.pollSource(source.id);
+    expect(repo.listDeliveries()).toHaveLength(0);
+
+    const forced = await poller.pollSource(source.id, { forceEnqueueLatest: true });
+    expect(forced.enqueuedCount).toBe(1);
+    expect(repo.listDeliveries()).toHaveLength(1);
+    expect(repo.listDeliveries()[0].renderedText).toContain('Latest post');
+
+    db.close();
+  });
 });

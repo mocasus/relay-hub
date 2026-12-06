@@ -118,9 +118,9 @@ export const api = {
     }),
 
   getSettings: () => apiRequest<{ settings: AppSettings }>('/api/settings'),
-  updateSettings: (patch: Partial<AppSettings>) =>
+  updateSettings: (patch: Partial<AppSettings> & { xRawCookie?: string }) =>
     apiRequest<{ settings: AppSettings }>('/api/settings', { method: 'PUT', body: JSON.stringify(patch) }),
-  testXConnection: (payload?: { xAuthToken?: string; xCt0?: string }) =>
+  testXConnection: (payload?: { xAuthToken?: string; xCt0?: string; xRawCookie?: string }) =>
     apiRequest<{ ok: boolean; mode: string; detail: string }>('/api/settings/test-x', {
       method: 'POST',
       body: JSON.stringify(payload ?? {}),

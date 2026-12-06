@@ -81,18 +81,21 @@ export function QrModal({ open, onClose, onConnected }: QrModalProps) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-labelledby="qr-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
-      <div className="w-full max-w-md rounded-xl border border-[#DDD9CE] bg-white p-6">
-        <div className="flex items-start justify-between gap-4 border-b border-[#DDD9CE] pb-4">
+      <div className="w-full max-w-md rounded-xl border border-white/15 bg-[#161B23] p-6 shadow-2xl">
+        <div className="flex items-start justify-between gap-4 border-b border-white/[0.09] pb-4">
           <div>
-            <h2 id="qr-modal-title" className="text-lg font-semibold text-[#171715]">
-              Hubungkan WhatsApp
+            <h2 id="qr-modal-title" className="text-lg font-semibold text-[#F1F3F5]">
+              Tautkan WhatsApp
             </h2>
-            <p className="mt-1 text-sm text-[#57554E]">
+            <p className="mt-1 text-xs text-[#9EA6B5]">
               Buka WhatsApp di HP → Perangkat Tertaut → Tautkan Perangkat.
             </p>
           </div>
@@ -108,36 +111,38 @@ export function QrModal({ open, onClose, onConnected }: QrModalProps) {
 
         <div className="mt-5 flex flex-col items-center">
           {qrUrl ? (
-            <img
-              src={qrUrl}
-              alt="QR Code untuk menautkan WhatsApp"
-              width={256}
-              height={256}
-              className="h-64 w-64 rounded-lg border border-[#DDD9CE] bg-white p-2"
-            />
+            <div className="rounded-xl bg-white p-3 shadow-lg">
+              <img
+                src={qrUrl}
+                alt="QR Code untuk menautkan WhatsApp"
+                width={248}
+                height={248}
+                className="h-[248px] w-[248px] rounded-md"
+              />
+            </div>
           ) : (
-            <div className="flex h-64 w-64 flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-[#DDD9CE] bg-[#F6F5F1] px-4 text-center">
+            <div className="flex h-64 w-64 flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-white/15 bg-[#0E1116] px-5 text-center">
               {loading ? (
-                <RefreshCw className="h-6 w-6 spin-safe text-[#57554E]" />
+                <RefreshCw className="h-6 w-6 spin-safe text-[#E5A93C]" />
               ) : (
-                <QrCode className="h-8 w-8 text-[#57554E]" />
+                <QrCode className="h-8 w-8 text-[#9EA6B5]" />
               )}
-              <p className="text-sm text-[#57554E]">
-                {status?.detail || 'Meminta QR Code dari driver WhatsApp...'}
+              <p className="text-xs leading-relaxed text-[#9EA6B5]">
+                {status?.detail || 'Meminta QR Code dari WhatsApp...'}
               </p>
             </div>
           )}
 
           {error && (
-            <p className="mt-4 w-full rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-xs text-[#B91C1C]">
+            <p className="mt-4 w-full rounded-lg border border-[#F98383]/30 bg-[#F98383]/10 px-3 py-2 text-xs text-[#F98383]">
               {error}
             </p>
           )}
 
-          <p className="mt-4 text-center text-xs leading-relaxed text-[#525048]">
-            Perangkat akan tersimpan di HP sebagai{' '}
-            <strong className="font-mono text-[#161614]">Relayhub mocasus</strong>. Pastikan nomor WA adalah{' '}
-            <strong>Owner atau Admin</strong> Saluran WA tujuan.
+          <p className="mt-4 text-center text-xs leading-relaxed text-[#9EA6B5]">
+            Tersimpan di HP sebagai{' '}
+            <strong className="font-mono text-[#F1F3F5]">Relayhub mocasus</strong>. Gunakan nomor yang menjadi{' '}
+            <strong className="text-[#F1F3F5]">Owner atau Admin</strong> Saluran WA tujuan.
           </p>
         </div>
       </div>

@@ -165,6 +165,10 @@ export interface WhatsAppChannelInfo {
 
 export interface OverviewResponse {
   whatsapp: WhatsAppSessionStatus;
+  xAuth: {
+    configured: boolean;
+    mode: 'cookie' | 'guest';
+  };
   counts: {
     sources: number;
     activeSources: number;

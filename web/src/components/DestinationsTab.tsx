@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Check, Link2, Plus, QrCode, RefreshCw, Send, Trash2 } from 'lucide-react';
 import type {
   DestinationRecord,
@@ -39,38 +39,56 @@ export function DestinationsTab({
   const [submitting, setSubmitting] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
 
+  const isWaConnected = whatsappStatus?.status === 'CONNECTED';
+
   const savedChannelJids = new Set(
     destinations
       .filter((d) => d.type === 'whatsapp-channel')
       .map((d) => String((d.config as { channelJid?: string }).channelJid ?? '').trim())
   );
 
-  async function handleDiscoverChannels() {
-    if (whatsappStatus && whatsappStatus.status !== 'CONNECTED') {
-      onNotify('WhatsApp belum terhubung. Scan QR terlebih dahulu agar daftar saluran bisa diambil.', true);
-      onOpenQr();
-      return;
-    }
-
-    setDiscovering(true);
-    try {
-      const res = await api.listWhatsAppChannels();
-      setDiscoveredChannels(res.channels);
-      setHasDiscovered(true);
-      if (res.channels.length === 0) {
-        onNotify(
-          'Tidak ditemukan saluran berstatus Owner/Admin di akun ini. Kamu tetap bisa tempel link undangan saluran lewat tombol "Tambah Tujuan".',
-          true
-        );
-      } else {
-        onNotify(`Ditemukan ${res.channels.length} Saluran WhatsApp yang kamu kelola.`);
+  const discoverChannels = useCallback(
+    async (silentIfEmpty = false) => {
+      if (!isWaConnected) {
+        if (!silentIfEmpty) {
+          onNotify('Hubungkan WhatsApp lewat Scan QR terlebih dahulu.', true);
+          onOpenQr();
+        }
+        return;
       }
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : String(err), true);
-    } finally {
-      setDiscovering(false);
+
+      setDiscovering(true);
+      try {
+        const res = await api.listWhatsAppChannels();
+        setDiscoveredChannels(res.channels);
+        setHasDiscovered(true);
+        if (!silentIfEmpty) {
+          if (res.channels.length === 0) {
+            onNotify(
+              'Belum ditemukan saluran berstatus Owner/Admin otomatis. Tempel link undangan saluran lewat tombol "Tambah Tujuan".',
+              true
+            );
+          } else {
+            onNotify(`Ditemukan ${res.channels.length} Saluran WhatsApp yang kamu kelola.`);
+          }
+        }
+      } catch (err) {
+        if (!silentIfEmpty) {
+          onNotify(err instanceof Error ? err.message : String(err), true);
+        }
+      } finally {
+        setDiscovering(false);
+      }
+    },
+    [isWaConnected, onNotify, onOpenQr]
+  );
+
+  // Auto-discover owned channels once when WhatsApp is connected
+  useEffect(() => {
+    if (isWaConnected && !hasDiscovered) {
+      void discoverChannels(true);
     }
-  }
+  }, [isWaConnected, hasDiscovered, discoverChannels]);
 
   async function handleQuickAddChannel(ch: WhatsAppChannelInfo) {
     setBusyId(ch.id);
@@ -91,7 +109,7 @@ export function DestinationsTab({
 
   async function handleResolveChannelLink() {
     if (!channelJid.trim()) {
-      onNotify('Masukkan link undangan saluran atau JID @newsletter terlebih dahulu.', true);
+      onNotify('Masukkan link undangan saluran atau JID @newsletter dulu.', true);
       return;
     }
     setResolving(true);
@@ -99,7 +117,7 @@ export function DestinationsTab({
       const { channel } = await api.resolveWhatsAppChannel(channelJid.trim());
       setChannelJid(channel.id);
       if (!name.trim()) setName(channel.name);
-      onNotify(`Saluran terverifikasi: "${channel.name}" (${channel.id}).`);
+      onNotify(`Saluran ditemukan: "${channel.name}" (${channel.id}).`);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
@@ -125,7 +143,7 @@ export function DestinationsTab({
       setChatId('');
       setWebhookUrl('');
       setDrawerOpen(false);
-      onNotify('Tujuan publikasi berhasil disimpan.');
+      onNotify('Tujuan publikasi disimpan.');
       onReload();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
@@ -161,28 +179,26 @@ export function DestinationsTab({
   }
 
   return (
-    <div className="space-y-6">
-      {/* Header Bar */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+    <div className="space-y-7">
+      <div className="flex flex-col gap-4 border-b border-white/[0.09] pb-5 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="font-mono text-[11px] font-medium uppercase tracking-[0.08em] text-[#525048]">
-            Publikasi
-          </p>
-          <h2 className="mt-1 text-2xl font-bold tracking-tight text-[#161614]">Destinations</h2>
-          <p className="mt-1 text-sm text-[#525048]">
-            Saluran WhatsApp (<code className="font-mono text-xs">@newsletter</code>), Telegram Channel, dan Discord Webhook.
+          <h2 className="font-display text-2xl font-bold tracking-[-0.03em] text-[#F1F3F5] sm:text-3xl">
+            Destinations
+          </h2>
+          <p className="mt-1 text-sm text-[#9EA6B5]">
+            Kelola Saluran WhatsApp (<code className="font-mono text-xs">@newsletter</code>), Telegram Channel, dan Discord Webhook.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => void handleDiscoverChannels()}
+            onClick={() => void discoverChannels(false)}
             disabled={discovering}
             className="btn-secondary"
           >
             <RefreshCw className={`h-4 w-4 ${discovering ? 'spin-safe' : ''}`} />
-            {discovering ? 'Memindai Saluran...' : 'Ambil Saluran WA Saya'}
+            {discovering ? 'Memindai...' : 'Pindai Saluran WA'}
           </button>
           <button type="button" onClick={() => setDrawerOpen(true)} className="btn-primary">
             <Plus className="h-4 w-4" />
@@ -191,62 +207,62 @@ export function DestinationsTab({
         </div>
       </div>
 
-      {/* WhatsApp Not Connected Hint */}
-      {whatsappStatus && whatsappStatus.status !== 'CONNECTED' && (
-        <div className="flex flex-col gap-3 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
-          <p className="text-xs text-[#92400E]">
-            WhatsApp belum terhubung ({whatsappStatus.status}). Tautkan dulu agar bisa ambil daftar Saluran WA otomatis atau mengirim pesan.
+      {!isWaConnected && whatsappStatus && (
+        <div className="flex flex-col gap-3 rounded-lg border border-[#E5A93C]/30 bg-[#E5A93C]/10 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-xs text-[#E5A93C]">
+            WhatsApp belum terhubung ({whatsappStatus.status}). Tautkan dulu untuk memindai daftar saluran otomatis.
           </p>
-          <button type="button" onClick={onOpenQr} className="btn-secondary !min-h-8 shrink-0 !text-xs">
+          <button type="button" onClick={onOpenQr} className="btn-primary !min-h-8 shrink-0 !text-xs">
             <QrCode className="h-3.5 w-3.5" />
-            Scan QR Sekarang
+            Scan QR
           </button>
         </div>
       )}
 
-      {/* Auto-Discovered WhatsApp Channels Panel */}
-      {hasDiscovered && discoveredChannels.length > 0 && (
-        <section className="panel-surface overflow-hidden">
-          <div className="flex items-center justify-between border-b border-[#DCD7CA] bg-[#FAF9F5] px-4 py-3">
+      {/* Auto-Discovered Owned/Admin Channels */}
+      {discoveredChannels.length > 0 && (
+        <section className="deck-surface overflow-hidden">
+          <div className="flex items-center justify-between border-b border-white/[0.08] bg-[#12161D] px-4 py-3">
             <div>
-              <h3 className="text-sm font-semibold text-[#161614]">
-                Saluran WhatsApp yang Kamu Kelola ({discoveredChannels.length})
+              <h3 className="text-sm font-semibold text-[#F1F3F5]">
+                Saluran WA Terdeteksi ({discoveredChannels.length})
               </h3>
-              <p className="text-xs text-[#525048]">
-                Klik Tambahkan untuk langsung menyimpan ke daftar tujuan tanpa salin JID manual.
+              <p className="text-xs text-[#9EA6B5]">
+                Saluran yang dikelola akun WhatsApp aktif — klik Tambahkan untuk 1-klik simpan.
               </p>
             </div>
           </div>
-          <div className="divide-y divide-[#DCD7CA]">
+
+          <div className="divide-y divide-white/[0.07]">
             {discoveredChannels.map((ch) => {
               const alreadyAdded = savedChannelJids.has(ch.id);
               return (
                 <div
                   key={ch.id}
-                  className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between"
+                  className="flex flex-col gap-3 px-4 py-3.5 transition-colors hover:bg-white/[0.02] sm:flex-row sm:items-center sm:justify-between"
                 >
                   <div className="min-w-0 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-semibold text-[#161614]">{ch.name}</span>
+                      <span className="font-semibold text-[#F1F3F5]">{ch.name}</span>
                       {ch.role && (
-                        <span className="rounded-md border border-[#BBF7D0] bg-[#DCFCE7] px-2 py-0.5 font-mono text-[11px] font-medium text-[#166534]">
+                        <span className="rounded border border-[#34D399]/30 bg-[#34D399]/10 px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#34D399]">
                           {ch.role}
                         </span>
                       )}
                       {typeof ch.subscribersCount === 'number' && (
-                        <span className="font-mono text-xs tabular-nums text-[#525048]">
+                        <span className="font-mono text-xs tabular-nums text-[#9EA6B5]">
                           {ch.subscribersCount.toLocaleString('id-ID')} pengikut
                         </span>
                       )}
                     </div>
-                    <p className="truncate font-mono text-xs text-[#525048]">{ch.id}</p>
+                    <p className="truncate font-mono text-xs text-[#9EA6B5]">{ch.id}</p>
                   </div>
 
                   <div className="shrink-0">
                     {alreadyAdded ? (
-                      <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#DCD7CA] bg-[#F7F5F0] px-3 py-1.5 text-xs font-medium text-[#525048]">
-                        <Check className="h-3.5 w-3.5 text-[#15803D]" />
-                        Sudah Ditambahkan
+                      <span className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-[#0E1116] px-3 py-1.5 text-xs font-medium text-[#34D399]">
+                        <Check className="h-3.5 w-3.5" />
+                        Tersimpan
                       </span>
                     ) : (
                       <button
@@ -267,23 +283,23 @@ export function DestinationsTab({
         </section>
       )}
 
-      {/* Saved Destinations List */}
+      {/* Saved Destinations */}
       <section>
         <div className="mb-3 flex items-center justify-between">
-          <h3 className="text-sm font-semibold text-[#161614]">
-            Daftar Tujuan Tersimpan ({destinations.length})
+          <h3 className="text-sm font-semibold text-[#F1F3F5]">
+            Tujuan Tersimpan ({destinations.length})
           </h3>
         </div>
 
         {destinations.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-[#DCD7CA] bg-white px-6 py-12 text-center">
-            <p className="text-sm font-medium text-[#161614]">Belum ada tujuan publikasi</p>
-            <p className="mx-auto mt-1 max-w-md text-xs text-[#525048]">
-              Klik "Ambil Saluran WA Saya" untuk mendeteksi otomatis saluran tempat kamu jadi Owner/Admin, atau tambah manual lewat tombol "Tambah Tujuan".
+          <div className="rounded-lg border border-dashed border-white/15 bg-[#12161D] px-6 py-12 text-center">
+            <p className="text-sm font-medium text-[#F1F3F5]">Belum ada tujuan tersimpan</p>
+            <p className="mx-auto mt-1 max-w-md text-xs text-[#9EA6B5]">
+              Pilih saluran dari daftar terdeteksi di atas, atau klik "Tambah Tujuan" untuk menempel link undangan saluran WA, bot Telegram, atau Discord Webhook.
             </p>
           </div>
         ) : (
-          <div className="panel-surface divide-y divide-[#DCD7CA] overflow-hidden">
+          <div className="deck-surface divide-y divide-white/[0.07] overflow-hidden">
             {destinations.map((d) => {
               const targetSummary =
                 d.type === 'whatsapp-channel'
@@ -294,7 +310,7 @@ export function DestinationsTab({
 
               const typeLabel =
                 d.type === 'whatsapp-channel'
-                  ? 'WhatsApp Channel'
+                  ? 'WhatsApp'
                   : d.type === 'telegram'
                     ? 'Telegram'
                     : 'Discord';
@@ -302,16 +318,16 @@ export function DestinationsTab({
               return (
                 <div
                   key={d.id}
-                  className="flex flex-col gap-3 px-4 py-4 transition-colors hover:bg-[#FAF9F5] sm:flex-row sm:items-center sm:justify-between"
+                  className="flex flex-col gap-3 px-4 py-4 transition-colors hover:bg-white/[0.02] sm:flex-row sm:items-center sm:justify-between"
                 >
                   <div className="min-w-0 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded-md border border-[#DCD7CA] bg-[#F7F5F0] px-2 py-0.5 font-mono text-[11px] font-medium text-[#525048]">
+                      <span className="rounded border border-white/10 bg-[#0E1116] px-2 py-0.5 font-mono text-[11px] text-[#9EA6B5]">
                         {typeLabel}
                       </span>
-                      <span className="font-semibold text-[#161614]">{d.name}</span>
+                      <span className="font-semibold text-[#F1F3F5]">{d.name}</span>
                     </div>
-                    <p className="truncate font-mono text-xs text-[#525048]">{targetSummary}</p>
+                    <p className="truncate font-mono text-xs text-[#9EA6B5]">{targetSummary}</p>
                   </div>
 
                   <div className="flex items-center gap-2">
@@ -341,16 +357,15 @@ export function DestinationsTab({
         )}
       </section>
 
-      {/* Slide-Over Add Destination Drawer */}
       <Drawer
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
         title="Tambah Tujuan Publikasi"
-        subtitle="Pilih platform lalu isi target saluran atau webhook."
+        subtitle="Pilih platform lalu masukkan link saluran atau webhook."
       >
         <form onSubmit={handleAdd} className="space-y-5">
           <div>
-            <p className="mb-2 text-xs font-medium text-[#525048]">Platform Tujuan</p>
+            <p className="mb-2 text-xs font-medium text-[#9EA6B5]">Platform Tujuan</p>
             <div className="segmented-track w-full">
               <button
                 type="button"
@@ -381,7 +396,7 @@ export function DestinationsTab({
 
           {type === 'whatsapp-channel' && (
             <div className="space-y-2">
-              <label htmlFor="dest-wa-jid" className="block text-xs font-medium text-[#525048]">
+              <label htmlFor="dest-wa-jid" className="block text-xs font-medium text-[#9EA6B5]">
                 Link Undangan Saluran atau JID <code className="font-mono">@newsletter</code>
               </label>
               <div className="flex gap-2">
@@ -404,14 +419,14 @@ export function DestinationsTab({
                   {resolving ? 'Cek...' : 'Cek Link'}
                 </button>
               </div>
-              <p className="text-[11px] text-[#525048]">
-                Klik "Cek Link" untuk otomatis mengubah link undangan menjadi JID <code className="font-mono">@newsletter</code> dan mengisi nama saluran.
+              <p className="text-[11px] text-[#9EA6B5]">
+                Tempel link saluran lalu klik "Cek Link" untuk mengisi JID dan nama saluran secara otomatis.
               </p>
             </div>
           )}
 
           <div>
-            <label htmlFor="dest-name" className="mb-1.5 block text-xs font-medium text-[#525048]">
+            <label htmlFor="dest-name" className="mb-1.5 block text-xs font-medium text-[#9EA6B5]">
               Nama Tujuan
             </label>
             <input
@@ -428,7 +443,7 @@ export function DestinationsTab({
           {type === 'telegram' && (
             <>
               <div>
-                <label htmlFor="dest-tg-token" className="mb-1.5 block text-xs font-medium text-[#525048]">
+                <label htmlFor="dest-tg-token" className="mb-1.5 block text-xs font-medium text-[#9EA6B5]">
                   Telegram Bot Token
                 </label>
                 <input
@@ -442,7 +457,7 @@ export function DestinationsTab({
                 />
               </div>
               <div>
-                <label htmlFor="dest-tg-chat" className="mb-1.5 block text-xs font-medium text-[#525048]">
+                <label htmlFor="dest-tg-chat" className="mb-1.5 block text-xs font-medium text-[#9EA6B5]">
                   Channel / Chat ID
                 </label>
                 <input
@@ -460,7 +475,7 @@ export function DestinationsTab({
 
           {type === 'discord' && (
             <div>
-              <label htmlFor="dest-dc-url" className="mb-1.5 block text-xs font-medium text-[#525048]">
+              <label htmlFor="dest-dc-url" className="mb-1.5 block text-xs font-medium text-[#9EA6B5]">
                 Discord Webhook URL
               </label>
               <input
@@ -475,7 +490,7 @@ export function DestinationsTab({
             </div>
           )}
 
-          <div className="flex justify-end gap-2 border-t border-[#DCD7CA] pt-4">
+          <div className="flex justify-end gap-2 border-t border-white/[0.09] pt-4">
             <button type="button" onClick={() => setDrawerOpen(false)} className="btn-secondary">
               Batal
             </button>

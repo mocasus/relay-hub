@@ -447,12 +447,24 @@ export class RelayRepository {
     status: 'PENDING' | 'DRAFT' | 'SKIPPED';
     renderedText: string;
     lastError?: string | null;
+    forceReset?: boolean;
   }): DeliveryRecord | null {
     const existing = this.db
       .prepare('SELECT id FROM deliveries WHERE route_id = ? AND item_id = ?')
       .get(input.routeId, input.itemId) as { id: string } | undefined;
 
-    if (existing) return null;
+    if (existing) {
+      if (!input.forceReset) return null;
+      this.db
+        .prepare(
+          `UPDATE deliveries
+           SET status = ?, attempts = 0, rendered_text = ?, last_error = ?,
+               next_attempt_at = datetime('now'), updated_at = datetime('now')
+           WHERE id = ?`
+        )
+        .run(input.status, input.renderedText, input.lastError ?? null, existing.id);
+      return this.getDelivery(existing.id);
+    }
 
     const id = crypto.randomUUID();
     this.db

@@ -6,6 +6,7 @@ import {
 } from '../src/server/adapters/sources/x-rettiwt.js';
 import { parseRssFeedXml } from '../src/server/adapters/sources/rss.js';
 import { WahaClient } from '../src/server/adapters/destinations/whatsapp-waha.js';
+import { parseXCookieInput } from '../src/shared/x-cookie.js';
 
 describe('Source & Destination adapters', () => {
   it('cleans X usernames and encodes cookie API key', () => {
@@ -100,5 +101,32 @@ describe('Source & Destination adapters', () => {
 
     expect(calls[2].url).toBe('http://waha.local:3000/api/sendVideo');
     expect((calls[2].body.file as { url: string }).url).toBe('https://video.twimg.com/1.mp4');
+  });
+
+  it('parses X cookies from JSON, cURL, raw header, and Base64 formats', () => {
+    const jsonInput = JSON.stringify([
+      { name: 'guest_id', value: 'v1%3A123' },
+      { name: 'auth_token', value: 'token_abc1234567890' },
+      { name: 'ct0', value: 'csrf_xyz0987654321' },
+    ]);
+    expect(parseXCookieInput(jsonInput)).toEqual({
+      authToken: 'token_abc1234567890',
+      ct0: 'csrf_xyz0987654321',
+      format: 'json',
+    });
+
+    const curlInput = `curl 'https://x.com/home' -H 'cookie: lang=en; auth_token=token_curl12345; ct0=csrf_curl67890;'`;
+    expect(parseXCookieInput(curlInput)).toEqual({
+      authToken: 'token_curl12345',
+      ct0: 'csrf_curl67890',
+      format: 'curl',
+    });
+
+    const b64 = Buffer.from('auth_token=token_b64123456; ct0=csrf_b64654321;', 'utf8').toString('base64');
+    expect(parseXCookieInput(b64)).toEqual({
+      authToken: 'token_b64123456',
+      ct0: 'csrf_b64654321',
+      format: 'base64',
+    });
   });
 });

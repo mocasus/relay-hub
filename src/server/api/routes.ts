@@ -2,6 +2,7 @@ import express, { type Request, type Response } from 'express';
 import { Rettiwt } from 'rettiwt-api';
 import { z } from 'zod';
 import type { DeliveryStatus, DestinationType, SourceType } from '../../shared/types.js';
+import { parseXCookieInput } from '../../shared/x-cookie.js';
 import type { RelayRepository } from '../db/repositories.js';
 import type { SourcePoller } from '../engine/poller.js';
 import { getSourceAdapter, listSourceAdapters } from '../adapters/sources/registry.js';
@@ -72,6 +73,7 @@ const updateSettingsSchema = z.object({
   wahaSession: z.string().trim().optional(),
   xAuthToken: z.string().trim().optional(),
   xCt0: z.string().trim().optional(),
+  xRawCookie: z.string().optional(),
   minSendDelayMs: z.number().int().min(0).max(300_000).optional(),
 });
 
@@ -112,9 +114,19 @@ export function createApiRouter(deps: {
 
   router.get('/overview', async (_req, res) => {
     const whatsapp = await getWhatsAppStatus();
+    const settings = repo.getSettings();
+    const xConfigured = Boolean(settings.xAuthToken.trim() && settings.xCt0.trim());
     const counts = repo.getOverviewCounts();
     const recentDeliveries = repo.listDeliveries(15);
-    res.json({ whatsapp, counts, recentDeliveries });
+    res.json({
+      whatsapp,
+      xAuth: {
+        configured: xConfigured,
+        mode: xConfigured ? 'cookie' : 'guest',
+      },
+      counts,
+      recentDeliveries,
+    });
   });
 
   router.get('/events', (req: Request, res: Response) => {
@@ -426,7 +438,19 @@ export function createApiRouter(deps: {
 
   router.put('/settings', (req, res) => {
     try {
-      const patch = updateSettingsSchema.parse(req.body);
+      const { xRawCookie, ...rest } = updateSettingsSchema.parse(req.body);
+      const patch = { ...rest };
+      if (xRawCookie && xRawCookie.trim()) {
+        const parsed = parseXCookieInput(xRawCookie);
+        if (!parsed.authToken || !parsed.ct0) {
+          return res.status(400).json({
+            error:
+              'Cookie X belum lengkap. Pastikan teks yang ditempel mengandung auth_token dan ct0.',
+          });
+        }
+        patch.xAuthToken = parsed.authToken;
+        patch.xCt0 = parsed.ct0;
+      }
       const updated = repo.updateSettings(patch);
       res.json({ settings: updated });
     } catch (err) {
@@ -437,18 +461,30 @@ export function createApiRouter(deps: {
   router.post('/settings/test-x', async (req, res) => {
     try {
       const current = repo.getSettings();
-      const authToken = typeof req.body?.xAuthToken === 'string' ? req.body.xAuthToken : current.xAuthToken;
-      const ct0 = typeof req.body?.xCt0 === 'string' ? req.body.xCt0 : current.xCt0;
+      let authToken = typeof req.body?.xAuthToken === 'string' ? req.body.xAuthToken : current.xAuthToken;
+      let ct0 = typeof req.body?.xCt0 === 'string' ? req.body.xCt0 : current.xCt0;
+
+      if (typeof req.body?.xRawCookie === 'string' && req.body.xRawCookie.trim()) {
+        const parsed = parseXCookieInput(req.body.xRawCookie);
+        if (parsed.authToken) authToken = parsed.authToken;
+        if (parsed.ct0) ct0 = parsed.ct0;
+      }
+
       const apiKey = buildRettiwtApiKey(authToken, ct0);
       const client = apiKey ? new Rettiwt({ apiKey }) : new Rettiwt();
       const probe = await client.user.details('X');
       res.json({
         ok: true,
         mode: apiKey ? 'Cookie Session (Stabil)' : 'Guest Mode (Terbatas)',
-        detail: probe?.fullName ? `Koneksi X berhasil (uji baca @${probe.userName}).` : 'Koneksi X aktif.',
+        detail: probe?.fullName ? `Koneksi X aktif (teruji pada @${probe.userName}).` : 'Koneksi X aktif.',
       });
     } catch (err) {
-      res.status(400).json({ error: `Gagal menghubungi X: ${errorMessage(err)}` });
+      const msg = errorMessage(err);
+      const hint =
+        !req.body?.xAuthToken && !repo.getSettings().xAuthToken
+          ? ' Guest Mode sering dibatasi X — tempel Cookie X di atas agar stabil.'
+          : '';
+      res.status(400).json({ error: `Gagal menghubungi X: ${msg}.${hint}` });
     }
   });
 

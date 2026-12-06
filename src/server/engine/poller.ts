@@ -95,9 +95,11 @@ export class SourcePoller {
         },
       });
 
+      const allItems = [];
       const newItems = [];
       for (const post of posts) {
         const { item, isNew } = this.repo.insertItemIfNew(source.id, post);
+        allItems.push({ item, post });
         if (isNew) {
           newItems.push({ item, post });
         }
@@ -129,10 +131,21 @@ export class SourcePoller {
       }
 
       const routes = this.repo.listRoutesForSource(source.id);
+      if (options?.forceEnqueueLatest && routes.length === 0) {
+        throw new Error('Belum ada Route aktif untuk sumber ini. Buat Route dulu di menu Routes.');
+      }
+      if (options?.forceEnqueueLatest && allItems.length === 0) {
+        throw new Error(
+          source.type === 'x'
+            ? 'Tidak ada postingan yang dikembalikan dari X. Pastikan cookie X aktif di Settings.'
+            : 'Tidak ada postingan ditemukan di feed ini.'
+        );
+      }
+
       let enqueuedCount = 0;
 
       const itemsToProcess = options?.forceEnqueueLatest
-        ? (newItems.length > 0 ? [newItems.at(-1)!] : [])
+        ? [allItems.at(-1)!]
         : newItems;
 
       for (const { item, post } of itemsToProcess) {
@@ -143,7 +156,7 @@ export class SourcePoller {
           const verdict = passesRouteFilters(post, route.filters);
           const renderedText = renderTemplate(route.template, post);
 
-          if (!verdict.allowed) {
+          if (!verdict.allowed && !options?.forceEnqueueLatest) {
             this.repo.enqueueDelivery({
               routeId: route.id,
               itemId: item.id,
@@ -161,6 +174,7 @@ export class SourcePoller {
             destinationId: dest.id,
             status: route.autoPublish ? 'PENDING' : 'DRAFT',
             renderedText,
+            forceReset: Boolean(options?.forceEnqueueLatest),
           });
 
           if (created) {

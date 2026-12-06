@@ -116,6 +116,11 @@ class LocalBaileysManager {
         printQRInTerminal: false,
         logger: pino({ level: 'silent' }),
         browser: DEVICE_BROWSER,
+        markOnlineOnConnect: false,
+        syncFullHistory: false,
+        shouldSyncHistoryMessage: () => false,
+        // RelayHub only publishes to WhatsApp Channels; skip noisy personal/group session decrypts
+        shouldIgnoreJid: (jid) => Boolean(jid && !jid.endsWith('@newsletter')),
       });
 
       this.sock = sock;
@@ -280,7 +285,12 @@ class LocalBaileysManager {
     for (const item of items) {
       const mapped = mapRawNewsletter(item);
       if (!mapped) continue;
-      if (mapped.role === 'OWNER' || mapped.role === 'ADMIN') {
+      if (
+        mapped.role === 'OWNER' ||
+        mapped.role === 'ADMIN' ||
+        mapped.role === 'SUPER_ADMIN' ||
+        mapped.role === 'CREATOR'
+      ) {
         managed.push(mapped);
       }
     }
