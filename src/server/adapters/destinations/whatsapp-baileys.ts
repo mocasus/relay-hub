@@ -1,8 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import makeWASocket, {
+  Browsers,
   DisconnectReason,
   fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
   useMultiFileAuthState,
   type WASocket,
 } from '@whiskeysockets/baileys';
@@ -66,14 +68,22 @@ class LocalBaileysManager {
 
     try {
       const { state, saveCreds } = await useMultiFileAuthState(authDir);
-      const { version } = await fetchLatestBaileysVersion();
+      // Prefer live WhatsApp Web version; GitHub baileys-version.json can 404 and cause WA 405 rejections
+      let version: [number, number, number];
+      try {
+        const waWeb = await fetchLatestWaWebVersion({});
+        version = waWeb.version;
+      } catch {
+        const fallback = await fetchLatestBaileysVersion();
+        version = fallback.version;
+      }
 
       const sock = makeWASocket({
         version,
         auth: state,
         printQRInTerminal: false,
         logger: pino({ level: 'silent' }),
-        browser: ['RelayHub', 'Chrome', '1.0.0'],
+        browser: Browsers.macOS('Chrome'),
       });
 
       this.sock = sock;
@@ -112,6 +122,8 @@ class LocalBaileysManager {
 
           const statusCode = (lastDisconnect?.error as { output?: { statusCode?: number } })?.output
             ?.statusCode;
+          const errMsg = lastDisconnect?.error instanceof Error ? lastDisconnect.error.message : '';
+          logger.warn({ statusCode, errMsg }, 'Baileys socket closed');
           const loggedOut = statusCode === DisconnectReason.loggedOut;
 
           if (loggedOut) {
@@ -124,7 +136,9 @@ class LocalBaileysManager {
             hubEvents.publish('whatsapp.updated', { status: 'DISCONNECTED' });
           } else {
             this.status = 'CONNECTING';
-            this.detail = 'Koneksi terputus sementara, menyambung ulang...';
+            this.detail = statusCode
+              ? `Koneksi terputus (kode ${statusCode}), menyambung ulang...`
+              : 'Koneksi terputus sementara, menyambung ulang...';
             hubEvents.publish('whatsapp.updated', { status: 'CONNECTING' });
             if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
             this.reconnectTimer = setTimeout(() => {

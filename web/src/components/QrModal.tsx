@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { QrCode, RefreshCw, X } from 'lucide-react';
 import type { WhatsAppSessionStatus } from '../../../src/shared/types';
 import { api } from '../api';
@@ -15,40 +15,24 @@ export function QrModal({ open, onClose, onConnected }: QrModalProps) {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
+  const onCloseRef = useRef(onClose);
+  const onConnectedRef = useRef(onConnected);
+  onCloseRef.current = onClose;
+  onConnectedRef.current = onConnected;
+
   useEffect(() => {
     if (!open) return;
 
     let active = true;
 
-    async function initAndPoll() {
-      setLoading(true);
-      setError(null);
-      try {
-        const st = await api.connectWhatsApp();
-        if (!active) return;
-        setStatus(st);
-        if (st.status === 'CONNECTED') {
-          onConnected();
-          onClose();
-          return;
-        }
-      } catch (err) {
-        if (active) setError(err instanceof Error ? err.message : String(err));
-      } finally {
-        if (active) setLoading(false);
-      }
-    }
-
-    void initAndPoll();
-
-    const timer = setInterval(async () => {
+    async function pollQr() {
       try {
         const st = await api.getWhatsAppStatus();
         if (!active) return;
         setStatus(st);
         if (st.status === 'CONNECTED') {
-          onConnected();
-          onClose();
+          onConnectedRef.current();
+          onCloseRef.current();
           return;
         }
         const qr = await api.getWhatsAppQr();
@@ -59,13 +43,39 @@ export function QrModal({ open, onClose, onConnected }: QrModalProps) {
       } catch (err) {
         if (active) setError(err instanceof Error ? err.message : String(err));
       }
-    }, 2500);
+    }
+
+    async function initAndPoll() {
+      setLoading(true);
+      setError(null);
+      try {
+        const st = await api.connectWhatsApp();
+        if (!active) return;
+        setStatus(st);
+        if (st.status === 'CONNECTED') {
+          onConnectedRef.current();
+          onCloseRef.current();
+          return;
+        }
+        await pollQr();
+      } catch (err) {
+        if (active) setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+
+    void initAndPoll();
+
+    const timer = setInterval(() => {
+      void pollQr();
+    }, 1500);
 
     return () => {
       active = false;
       clearInterval(timer);
     };
-  }, [open, onClose, onConnected]);
+  }, [open]);
 
   if (!open) return null;
 
