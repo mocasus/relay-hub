@@ -1,4 +1,5 @@
 import { useEffect, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 
 interface DrawerProps {
@@ -12,18 +13,24 @@ interface DrawerProps {
 export function Drawer({ open, title, subtitle, onClose, children }: DrawerProps) {
   useEffect(() => {
     if (!open) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKey);
+    };
   }, [open, onClose]);
 
   if (!open) return null;
 
-  return (
+  return createPortal(
     <div
-      className="animate-backdrop fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-xs"
+      className="animate-backdrop fixed inset-0 z-50 flex justify-end bg-black/65 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-labelledby="drawer-heading"
@@ -51,6 +58,7 @@ export function Drawer({ open, title, subtitle, onClose, children }: DrawerProps
 
         <div className="flex-1 overflow-y-auto px-6 py-5">{children}</div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

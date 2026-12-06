@@ -59,6 +59,10 @@ html.light {
   color-scheme: light;
 }
 
+html {
+  scrollbar-gutter: stable;
+}
+
 html,
 body {
   background-color: var(--bg-canvas);
@@ -485,7 +489,7 @@ details[open] .details-chevron {
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: none;
   }
 }
 
@@ -593,7 +597,7 @@ details[open] .details-chevron {
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: none;
   }
 }
 
@@ -610,23 +614,23 @@ details[open] .details-chevron {
 }
 
 .stagger-1 {
-  animation: stagger-rise 260ms cubic-bezier(0.22, 1, 0.36, 1) 20ms both;
+  animation: stagger-rise 260ms cubic-bezier(0.22, 1, 0.36, 1) 20ms backwards;
 }
 
 .stagger-2 {
-  animation: stagger-rise 280ms cubic-bezier(0.22, 1, 0.36, 1) 70ms both;
+  animation: stagger-rise 280ms cubic-bezier(0.22, 1, 0.36, 1) 70ms backwards;
 }
 
 .stagger-3 {
-  animation: stagger-rise 300ms cubic-bezier(0.22, 1, 0.36, 1) 120ms both;
+  animation: stagger-rise 300ms cubic-bezier(0.22, 1, 0.36, 1) 120ms backwards;
 }
 
 .stagger-4 {
-  animation: stagger-rise 320ms cubic-bezier(0.22, 1, 0.36, 1) 170ms both;
+  animation: stagger-rise 320ms cubic-bezier(0.22, 1, 0.36, 1) 170ms backwards;
 }
 
 .animate-view {
-  animation: view-enter 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: view-enter 220ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .animate-backdrop {

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Check, Copy, QrCode, RefreshCw, X } from 'lucide-react';
 import type { WhatsAppSessionStatus } from '../../../src/shared/types';
 import { api } from '../api';
@@ -82,7 +83,7 @@ export function QrModal({ open, onClose, onConnected }: QrModalProps) {
 
   if (!open) return null;
 
-  return (
+  return createPortal(
     <div
       className="animate-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
       role="dialog"
@@ -175,6 +176,7 @@ export function QrModal({ open, onClose, onConnected }: QrModalProps) {
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

@@ -1,9 +1,22 @@
+import type { RelayMode } from '../../../src/shared/types';
+
 interface RelayHubLogoProps {
   size?: number;
   withWordmark?: boolean;
+  mode?: RelayMode;
 }
 
-export function RelayHubLogo({ size = 24, withWordmark = true }: RelayHubLogoProps) {
+const MODE_ACCENT: Record<RelayMode, string> = {
+  autopilot: 'var(--signal-live)',
+  review: 'var(--signal-warn)',
+  paused: 'var(--fg-secondary)',
+};
+
+export function RelayHubLogo({
+  size = 24,
+  withWordmark = true,
+  mode = 'autopilot',
+}: RelayHubLogoProps) {
   return (
     <span className="inline-flex items-center gap-2.5 select-none">
       <svg
@@ -20,8 +33,9 @@ export function RelayHubLogo({ size = 24, withWordmark = true }: RelayHubLogoPro
           d="M 39 40 H 143 A 56 56 0 0 1 143 152 H 77 V 216 H 39 Z M 77 76 V 116 H 143 A 20 20 0 0 0 143 76 Z"
         />
         <path
-          fill="var(--signal-live)"
+          fill={MODE_ACCENT[mode]}
           d="M 115 164 H 165 L 217 216 H 167 Z"
+          style={{ transition: 'fill 220ms ease' }}
         />
       </svg>
       {withWordmark && (

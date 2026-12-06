@@ -8,9 +8,12 @@ import {
   GitBranch,
   ListChecks,
   Moon,
+  PauseCircle,
+  PlayCircle,
   Radio,
   Send,
   Settings,
+  ShieldCheck,
   Sun,
   X,
 } from 'lucide-react';
@@ -24,6 +27,7 @@ import type {
   SourceRecord,
 } from '../../src/shared/types';
 import { api } from './api';
+import { applyModeFavicon } from './utils/modeFavicon';
 import { RelayHubLogo } from './components/RelayHubLogo';
 import { PlatformIcon } from './components/PlatformIcon';
 import { PrivacyValue } from './components/PrivacyValue';
@@ -52,24 +56,28 @@ const ENGINE_MODES: Array<{
   label: string;
   shortDesc: string;
   dotColor: string;
+  icon: typeof PlayCircle;
 }> = [
   {
     key: 'autopilot',
     label: 'Autopilot',
     shortDesc: 'Terbit otomatis',
     dotColor: 'var(--signal-live)',
+    icon: PlayCircle,
   },
   {
     key: 'review',
     label: 'Kurasi',
     shortDesc: 'Masuk Draft dulu',
     dotColor: 'var(--signal-warn)',
+    icon: ShieldCheck,
   },
   {
     key: 'paused',
     label: 'Standby',
     shortDesc: 'Polling dijeda',
     dotColor: 'var(--fg-secondary)',
+    icon: PauseCircle,
   },
 ];
 
@@ -185,7 +193,12 @@ export function App() {
     ENGINE_MODES.findIndex((m) => m.key === relayMode)
   );
   const activeModeMeta = ENGINE_MODES[modeIndex] ?? ENGINE_MODES[0];
+  const ActiveModeIcon = activeModeMeta.icon;
   const activeNav = NAV_ITEMS.find((n) => n.key === tab) ?? NAV_ITEMS[0];
+
+  useEffect(() => {
+    applyModeFavicon(relayMode);
+  }, [relayMode]);
 
   const handleModeChange = useCallback(
     async (mode: RelayMode) => {
@@ -228,7 +241,7 @@ export function App() {
       {/* Fixed Left Navigation Rail with Integrated Engine Mode */}
       <aside className="hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-40 lg:flex lg:w-56 lg:flex-col lg:border-r lg:border-[var(--border-hairline)] lg:bg-[var(--bg-canvas)]">
         <div className="flex h-14 items-center border-b border-[var(--border-hairline)] px-5">
-          <RelayHubLogo size={22} />
+          <RelayHubLogo size={22} mode={relayMode} />
         </div>
 
         <nav aria-label="Navigasi utama" className="flex-1 space-y-0.5 px-3 py-4">
@@ -285,7 +298,7 @@ export function App() {
               className="mode-stack-thumb"
               style={{ transform: `translateY(${modeIndex * 100}%)` }}
             />
-            {ENGINE_MODES.map(({ key, label, shortDesc, dotColor }) => {
+            {ENGINE_MODES.map(({ key, label, shortDesc, dotColor, icon: ModeIcon }) => {
               const active = relayMode === key;
               return (
                 <button
@@ -297,11 +310,10 @@ export function App() {
                   className="mode-stack-btn"
                 >
                   <span className="flex items-center gap-2">
-                    <span
-                      style={{ backgroundColor: dotColor }}
-                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                        active && key === 'autopilot' ? 'live-dot' : ''
-                      }`}
+                    <ModeIcon
+                      className="h-3.5 w-3.5 shrink-0"
+                      style={{ color: active ? dotColor : 'var(--fg-secondary)' }}
+                      strokeWidth={1.9}
                     />
                     <span>{label}</span>
                   </span>
@@ -337,7 +349,7 @@ export function App() {
           <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-2 px-4 sm:gap-3 sm:px-8">
             <div className="flex min-w-0 items-center gap-3">
               <span className="shrink-0 lg:hidden">
-                <RelayHubLogo size={20} />
+                <RelayHubLogo size={20} mode={relayMode} />
               </span>
               <span className="hidden truncate text-sm font-medium text-[var(--fg-primary)] lg:inline">
                 {activeNav.label}
@@ -357,11 +369,10 @@ export function App() {
                   className="inline-flex min-h-8 items-center gap-2 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--fg-primary)] transition-colors hover:border-[var(--border-strong)] sm:px-3"
                   title="Ganti mode operasi RelayHub"
                 >
-                  <span
-                    style={{ backgroundColor: activeModeMeta.dotColor }}
-                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                      relayMode === 'autopilot' ? 'live-dot' : ''
-                    }`}
+                  <ActiveModeIcon
+                    className="h-3.5 w-3.5 shrink-0"
+                    style={{ color: activeModeMeta.dotColor }}
+                    strokeWidth={2}
                   />
                   <span className="font-mono text-[11px]">{activeModeMeta.label}</span>
                   <ChevronDown
@@ -376,7 +387,7 @@ export function App() {
                     role="menu"
                     className="animate-modal absolute right-0 mt-2 w-52 overflow-hidden rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] p-1 shadow-xl"
                   >
-                    {ENGINE_MODES.map(({ key, label, shortDesc, dotColor }) => {
+                    {ENGINE_MODES.map(({ key, label, shortDesc, dotColor, icon: ModeIcon }) => {
                       const active = relayMode === key;
                       return (
                         <button
@@ -391,10 +402,11 @@ export function App() {
                               : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
                           }`}
                         >
-                          <span className="flex items-center gap-2">
-                            <span
-                              style={{ backgroundColor: dotColor }}
-                              className="h-1.5 w-1.5 shrink-0 rounded-full"
+                          <span className="flex items-center gap-2.5">
+                            <ModeIcon
+                              className="h-3.5 w-3.5 shrink-0"
+                              style={{ color: dotColor }}
+                              strokeWidth={1.9}
                             />
                             <span>
                               <span className="block font-medium text-[var(--fg-primary)]">{label}</span>
