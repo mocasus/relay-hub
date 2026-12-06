@@ -1,11 +1,18 @@
-import { useState, type FormEvent } from 'react';
-import { Eye, Pause, Play, Plus, RefreshCw, Send, Trash2 } from 'lucide-react';
-import type { NormalizedPost, SourceRecord, SourceType } from '../../../src/shared/types';
+import { useMemo, useState, type FormEvent } from 'react';
+import { Eye, Layers, Pause, Play, Plus, RefreshCw, Send, Trash2 } from 'lucide-react';
+import type {
+  DestinationRecord,
+  NormalizedPost,
+  SourceRecord,
+  SourceType,
+} from '../../../src/shared/types';
 import { api, formatRelativeTime, formatTime } from '../api';
 import { Drawer } from './Drawer';
+import { PlatformIcon } from './PlatformIcon';
 
 interface SourcesTabProps {
   sources: SourceRecord[];
+  destinations: DestinationRecord[];
   xConfigured: boolean;
   onOpenSettings: () => void;
   onReload: () => void;
@@ -14,21 +21,39 @@ interface SourcesTabProps {
 
 export function SourcesTab({
   sources,
+  destinations,
   xConfigured,
   onOpenSettings,
   onReload,
   onNotify,
 }: SourcesTabProps) {
-  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerMode, setDrawerMode] = useState<'single' | 'bulk' | null>(null);
   const [type, setType] = useState<SourceType>('x');
   const [username, setUsername] = useState('');
   const [feedUrl, setFeedUrl] = useState('');
   const [name, setName] = useState('');
   const [pollIntervalSec, setPollIntervalSec] = useState(90);
-  const [submitting, setSubmitting] = useState(false);
 
+  // Bulk X import state
+  const [bulkRaw, setBulkRaw] = useState('');
+  const [bulkIntervalSec, setBulkIntervalSec] = useState(120);
+  const [bulkDestId, setBulkDestId] = useState('');
+  const [bulkAutoPublish, setBulkAutoPublish] = useState(true);
+
+  const [submitting, setSubmitting] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [preview, setPreview] = useState<{ sourceName: string; posts: NormalizedPost[] } | null>(null);
+
+  const parsedBulkHandles = useMemo(() => {
+    return Array.from(
+      new Set(
+        bulkRaw
+          .split(/[\n,;]+/)
+          .map((s) => s.trim())
+          .filter(Boolean)
+      )
+    );
+  }, [bulkRaw]);
 
   async function handleAdd(e: FormEvent) {
     e.preventDefault();
@@ -44,8 +69,35 @@ export function SourcesTab({
       setUsername('');
       setFeedUrl('');
       setName('');
-      setDrawerOpen(false);
+      setDrawerMode(null);
       onNotify('Sumber ditambahkan. Baseline awal diambil otomatis.');
+      onReload();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleBulkImport(e: FormEvent) {
+    e.preventDefault();
+    if (parsedBulkHandles.length === 0) {
+      onNotify('Masukkan minimal satu username atau URL profil X.', true);
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const res = await api.bulkCreateSources({
+        usernames: parsedBulkHandles,
+        pollIntervalSec: bulkIntervalSec,
+        destinationId: bulkDestId || undefined,
+        autoPublish: bulkAutoPublish,
+      });
+      setBulkRaw('');
+      setDrawerMode(null);
+      const skipNote = res.skipped.length > 0 ? `, ${res.skipped.length} dilewati` : '';
+      const routeNote = res.routesCreated > 0 ? `, ${res.routesCreated} route otomatis dibuat` : '';
+      onNotify(`Bulk import selesai: ${res.created.length} akun X ditambahkan${routeNote}${skipNote}.`);
       onReload();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
@@ -126,18 +178,27 @@ export function SourcesTab({
         <div>
           <h1 className="text-2xl font-semibold tracking-[-0.03em] text-[var(--fg-primary)]">Sources</h1>
           <p className="mt-1 text-sm text-[var(--fg-secondary)]">
-            Akun X dan RSS feed yang dipantau secara berkala.
+            Akun X dan RSS feed yang dipantau secara berkala — dukung impor satuan maupun bulk.
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setDrawerOpen(true)}
-          className="btn-primary self-start sm:self-auto"
-        >
-          <Plus className="h-3.5 w-3.5" />
-          Tambah Sumber
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              if (!bulkDestId && destinations.length > 0) setBulkDestId(destinations[0].id);
+              setDrawerMode('bulk');
+            }}
+            className="btn-secondary"
+          >
+            <Layers className="h-3.5 w-3.5" />
+            Bulk Akun X
+          </button>
+          <button type="button" onClick={() => setDrawerMode('single')} className="btn-primary">
+            <Plus className="h-3.5 w-3.5" />
+            Tambah Sumber
+          </button>
+        </div>
       </div>
 
       {hasXSource && !xConfigured && (
@@ -159,7 +220,7 @@ export function SourcesTab({
         <div className="border-t border-[var(--border-hairline)] py-14 text-center">
           <p className="text-sm text-[var(--fg-primary)]">Belum ada sumber pantauan</p>
           <p className="mt-1 text-xs text-[var(--fg-secondary)]">
-            Tambahkan akun X atau RSS feed pertama kamu.
+            Tambahkan 1 akun atau pakai tombol "Bulk Akun X" untuk memasukkan banyak akun sekaligus.
           </p>
         </div>
       ) : (
@@ -173,9 +234,14 @@ export function SourcesTab({
                 <div className="flex flex-wrap items-center gap-2.5">
                   <span
                     className={`h-2 w-2 rounded-full ${
-                      s.lastError ? 'bg-[var(--signal-err)]' : s.enabled ? 'bg-[var(--signal-live)]' : 'bg-[var(--fg-secondary)]'
+                      s.lastError
+                        ? 'bg-[var(--signal-err)]'
+                        : s.enabled
+                          ? 'bg-[var(--signal-live)]'
+                          : 'bg-[var(--fg-secondary)]'
                     }`}
                   />
+                  <PlatformIcon platform={s.type} size={14} branded={s.type === 'rss'} />
                   <span className="text-sm font-medium text-[var(--fg-primary)]">{s.name}</span>
                   <span className="rounded border border-[var(--border-hairline)] px-1.5 py-0.5 font-mono text-[10px] uppercase text-[var(--fg-secondary)]">
                     {s.type}
@@ -249,9 +315,10 @@ export function SourcesTab({
         </div>
       )}
 
+      {/* Single Add Source Drawer */}
       <Drawer
-        open={drawerOpen}
-        onClose={() => setDrawerOpen(false)}
+        open={drawerMode === 'single'}
+        onClose={() => setDrawerMode(null)}
         title="Tambah Sumber"
         subtitle="Pantau akun X atau RSS feed baru."
       >
@@ -265,6 +332,7 @@ export function SourcesTab({
                 onClick={() => setType('x')}
                 className="segmented-item flex-1 justify-center"
               >
+                <PlatformIcon platform="x" size={13} />
                 X / Twitter
               </button>
               <button
@@ -273,6 +341,7 @@ export function SourcesTab({
                 onClick={() => setType('rss')}
                 className="segmented-item flex-1 justify-center"
               >
+                <PlatformIcon platform="rss" size={13} branded />
                 RSS / Atom
               </button>
             </div>
@@ -340,7 +409,7 @@ export function SourcesTab({
           </div>
 
           <div className="flex justify-end gap-2 border-t border-[var(--border-hairline)] pt-4">
-            <button type="button" onClick={() => setDrawerOpen(false)} className="btn-secondary">
+            <button type="button" onClick={() => setDrawerMode(null)} className="btn-secondary">
               Batal
             </button>
             <button type="submit" disabled={submitting} className="btn-primary">
@@ -350,6 +419,99 @@ export function SourcesTab({
         </form>
       </Drawer>
 
+      {/* Bulk X Accounts Drawer */}
+      <Drawer
+        open={drawerMode === 'bulk'}
+        onClose={() => setDrawerMode(null)}
+        title="Bulk Import Akun X"
+        subtitle="Tambahkan banyak akun X sekaligus dan hubungkan otomatis ke saluran tujuan."
+      >
+        <form onSubmit={handleBulkImport} className="space-y-5">
+          <div>
+            <div className="mb-1.5 flex items-center justify-between">
+              <label htmlFor="bulk-x-list" className="text-xs font-medium text-[var(--fg-secondary)]">
+                Daftar Username / URL X (1 per baris atau pisahkan koma)
+              </label>
+              <span className="font-mono text-[11px] tabular-nums text-[var(--fg-secondary)]">
+                {parsedBulkHandles.length} akun
+              </span>
+            </div>
+            <textarea
+              id="bulk-x-list"
+              rows={6}
+              required
+              value={bulkRaw}
+              onChange={(e) => setBulkRaw(e.target.value)}
+              placeholder={'@infokuliner_smg\n@jajanangunpat\nhttps://x.com/makansemarang'}
+              className="field-input font-mono text-xs"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="bulk-interval" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
+              Interval Cek (detik)
+            </label>
+            <input
+              id="bulk-interval"
+              type="number"
+              min={30}
+              max={86400}
+              value={bulkIntervalSec}
+              onChange={(e) => setBulkIntervalSec(Number(e.target.value))}
+              className="field-input font-mono tabular-nums"
+            />
+            <p className="mt-1 text-[11px] text-[var(--fg-secondary)]">
+              Baseline seed otomatis diberi jeda 2.5 detik antar akun agar aman dari rate-limit X.
+            </p>
+          </div>
+
+          <div>
+            <label htmlFor="bulk-dest" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
+              Langsung Buat Route ke Tujuan (Opsional)
+            </label>
+            <select
+              id="bulk-dest"
+              value={bulkDestId}
+              onChange={(e) => setBulkDestId(e.target.value)}
+              className="field-input"
+            >
+              <option value="">-- Tidak usah buat route dulu --</option>
+              {destinations.map((d) => (
+                <option key={d.id} value={d.id}>
+                  [{d.type}] {d.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {bulkDestId && (
+            <label className="flex cursor-pointer items-center gap-2.5 text-xs text-[var(--fg-primary)]">
+              <input
+                type="checkbox"
+                checked={bulkAutoPublish}
+                onChange={(e) => setBulkAutoPublish(e.target.checked)}
+                className="h-4 w-4 accent-[var(--fg-primary)]"
+              />
+              Auto-publish langsung (matikan jika ingin masuk Draft Review)
+            </label>
+          )}
+
+          <div className="flex justify-end gap-2 border-t border-[var(--border-hairline)] pt-4">
+            <button type="button" onClick={() => setDrawerMode(null)} className="btn-secondary">
+              Batal
+            </button>
+            <button
+              type="submit"
+              disabled={submitting || parsedBulkHandles.length === 0}
+              className="btn-primary"
+            >
+              {submitting ? 'Mengimpor...' : `Impor ${parsedBulkHandles.length || ''} Akun X`}
+            </button>
+          </div>
+        </form>
+      </Drawer>
+
+      {/* Post Preview Drawer */}
       <Drawer
         open={Boolean(preview)}
         onClose={() => setPreview(null)}

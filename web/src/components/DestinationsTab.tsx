@@ -8,6 +8,7 @@ import type {
 } from '../../../src/shared/types';
 import { api } from '../api';
 import { Drawer } from './Drawer';
+import { PlatformIcon } from './PlatformIcon';
 
 interface DestinationsTabProps {
   destinations: DestinationRecord[];
@@ -236,6 +237,7 @@ export function DestinationsTab({
                 >
                   <div className="min-w-0 space-y-0.5">
                     <div className="flex flex-wrap items-center gap-2">
+                      <PlatformIcon platform="whatsapp-channel" size={15} branded />
                       <span className="text-sm font-medium text-[var(--fg-primary)]">{ch.name}</span>
                       {ch.role && (
                         <span className="rounded border border-[var(--signal-live-border)] bg-[var(--signal-live-bg)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--signal-live)]">
@@ -312,6 +314,7 @@ export function DestinationsTab({
                 >
                   <div className="min-w-0 space-y-0.5">
                     <div className="flex flex-wrap items-center gap-2">
+                      <PlatformIcon platform={d.type} size={15} branded />
                       <span className="text-sm font-medium text-[var(--fg-primary)]">{d.name}</span>
                       <span className="rounded border border-[var(--border-hairline)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--fg-secondary)]">
                         {typeLabel}
@@ -363,6 +366,7 @@ export function DestinationsTab({
                 onClick={() => setType('whatsapp-channel')}
                 className="segmented-item flex-1 justify-center"
               >
+                <PlatformIcon platform="whatsapp-channel" size={14} branded />
                 Saluran WA
               </button>
               <button
@@ -371,6 +375,7 @@ export function DestinationsTab({
                 onClick={() => setType('telegram')}
                 className="segmented-item flex-1 justify-center"
               >
+                <PlatformIcon platform="telegram" size={14} branded />
                 Telegram
               </button>
               <button
@@ -379,6 +384,7 @@ export function DestinationsTab({
                 onClick={() => setType('discord')}
                 className="segmented-item flex-1 justify-center"
               >
+                <PlatformIcon platform="discord" size={14} branded />
                 Discord
               </button>
             </div>

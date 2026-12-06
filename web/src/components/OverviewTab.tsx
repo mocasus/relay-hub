@@ -22,6 +22,7 @@ import type {
   WhatsAppDriver,
 } from '../../../src/shared/types';
 import { api, formatRelativeTime, formatTime } from '../api';
+import { PlatformIcon } from './PlatformIcon';
 
 interface OverviewTabProps {
   overview: OverviewResponse | null;
@@ -313,7 +314,10 @@ export function OverviewTab({
               <ul className="mt-3 divide-y divide-[var(--border-hairline)]">
                 {sources.slice(0, 4).map((s) => (
                   <li key={s.id} className="flex items-center justify-between gap-2 py-2 text-xs">
-                    <span className="truncate font-medium text-[var(--fg-primary)]">{s.name}</span>
+                    <span className="flex min-w-0 items-center gap-2">
+                      <PlatformIcon platform={s.type} size={13} branded={s.type === 'rss'} />
+                      <span className="truncate font-medium text-[var(--fg-primary)]">{s.name}</span>
+                    </span>
                     <span
                       className={`h-1.5 w-1.5 shrink-0 rounded-full ${
                         s.lastError
@@ -377,7 +381,10 @@ export function OverviewTab({
               <ul className="mt-3 divide-y divide-[var(--border-hairline)]">
                 {destinations.slice(0, 4).map((d) => (
                   <li key={d.id} className="flex items-center justify-between gap-2 py-2 text-xs">
-                    <span className="truncate font-medium text-[var(--fg-primary)]">{d.name}</span>
+                    <span className="flex min-w-0 items-center gap-2">
+                      <PlatformIcon platform={d.type} size={13} branded />
+                      <span className="truncate font-medium text-[var(--fg-primary)]">{d.name}</span>
+                    </span>
                     <span className="shrink-0 font-mono text-[10px] text-[var(--fg-secondary)]">
                       {d.type === 'whatsapp-channel' ? 'WA' : d.type === 'telegram' ? 'TG' : 'DC'}
                     </span>
@@ -405,6 +412,7 @@ export function OverviewTab({
                         : 'bg-[var(--fg-secondary)]'
                   }`}
                 />
+                <PlatformIcon platform="whatsapp-channel" size={15} branded />
                 <span className="text-sm font-medium text-[var(--fg-primary)]">WhatsApp</span>
                 <span className="font-mono text-xs text-[var(--fg-secondary)]">
                   {isConnected && wa.phone ? `+${wa.phone}` : wa.status}
@@ -474,6 +482,7 @@ export function OverviewTab({
                     xConfigured ? 'bg-[var(--signal-live)]' : 'bg-[var(--fg-secondary)]'
                   }`}
                 />
+                <PlatformIcon platform="x" size={14} />
                 <span className="text-sm font-medium text-[var(--fg-primary)]">X (Twitter)</span>
                 <span className="font-mono text-xs text-[var(--fg-secondary)]">
                   {xConfigured ? 'Cookie aktif' : 'Guest Mode'}

@@ -5,6 +5,7 @@ import type {
   DestinationConfig,
   DestinationRecord,
   DestinationType,
+  DiagnosticsResponse,
   NormalizedPost,
   OverviewResponse,
   RouteFilters,
@@ -18,10 +19,34 @@ import type {
 } from '../../src/shared/types';
 
 async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, {
-    headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
-    ...init,
-  });
+  let res: Response | null = null;
+  let lastNetworkErr: unknown = null;
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      res = await fetch(path, {
+        headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
+        signal: init?.signal ?? AbortSignal.timeout(30_000),
+        ...init,
+      });
+      break;
+    } catch (err) {
+      lastNetworkErr = err;
+      if (attempt === 0) {
+        await new Promise((r) => setTimeout(r, 450));
+      }
+    }
+  }
+
+  if (!res) {
+    const rawMsg = lastNetworkErr instanceof Error ? lastNetworkErr.message : String(lastNetworkErr);
+    if (rawMsg.toLowerCase().includes('abort') || rawMsg.toLowerCase().includes('timeout')) {
+      throw new Error('Permintaan ke server timeout (>30 detik). Coba lagi sebentar lagi.');
+    }
+    throw new Error(
+      'Tidak bisa terhubung ke server RelayHub. Pastikan server lokal sedang berjalan lalu coba lagi.'
+    );
+  }
 
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };
   if (!res.ok) {
@@ -32,6 +57,7 @@ async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   getOverview: () => apiRequest<OverviewResponse>('/api/overview'),
+  getDiagnostics: () => apiRequest<DiagnosticsResponse>('/api/diagnostics'),
 
   getWhatsAppStatus: () => apiRequest<WhatsAppSessionStatus>('/api/whatsapp/status'),
   connectWhatsApp: () => apiRequest<WhatsAppSessionStatus>('/api/whatsapp/connect', { method: 'POST' }),
@@ -60,6 +86,19 @@ export const api = {
     config: SourceConfig;
     pollIntervalSec?: number;
   }) => apiRequest<{ source: SourceRecord }>('/api/sources', { method: 'POST', body: JSON.stringify(payload) }),
+  bulkCreateSources: (payload: {
+    usernames: string[];
+    pollIntervalSec?: number;
+    destinationId?: string;
+    autoPublish?: boolean;
+    template?: string;
+    filters?: Partial<RouteFilters>;
+  }) =>
+    apiRequest<{
+      created: SourceRecord[];
+      skipped: Array<{ input: string; reason: string }>;
+      routesCreated: number;
+    }>('/api/sources/bulk', { method: 'POST', body: JSON.stringify(payload) }),
   updateSource: (id: string, patch: Partial<{ name: string; pollIntervalSec: number; enabled: boolean }>) =>
     apiRequest<{ source: SourceRecord }>(`/api/sources/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   deleteSource: (id: string) => apiRequest<{ deleted: boolean }>(`/api/sources/${id}`, { method: 'DELETE' }),

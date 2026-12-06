@@ -32,8 +32,8 @@ export interface RawRettiwtTweet {
 }
 
 export function buildRettiwtApiKey(authToken: string, ct0: string, twid?: string): string | undefined {
-  const token = authToken.trim();
-  const csrf = ct0.trim();
+  const token = authToken.trim().replace(/^["']|["']$/g, '').replace(/[;\s]/g, '');
+  const csrf = ct0.trim().replace(/^["']|["']$/g, '').replace(/[;\s]/g, '');
   if (!token || !csrf) return undefined;
   const digits = twid?.match(/\d+/)?.[0] ?? '0';
   // No spaces after semicolons: rettiwt-api parses split(';') without trimming cookie names

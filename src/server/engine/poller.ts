@@ -2,7 +2,7 @@ import type { NormalizedPost, SourceType } from '../../shared/types.js';
 import type { RelayRepository } from '../db/repositories.js';
 import { getSourceAdapter } from '../adapters/sources/registry.js';
 import type { SourceAdapter } from '../adapters/sources/types.js';
-import { passesRouteFilters, renderTemplate } from './template.js';
+import { computeQuietHoursDelaySec, passesRouteFilters, renderTemplate } from './template.js';
 import { hubEvents } from './events.js';
 import { logger } from '../logger.js';
 
@@ -156,7 +156,7 @@ export class SourcePoller {
           if (!dest || !dest.enabled) continue;
 
           const verdict = passesRouteFilters(post, route.filters);
-          const renderedText = renderTemplate(route.template, post);
+          const renderedText = renderTemplate(route.template, post, route.filters);
 
           if (!verdict.allowed && !options?.forceEnqueueLatest) {
             this.repo.enqueueDelivery({
@@ -171,6 +171,10 @@ export class SourcePoller {
           }
 
           const shouldAutoPublish = settings.relayMode !== 'review' && route.autoPublish;
+          const quietDelaySec = options?.forceEnqueueLatest
+            ? 0
+            : computeQuietHoursDelaySec(route.filters.quietHoursStart, route.filters.quietHoursEnd);
+
           const created = this.repo.enqueueDelivery({
             routeId: route.id,
             itemId: item.id,
@@ -178,6 +182,7 @@ export class SourcePoller {
             status: shouldAutoPublish ? 'PENDING' : 'DRAFT',
             renderedText,
             forceReset: Boolean(options?.forceEnqueueLatest),
+            delaySec: quietDelaySec,
           });
 
           if (created) {

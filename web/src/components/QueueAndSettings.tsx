@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
+  Activity,
   Check,
   ChevronDown,
   ClipboardPaste,
@@ -16,12 +17,14 @@ import type {
   AppSettings,
   DeliveryRecord,
   DeliveryStatus,
+  DiagnosticsResponse,
   WhatsAppDriver,
   WhatsAppSessionStatus,
 } from '../../../src/shared/types';
 import { parseXCookieInput } from '../../../src/shared/x-cookie';
 import { api, formatRelativeTime, formatTime } from '../api';
 import { StatusBadge } from './OverviewTab';
+import { PlatformIcon } from './PlatformIcon';
 
 interface QueueTabProps {
   deliveries: DeliveryRecord[];
@@ -249,6 +252,8 @@ interface SettingsTabProps {
 
 export function SettingsTab({ whatsappStatus, onOpenQr, onSaved, onNotify }: SettingsTabProps) {
   const [form, setForm] = useState<AppSettings | null>(null);
+  const [diag, setDiag] = useState<DiagnosticsResponse | null>(null);
+  const [loadingDiag, setLoadingDiag] = useState(false);
   const [rawCookiePaste, setRawCookiePaste] = useState('');
   const [saving, setSaving] = useState(false);
   const [savingX, setSavingX] = useState(false);
@@ -256,8 +261,21 @@ export function SettingsTab({ whatsappStatus, onOpenQr, onSaved, onNotify }: Set
   const [testingWaha, setTestingWaha] = useState(false);
   const [wipingWa, setWipingWa] = useState(false);
 
+  async function refreshDiagnostics() {
+    setLoadingDiag(true);
+    try {
+      const res = await api.getDiagnostics();
+      setDiag(res);
+    } catch {
+      // Keep previous diagnostics snapshot
+    } finally {
+      setLoadingDiag(false);
+    }
+  }
+
   useEffect(() => {
     void api.getSettings().then((res) => setForm(res.settings));
+    void refreshDiagnostics();
   }, []);
 
   const parsedPaste = useMemo(() => parseXCookieInput(rawCookiePaste), [rawCookiePaste]);
@@ -287,6 +305,7 @@ export function SettingsTab({ whatsappStatus, onOpenQr, onSaved, onNotify }: Set
       });
       onNotify(`Cookie X tersimpan & aktif (${test.mode}): ${test.detail}`);
       onSaved();
+      void refreshDiagnostics();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
@@ -303,6 +322,7 @@ export function SettingsTab({ whatsappStatus, onOpenQr, onSaved, onNotify }: Set
       setRawCookiePaste('');
       onNotify('Cookie X dihapus.');
       onSaved();
+      void refreshDiagnostics();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
@@ -319,6 +339,7 @@ export function SettingsTab({ whatsappStatus, onOpenQr, onSaved, onNotify }: Set
       setForm(res.settings);
       onNotify('Pengaturan disimpan.');
       onSaved();
+      void refreshDiagnostics();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
@@ -335,6 +356,7 @@ export function SettingsTab({ whatsappStatus, onOpenQr, onSaved, onNotify }: Set
         xCt0: parsedPaste.ct0 || form.xCt0,
       });
       onNotify(`[${res.mode}] ${res.detail}`);
+      void refreshDiagnostics();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
@@ -389,7 +411,7 @@ export function SettingsTab({ whatsappStatus, onOpenQr, onSaved, onNotify }: Set
       <div>
         <h1 className="text-2xl font-semibold tracking-[-0.03em] text-[var(--fg-primary)]">Settings</h1>
         <p className="mt-1 text-sm text-[var(--fg-secondary)]">
-          Cookie sesi X, driver WhatsApp, dan jeda anti-spam.
+          Cookie sesi X, driver WhatsApp, jeda anti-spam, dan diagnostik sistem.
         </p>
       </div>
 
@@ -398,6 +420,7 @@ export function SettingsTab({ whatsappStatus, onOpenQr, onSaved, onNotify }: Set
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
             <div className="flex items-center gap-2.5">
+              <PlatformIcon platform="x" size={16} />
               <h2 className="text-base font-medium text-[var(--fg-primary)]">Cookie X (1x Paste)</h2>
               <span
                 className={`inline-flex items-center gap-1.5 font-mono text-xs ${
@@ -528,9 +551,13 @@ export function SettingsTab({ whatsappStatus, onOpenQr, onSaved, onNotify }: Set
       <form onSubmit={handleSave} className="space-y-6 border-t border-[var(--border-hairline)] pt-7">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
-            <h2 className="text-base font-medium text-[var(--fg-primary)]">WhatsApp & Pengiriman</h2>
+            <div className="flex items-center gap-2.5">
+              <PlatformIcon platform="whatsapp-channel" size={16} branded />
+              <h2 className="text-base font-medium text-[var(--fg-primary)]">WhatsApp & Pengiriman</h2>
+            </div>
             <p className="mt-1 text-xs text-[var(--fg-secondary)]">
-              Nama perangkat di HP: <span className="font-mono text-[var(--fg-primary)]">Relayhub mocasus</span>.
+              Saat menautkan QR baru, nama perangkat tersimpan di HP sebagai{' '}
+              <span className="font-mono text-[var(--fg-primary)]">Relayhub mocasus</span>.
             </p>
           </div>
 
@@ -654,6 +681,57 @@ export function SettingsTab({ whatsappStatus, onOpenQr, onSaved, onNotify }: Set
           </button>
         </div>
       </form>
+
+      {/* Section 3: Live System Diagnostics */}
+      <section className="space-y-4 border-t border-[var(--border-hairline)] pt-7">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Activity className="h-4 w-4 text-[var(--fg-secondary)]" />
+            <h2 className="text-base font-medium text-[var(--fg-primary)]">Diagnostik Sistem</h2>
+          </div>
+          <button
+            type="button"
+            disabled={loadingDiag}
+            onClick={() => void refreshDiagnostics()}
+            className="btn-secondary !min-h-8 !px-3 !text-xs"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loadingDiag ? 'spin-safe' : ''}`} />
+            Cek Ulang
+          </button>
+        </div>
+
+        {diag && (
+          <div className="surface-panel hairline-divider overflow-hidden text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+              <span className="text-[var(--fg-secondary)]">Runtime & Uptime</span>
+              <span className="font-mono tabular-nums text-[var(--fg-primary)]">
+                Node {diag.nodeVersion} · uptime {diag.uptimeSec}d · mode {diag.relayMode}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+              <span className="text-[var(--fg-secondary)]">Format Cookie X</span>
+              <span
+                className={`font-mono tabular-nums ${
+                  diag.xCookie.looksValid ? 'text-[var(--signal-live)]' : 'text-[var(--fg-secondary)]'
+                }`}
+              >
+                auth_token ({diag.xCookie.authTokenLength}c) · ct0 ({diag.xCookie.ct0Length}c)
+              </span>
+            </div>
+            <div className="px-4 py-3 text-[var(--fg-secondary)]">{diag.xCookie.hint}</div>
+            {diag.sourceErrors.length > 0 && (
+              <div className="space-y-1 px-4 py-3">
+                <p className="font-medium text-[var(--signal-err)]">Error Sumber Aktif:</p>
+                {diag.sourceErrors.map((se) => (
+                  <p key={se.id} className="font-mono text-[11px] text-[var(--signal-err)]">
+                    {se.name}: {se.lastError}
+                  </p>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </section>
     </div>
   );
 }

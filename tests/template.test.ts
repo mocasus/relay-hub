@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { passesRouteFilters, renderTemplate } from '../src/server/engine/template.js';
+import {
+  computeQuietHoursDelaySec,
+  passesRouteFilters,
+  renderTemplate,
+} from '../src/server/engine/template.js';
 import { DEFAULT_FILTERS } from '../src/server/db/repositories.js';
 
 describe('Route filters and template engine', () => {
@@ -68,5 +72,59 @@ describe('Route filters and template engine', () => {
     });
 
     expect(out).toBe('Halo saluran WA!\n\n— @infotech\nhttps://x.com/infotech/status/123');
+  });
+
+  it('supports complex route filters, text transforms, and overnight quiet hours', () => {
+    const filters = {
+      ...DEFAULT_FILTERS,
+      skipQuotes: true,
+      mediaTypes: 'video' as const,
+      minTextLength: 10,
+      regexInclude: 'kuliner|makan',
+      regexExclude: 'judi|slot',
+      stripUrls: true,
+      replaceRules: [{ find: '@oldhandle', replace: '@kuliner_gunpat' }],
+    };
+
+    expect(
+      passesRouteFilters({ text: 'makan yuk', media: [{ type: 'video', url: 'v.mp4' }], metadata: {} }, filters)
+        .allowed
+    ).toBe(false); // < 10 chars
+
+    expect(
+      passesRouteFilters(
+        { text: 'Rekomendasi kuliner malam di gunpat', media: [{ type: 'image', url: 'i.jpg' }], metadata: {} },
+        filters
+      ).allowed
+    ).toBe(false); // image instead of video
+
+    expect(
+      passesRouteFilters(
+        {
+          text: 'Rekomendasi kuliner malam di gunpat',
+          media: [{ type: 'video', url: 'v.mp4' }],
+          metadata: {},
+        },
+        filters
+      ).allowed
+    ).toBe(true);
+
+    const transformed = renderTemplate(
+      '{{text}}',
+      {
+        text: 'Cek info @oldhandle https://t.co/xyz123 mantap',
+        authorName: 'Kuliner',
+        authorHandle: 'kuliner',
+        url: 'https://x.com/kuliner/status/1',
+        publishedAt: '2026-12-06T09:00:00.000Z',
+      },
+      filters
+    );
+    expect(transformed).toBe('Cek info @kuliner_gunpat mantap');
+
+    const lateNight = new Date(2026, 11, 6, 23, 30, 0);
+    expect(computeQuietHoursDelaySec('23:00', '06:00', lateNight)).toBe(6.5 * 3600);
+    const noon = new Date(2026, 11, 6, 12, 0, 0);
+    expect(computeQuietHoursDelaySec('23:00', '06:00', noon)).toBe(0);
   });
 });

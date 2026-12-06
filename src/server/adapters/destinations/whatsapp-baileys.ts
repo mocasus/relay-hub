@@ -47,6 +47,22 @@ function mapRawNewsletter(raw: RawMexNewsletter): WhatsAppChannelInfo | null {
   };
 }
 
+function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(message)), ms);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
 function parseChannelRef(rawRef: string): { kind: 'jid' | 'invite'; value: string } {
   const trimmed = rawRef.trim();
   if (trimmed.endsWith('@newsletter') || trimmed.endsWith('@g.us') || trimmed.endsWith('@s.whatsapp.net')) {
@@ -228,7 +244,11 @@ class LocalBaileysManager {
     }
 
     const parsed = parseChannelRef(rawRef);
-    const meta = (await this.sock.newsletterMetadata(parsed.kind, parsed.value)) as unknown as RawMexNewsletter | null;
+    const meta = (await withTimeout(
+      this.sock.newsletterMetadata(parsed.kind, parsed.value),
+      15_000,
+      'Permintaan cek saluran WhatsApp timeout. Pastikan koneksi internet & sesi WA stabil.'
+    )) as unknown as RawMexNewsletter | null;
     const mapped = meta ? mapRawNewsletter(meta) : null;
     if (!mapped) {
       throw new Error(`Saluran WhatsApp tidak ditemukan untuk "${rawRef}".`);
@@ -245,22 +265,26 @@ class LocalBaileysManager {
       throw new Error('WhatsApp lokal belum terhubung. Hubungkan lewat Scan QR terlebih dahulu.');
     }
 
-    const result = await this.sock.query({
-      tag: 'iq',
-      attrs: {
-        id: this.sock.generateMessageTag(),
-        type: 'get',
-        to: S_WHATSAPP_NET,
-        xmlns: 'w:mex',
-      },
-      content: [
-        {
-          tag: 'query',
-          attrs: { query_id: MEX_QUERY_SUBSCRIBED_NEWSLETTERS },
-          content: Buffer.from(JSON.stringify({ variables: {} }), 'utf-8'),
+    const result = await withTimeout(
+      this.sock.query({
+        tag: 'iq',
+        attrs: {
+          id: this.sock.generateMessageTag(),
+          type: 'get',
+          to: S_WHATSAPP_NET,
+          xmlns: 'w:mex',
         },
-      ],
-    });
+        content: [
+          {
+            tag: 'query',
+            attrs: { query_id: MEX_QUERY_SUBSCRIBED_NEWSLETTERS },
+            content: Buffer.from(JSON.stringify({ variables: {} }), 'utf-8'),
+          },
+        ],
+      }),
+      15_000,
+      'Pemindaian daftar Saluran WA timeout. Coba klik Pindai Saluran WA lagi.'
+    );
 
     const resultNode = getBinaryNodeChild(result, 'result');
     if (!resultNode?.content) {

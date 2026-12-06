@@ -44,11 +44,33 @@ const filtersSchema = z
   .object({
     skipReplies: z.boolean().optional(),
     skipReposts: z.boolean().optional(),
+    skipQuotes: z.boolean().optional(),
     mediaOnly: z.boolean().optional(),
+    mediaTypes: z.enum(['all', 'image', 'video']).optional(),
     includeKeywords: z.array(z.string()).optional(),
     excludeKeywords: z.array(z.string()).optional(),
+    regexInclude: z.string().max(300).optional(),
+    regexExclude: z.string().max(300).optional(),
+    minTextLength: z.number().int().min(0).max(5000).optional(),
+    maxTextLength: z.number().int().min(0).max(5000).optional(),
+    stripUrls: z.boolean().optional(),
+    replaceRules: z
+      .array(z.object({ find: z.string().max(200), replace: z.string().max(200) }))
+      .max(20)
+      .optional(),
+    quietHoursStart: z.string().max(5).optional(),
+    quietHoursEnd: z.string().max(5).optional(),
   })
   .optional();
+
+const bulkSourcesSchema = z.object({
+  usernames: z.array(z.string().trim().min(1)).min(1).max(100),
+  pollIntervalSec: z.number().int().min(30).max(86400).optional(),
+  destinationId: z.string().trim().optional(),
+  autoPublish: z.boolean().optional(),
+  template: z.string().max(4000).optional(),
+  filters: filtersSchema,
+});
 
 const createRouteSchema = z.object({
   sourceId: z.string().min(1),
@@ -104,6 +126,41 @@ export function createApiRouter(deps: {
 
   router.get('/health', (_req, res) => {
     res.json({ ok: true, time: new Date().toISOString() });
+  });
+
+  router.get('/diagnostics', async (_req, res) => {
+    const whatsapp = await getWhatsAppStatus();
+    const settings = repo.getSettings();
+    const authToken = settings.xAuthToken.trim();
+    const ct0 = settings.xCt0.trim();
+    const configured = Boolean(authToken && ct0);
+    const looksValid = authToken.length >= 20 && ct0.length >= 20 && !/\s/.test(authToken) && !/\s/.test(ct0);
+    const hint = !configured
+      ? 'Cookie X belum dipasang (Guest Mode). Tempel Export JSON Cookie-Editor atau Copy as cURL di Settings.'
+      : !looksValid
+        ? 'Panjang atau format auth_token/ct0 terlihat tidak normal. Salin ulang dari x.com.'
+        : 'Format auth_token & ct0 valid. Klik Tes Koneksi X untuk uji langsung ke server X.';
+
+    const sourceErrors = repo
+      .listSources()
+      .filter((s) => Boolean(s.lastError))
+      .map((s) => ({ id: s.id, name: s.name, lastError: s.lastError! }));
+
+    res.json({
+      ok: true,
+      nodeVersion: process.version,
+      uptimeSec: Math.floor(process.uptime()),
+      relayMode: settings.relayMode,
+      whatsapp,
+      xCookie: {
+        configured,
+        authTokenLength: authToken.length,
+        ct0Length: ct0.length,
+        looksValid,
+        hint,
+      },
+      sourceErrors,
+    });
   });
 
   router.get('/meta/adapters', (_req, res) => {
@@ -273,6 +330,85 @@ export function createApiRouter(deps: {
       }
 
       res.status(201).json({ source: created });
+    } catch (err) {
+      res.status(400).json({ error: errorMessage(err) });
+    }
+  });
+
+  router.post('/sources/bulk', (req, res) => {
+    try {
+      const body = bulkSourcesSchema.parse(req.body);
+      const adapter = getSourceAdapter('x');
+      const existingHandles = new Set(
+        repo
+          .listSources()
+          .filter((s) => s.type === 'x')
+          .map((s) => cleanUsername(String((s.config as { username?: string }).username ?? '')).toLowerCase())
+      );
+
+      const destination = body.destinationId ? repo.getDestination(body.destinationId) : null;
+      if (body.destinationId && !destination) {
+        return res.status(400).json({ error: 'Destination tidak ditemukan' });
+      }
+
+      const createdSources = [];
+      const skipped: Array<{ input: string; reason: string }> = [];
+      let routesCreated = 0;
+
+      for (const raw of body.usernames) {
+        const handle = cleanUsername(raw);
+        if (!handle) {
+          skipped.push({ input: raw, reason: 'Username kosong' });
+          continue;
+        }
+        try {
+          adapter.validateConfig({ username: handle });
+        } catch (err) {
+          skipped.push({ input: raw, reason: errorMessage(err) });
+          continue;
+        }
+
+        const key = handle.toLowerCase();
+        if (existingHandles.has(key)) {
+          skipped.push({ input: `@${handle}`, reason: 'Sudah terdaftar' });
+          continue;
+        }
+
+        existingHandles.add(key);
+        const src = repo.createSource({
+          type: 'x',
+          name: `@${handle}`,
+          config: { username: handle },
+          pollIntervalSec: body.pollIntervalSec ?? 120,
+        });
+        createdSources.push(src);
+
+        if (destination) {
+          repo.createRoute({
+            sourceId: src.id,
+            destinationId: destination.id,
+            autoPublish: body.autoPublish ?? true,
+            template: body.template ?? '{{text}}\n\nSumber: {{url}}',
+            filters: body.filters,
+          });
+          routesCreated += 1;
+        }
+      }
+
+      // Stagger initial baseline seeds so bulk imports never burst X simultaneously
+      if (autoSeedOnCreate) {
+        createdSources.forEach((src, idx) => {
+          setTimeout(() => {
+            void poller.pollSource(src.id).catch(() => {});
+          }, idx * 2500);
+        });
+      }
+
+      res.status(201).json({
+        created: createdSources,
+        skipped,
+        routesCreated,
+      });
     } catch (err) {
       res.status(400).json({ error: errorMessage(err) });
     }

@@ -23,9 +23,19 @@ import { envConfig } from '../config.js';
 export const DEFAULT_FILTERS: RouteFilters = {
   skipReplies: true,
   skipReposts: true,
+  skipQuotes: false,
   mediaOnly: false,
+  mediaTypes: 'all',
   includeKeywords: [],
   excludeKeywords: [],
+  regexInclude: '',
+  regexExclude: '',
+  minTextLength: 0,
+  maxTextLength: 0,
+  stripUrls: false,
+  replaceRules: [],
+  quietHoursStart: '',
+  quietHoursEnd: '',
 };
 
 function parseJson<T>(raw: unknown, fallback: T): T {
@@ -453,7 +463,9 @@ export class RelayRepository {
     renderedText: string;
     lastError?: string | null;
     forceReset?: boolean;
+    delaySec?: number;
   }): DeliveryRecord | null {
+    const delaySec = Math.max(0, Math.floor(input.delaySec ?? 0));
     const existing = this.db
       .prepare('SELECT id FROM deliveries WHERE route_id = ? AND item_id = ?')
       .get(input.routeId, input.itemId) as { id: string } | undefined;
@@ -464,10 +476,10 @@ export class RelayRepository {
         .prepare(
           `UPDATE deliveries
            SET status = ?, attempts = 0, rendered_text = ?, last_error = ?,
-               next_attempt_at = datetime('now'), updated_at = datetime('now')
+               next_attempt_at = datetime('now', '+' || ? || ' seconds'), updated_at = datetime('now')
            WHERE id = ?`
         )
-        .run(input.status, input.renderedText, input.lastError ?? null, existing.id);
+        .run(input.status, input.renderedText, input.lastError ?? null, delaySec, existing.id);
       return this.getDelivery(existing.id);
     }
 
@@ -475,8 +487,8 @@ export class RelayRepository {
     this.db
       .prepare(
         `INSERT INTO deliveries (
-           id, route_id, item_id, destination_id, status, rendered_text, last_error
-         ) VALUES (?, ?, ?, ?, ?, ?, ?)`
+           id, route_id, item_id, destination_id, status, rendered_text, last_error, next_attempt_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now', '+' || ? || ' seconds'))`
       )
       .run(
         id,
@@ -485,7 +497,8 @@ export class RelayRepository {
         input.destinationId,
         input.status,
         input.renderedText,
-        input.lastError ?? null
+        input.lastError ?? null,
+        delaySec
       );
 
     return this.getDelivery(id);

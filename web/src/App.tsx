@@ -21,6 +21,7 @@ import type {
 } from '../../src/shared/types';
 import { api } from './api';
 import { RelayHubLogo } from './components/RelayHubLogo';
+import { PlatformIcon } from './components/PlatformIcon';
 import { OverviewTab } from './components/OverviewTab';
 import { SourcesTab } from './components/SourcesTab';
 import { DestinationsTab } from './components/DestinationsTab';
@@ -236,8 +237,9 @@ export function App() {
                         : 'bg-[var(--fg-secondary)]'
                   }`}
                 />
+                <PlatformIcon platform="whatsapp-channel" size={13} branded />
                 <span className="font-mono text-[11px]">
-                  {waConnected && wa?.phone ? `WA +${wa.phone}` : `WA ${wa?.status ?? '...'}`}
+                  {waConnected && wa?.phone ? `+${wa.phone}` : wa?.status ?? '...'}
                 </span>
               </button>
 
@@ -252,7 +254,8 @@ export function App() {
                     xConfigured ? 'bg-[var(--signal-live)]' : 'bg-[var(--fg-secondary)]'
                   }`}
                 />
-                <span className="font-mono text-[11px]">{xConfigured ? 'X Cookie' : 'X Guest'}</span>
+                <PlatformIcon platform="x" size={12} />
+                <span className="font-mono text-[11px]">{xConfigured ? 'Cookie' : 'Guest'}</span>
               </button>
 
               <button
@@ -334,6 +337,7 @@ export function App() {
             {tab === 'sources' && (
               <SourcesTab
                 sources={sources}
+                destinations={destinations}
                 xConfigured={xConfigured}
                 onOpenSettings={() => setTab('settings')}
                 onReload={() => void loadAll()}

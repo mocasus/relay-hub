@@ -65,12 +65,43 @@ export type DestinationConfig =
   | DiscordConfig
   | Record<string, unknown>;
 
+export interface TextReplaceRule {
+  find: string;
+  replace: string;
+}
+
 export interface RouteFilters {
   skipReplies: boolean;
   skipReposts: boolean;
+  skipQuotes?: boolean;
   mediaOnly: boolean;
+  mediaTypes?: 'all' | 'image' | 'video';
   includeKeywords: string[];
   excludeKeywords: string[];
+  regexInclude?: string;
+  regexExclude?: string;
+  minTextLength?: number;
+  maxTextLength?: number;
+  stripUrls?: boolean;
+  replaceRules?: TextReplaceRule[];
+  quietHoursStart?: string;
+  quietHoursEnd?: string;
+}
+
+export interface DiagnosticsResponse {
+  ok: boolean;
+  nodeVersion: string;
+  uptimeSec: number;
+  relayMode: RelayMode;
+  whatsapp: WhatsAppSessionStatus;
+  xCookie: {
+    configured: boolean;
+    authTokenLength: number;
+    ct0Length: number;
+    looksValid: boolean;
+    hint: string;
+  };
+  sourceErrors: Array<{ id: string; name: string; lastError: string }>;
 }
 
 export interface SourceRecord {
