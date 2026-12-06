@@ -1,0 +1,203 @@
+import type { NormalizedPost, SourceType } from '../../shared/types.js';
+import type { RelayRepository } from '../db/repositories.js';
+import { getSourceAdapter } from '../adapters/sources/registry.js';
+import type { SourceAdapter } from '../adapters/sources/types.js';
+import { passesRouteFilters, renderTemplate } from './template.js';
+import { hubEvents } from './events.js';
+import { logger } from '../logger.js';
+
+export interface PollResult {
+  sourceId: string;
+  fetchedCount: number;
+  newItemsCount: number;
+  enqueuedCount: number;
+  seededNow: boolean;
+}
+
+export class SourcePoller {
+  private timer: NodeJS.Timeout | null = null;
+  private readonly inFlight = new Set<string>();
+
+  constructor(
+    private readonly repo: RelayRepository,
+    private readonly resolveAdapter: (type: SourceType) => SourceAdapter = getSourceAdapter
+  ) {}
+
+  start(): void {
+    if (this.timer) return;
+    this.timer = setInterval(() => {
+      void this.tick();
+    }, 5_000);
+    void this.tick();
+  }
+
+  stop(): void {
+    if (this.timer) {
+      clearInterval(this.timer);
+      this.timer = null;
+    }
+  }
+
+  async tick(): Promise<void> {
+    const sources = this.repo.listSources().filter((s) => s.enabled);
+    const now = Date.now();
+
+    for (const source of sources) {
+      if (this.inFlight.has(source.id)) continue;
+
+      const lastMs = source.lastPolledAt ? new Date(source.lastPolledAt).getTime() : 0;
+      const due = !lastMs || now - lastMs >= source.pollIntervalSec * 1000;
+      if (!due) continue;
+
+      void this.pollSource(source.id);
+    }
+  }
+
+  async testFetch(sourceId: string): Promise<NormalizedPost[]> {
+    const source = this.repo.getSource(sourceId);
+    if (!source) throw new Error('Source tidak ditemukan');
+
+    const adapter = this.resolveAdapter(source.type);
+    const settings = this.repo.getSettings();
+    return adapter.fetchLatest(source, {
+      settings,
+      updateSourceConfig: (patch) => {
+        this.repo.updateSource(source.id, { config: { ...source.config, ...patch } });
+      },
+    });
+  }
+
+  async pollSource(
+    sourceId: string,
+    options?: { forceEnqueueLatest?: boolean }
+  ): Promise<PollResult> {
+    if (this.inFlight.has(sourceId)) {
+      return { sourceId, fetchedCount: 0, newItemsCount: 0, enqueuedCount: 0, seededNow: false };
+    }
+
+    const source = this.repo.getSource(sourceId);
+    if (!source) {
+      throw new Error('Source tidak ditemukan');
+    }
+
+    this.inFlight.add(sourceId);
+
+    try {
+      const adapter = this.resolveAdapter(source.type);
+      const settings = this.repo.getSettings();
+
+      const posts = await adapter.fetchLatest(source, {
+        settings,
+        updateSourceConfig: (patch) => {
+          this.repo.updateSource(source.id, { config: { ...source.config, ...patch } });
+        },
+      });
+
+      const newItems = [];
+      for (const post of posts) {
+        const { item, isNew } = this.repo.insertItemIfNew(source.id, post);
+        if (isNew) {
+          newItems.push({ item, post });
+        }
+      }
+
+      const nowIso = new Date().toISOString();
+
+      // Baseline seed on the first successful poll so old posts are never blasted to channels
+      if (!source.seeded && !options?.forceEnqueueLatest) {
+        this.repo.updateSource(source.id, {
+          seeded: true,
+          lastPolledAt: nowIso,
+          lastError: null,
+        });
+
+        hubEvents.publish('source.polled', {
+          sourceId: source.id,
+          seededNow: true,
+          fetchedCount: posts.length,
+        });
+
+        return {
+          sourceId: source.id,
+          fetchedCount: posts.length,
+          newItemsCount: newItems.length,
+          enqueuedCount: 0,
+          seededNow: true,
+        };
+      }
+
+      const routes = this.repo.listRoutesForSource(source.id);
+      let enqueuedCount = 0;
+
+      const itemsToProcess = options?.forceEnqueueLatest
+        ? (newItems.length > 0 ? [newItems.at(-1)!] : [])
+        : newItems;
+
+      for (const { item, post } of itemsToProcess) {
+        for (const route of routes) {
+          const dest = this.repo.getDestination(route.destinationId);
+          if (!dest || !dest.enabled) continue;
+
+          const verdict = passesRouteFilters(post, route.filters);
+          const renderedText = renderTemplate(route.template, post);
+
+          if (!verdict.allowed) {
+            this.repo.enqueueDelivery({
+              routeId: route.id,
+              itemId: item.id,
+              destinationId: dest.id,
+              status: 'SKIPPED',
+              renderedText,
+              lastError: verdict.reason ?? null,
+            });
+            continue;
+          }
+
+          const created = this.repo.enqueueDelivery({
+            routeId: route.id,
+            itemId: item.id,
+            destinationId: dest.id,
+            status: route.autoPublish ? 'PENDING' : 'DRAFT',
+            renderedText,
+          });
+
+          if (created) {
+            enqueuedCount += 1;
+            hubEvents.publish('delivery.updated', { deliveryId: created.id, status: created.status });
+          }
+        }
+      }
+
+      this.repo.updateSource(source.id, {
+        seeded: true,
+        lastPolledAt: nowIso,
+        lastError: null,
+      });
+
+      hubEvents.publish('source.polled', {
+        sourceId: source.id,
+        fetchedCount: posts.length,
+        newItemsCount: newItems.length,
+        enqueuedCount,
+      });
+
+      return {
+        sourceId: source.id,
+        fetchedCount: posts.length,
+        newItemsCount: newItems.length,
+        enqueuedCount,
+        seededNow: false,
+      };
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      logger.error({ err: error, sourceId }, 'Source polling failed');
+      this.repo.updateSource(source.id, {
+        lastPolledAt: new Date().toISOString(),
+        lastError: msg,
+      });
+      throw error;
+    } finally {
+      this.inFlight.delete(sourceId);
+    }
+  }
+}

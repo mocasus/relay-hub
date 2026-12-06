@@ -1,0 +1,669 @@
+import crypto from 'node:crypto';
+import type { DatabaseSync } from 'node:sqlite';
+import type {
+  AppSettings,
+  DeliveryRecord,
+  DeliveryStatus,
+  DestinationConfig,
+  DestinationRecord,
+  DestinationType,
+  ItemRecord,
+  MediaAttachment,
+  NormalizedPost,
+  RouteFilters,
+  RouteRecord,
+  SourceConfig,
+  SourceRecord,
+  SourceType,
+  WhatsAppDriver,
+} from '../../shared/types.js';
+import { envConfig } from '../config.js';
+
+export const DEFAULT_FILTERS: RouteFilters = {
+  skipReplies: true,
+  skipReposts: true,
+  mediaOnly: false,
+  includeKeywords: [],
+  excludeKeywords: [],
+};
+
+function parseJson<T>(raw: unknown, fallback: T): T {
+  if (typeof raw !== 'string') return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function mapSource(row: Record<string, unknown>): SourceRecord {
+  return {
+    id: String(row.id),
+    type: row.type as SourceType,
+    name: String(row.name),
+    config: parseJson<SourceConfig>(row.config_json, {}),
+    pollIntervalSec: Number(row.poll_interval_sec),
+    enabled: Boolean(row.enabled),
+    seeded: Boolean(row.seeded),
+    lastPolledAt: row.last_polled_at ? String(row.last_polled_at) : null,
+    lastError: row.last_error ? String(row.last_error) : null,
+    createdAt: String(row.created_at),
+  };
+}
+
+function mapDestination(row: Record<string, unknown>): DestinationRecord {
+  return {
+    id: String(row.id),
+    type: row.type as DestinationType,
+    name: String(row.name),
+    config: parseJson<DestinationConfig>(row.config_json, {}),
+    enabled: Boolean(row.enabled),
+    createdAt: String(row.created_at),
+  };
+}
+
+function mapRoute(row: Record<string, unknown>): RouteRecord {
+  const parsed = parseJson<Partial<RouteFilters>>(row.filters_json, {});
+  return {
+    id: String(row.id),
+    sourceId: String(row.source_id),
+    destinationId: String(row.destination_id),
+    enabled: Boolean(row.enabled),
+    autoPublish: Boolean(row.auto_publish),
+    template: String(row.template),
+    filters: { ...DEFAULT_FILTERS, ...parsed },
+    createdAt: String(row.created_at),
+  };
+}
+
+function mapItem(row: Record<string, unknown>): ItemRecord {
+  return {
+    id: String(row.id),
+    sourceId: String(row.source_id),
+    externalId: String(row.external_id),
+    authorHandle: String(row.author_handle),
+    authorName: String(row.author_name),
+    text: String(row.text),
+    url: String(row.url),
+    media: parseJson<MediaAttachment[]>(row.media_json, []),
+    metadata: parseJson<NormalizedPost['metadata']>(row.metadata_json, {}),
+    publishedAt: String(row.published_at),
+    fetchedAt: String(row.fetched_at),
+  };
+}
+
+function mapDelivery(row: Record<string, unknown>): DeliveryRecord {
+  const base: DeliveryRecord = {
+    id: String(row.id),
+    routeId: String(row.route_id),
+    itemId: String(row.item_id),
+    destinationId: String(row.destination_id),
+    status: row.status as DeliveryStatus,
+    attempts: Number(row.attempts),
+    maxAttempts: Number(row.max_attempts),
+    nextAttemptAt: String(row.next_attempt_at),
+    externalMessageId: row.external_message_id ? String(row.external_message_id) : null,
+    renderedText: row.rendered_text ? String(row.rendered_text) : null,
+    lastError: row.last_error ? String(row.last_error) : null,
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+  };
+
+  if (row.item_external_id) {
+    base.item = {
+      id: String(row.item_id),
+      sourceId: String(row.item_source_id),
+      externalId: String(row.item_external_id),
+      authorHandle: String(row.item_author_handle),
+      authorName: String(row.item_author_name),
+      text: String(row.item_text),
+      url: String(row.item_url),
+      media: parseJson<MediaAttachment[]>(row.item_media_json, []),
+      metadata: parseJson<NormalizedPost['metadata']>(row.item_metadata_json, {}),
+      publishedAt: String(row.item_published_at),
+      fetchedAt: String(row.item_fetched_at),
+    };
+  }
+  if (row.destination_name) base.destinationName = String(row.destination_name);
+  if (row.destination_type) base.destinationType = row.destination_type as DestinationType;
+  if (row.source_name) base.sourceName = String(row.source_name);
+
+  return base;
+}
+
+export class RelayRepository {
+  constructor(private readonly db: DatabaseSync) {}
+
+  getSettings(): AppSettings {
+    const rows = this.db.prepare('SELECT key, value FROM settings').all() as Array<{
+      key: string;
+      value: string;
+    }>;
+    const map = new Map(rows.map((r) => [r.key, r.value]));
+
+    const driverRaw = map.get('waDriver') ?? envConfig.waDriver;
+    const waDriver: WhatsAppDriver = driverRaw === 'baileys' ? 'baileys' : 'waha';
+
+    return {
+      waDriver,
+      wahaBaseUrl: (map.get('wahaBaseUrl') ?? envConfig.wahaBaseUrl).replace(/\/+$/, ''),
+      wahaApiKey: map.get('wahaApiKey') ?? envConfig.wahaApiKey,
+      wahaSession: map.get('wahaSession') ?? envConfig.wahaSession,
+      xAuthToken: map.get('xAuthToken') ?? envConfig.xAuthToken,
+      xCt0: map.get('xCt0') ?? envConfig.xCt0,
+      minSendDelayMs: Number(map.get('minSendDelayMs') ?? envConfig.minSendDelayMs),
+    };
+  }
+
+  updateSettings(patch: Partial<AppSettings>): AppSettings {
+    const stmt = this.db.prepare(`
+      INSERT INTO settings (key, value, updated_at)
+      VALUES (?, ?, datetime('now'))
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')
+    `);
+
+    for (const [key, value] of Object.entries(patch)) {
+      if (value === undefined) continue;
+      stmt.run(key, String(value));
+    }
+
+    return this.getSettings();
+  }
+
+  listSources(): SourceRecord[] {
+    const rows = this.db
+      .prepare('SELECT * FROM sources ORDER BY created_at DESC')
+      .all() as Record<string, unknown>[];
+    return rows.map(mapSource);
+  }
+
+  getSource(id: string): SourceRecord | null {
+    const row = this.db.prepare('SELECT * FROM sources WHERE id = ?').get(id) as
+      | Record<string, unknown>
+      | undefined;
+    return row ? mapSource(row) : null;
+  }
+
+  createSource(input: {
+    type: SourceType;
+    name: string;
+    config: SourceConfig;
+    pollIntervalSec?: number;
+    enabled?: boolean;
+  }): SourceRecord {
+    const id = crypto.randomUUID();
+    this.db
+      .prepare(
+        `INSERT INTO sources (id, type, name, config_json, poll_interval_sec, enabled)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        id,
+        input.type,
+        input.name,
+        JSON.stringify(input.config),
+        input.pollIntervalSec ?? 90,
+        input.enabled === false ? 0 : 1
+      );
+    return this.getSource(id)!;
+  }
+
+  updateSource(
+    id: string,
+    patch: Partial<{
+      name: string;
+      config: SourceConfig;
+      pollIntervalSec: number;
+      enabled: boolean;
+      seeded: boolean;
+      lastPolledAt: string | null;
+      lastError: string | null;
+    }>
+  ): SourceRecord | null {
+    const current = this.getSource(id);
+    if (!current) return null;
+
+    this.db
+      .prepare(
+        `UPDATE sources
+         SET name = ?, config_json = ?, poll_interval_sec = ?, enabled = ?, seeded = ?, last_polled_at = ?, last_error = ?
+         WHERE id = ?`
+      )
+      .run(
+        patch.name ?? current.name,
+        JSON.stringify(patch.config ?? current.config),
+        patch.pollIntervalSec ?? current.pollIntervalSec,
+        (patch.enabled ?? current.enabled) ? 1 : 0,
+        (patch.seeded ?? current.seeded) ? 1 : 0,
+        patch.lastPolledAt !== undefined ? patch.lastPolledAt : current.lastPolledAt,
+        patch.lastError !== undefined ? patch.lastError : current.lastError,
+        id
+      );
+
+    return this.getSource(id);
+  }
+
+  deleteSource(id: string): boolean {
+    const res = this.db.prepare('DELETE FROM sources WHERE id = ?').run(id);
+    return Number(res.changes) > 0;
+  }
+
+  listDestinations(): DestinationRecord[] {
+    const rows = this.db
+      .prepare('SELECT * FROM destinations ORDER BY created_at DESC')
+      .all() as Record<string, unknown>[];
+    return rows.map(mapDestination);
+  }
+
+  getDestination(id: string): DestinationRecord | null {
+    const row = this.db.prepare('SELECT * FROM destinations WHERE id = ?').get(id) as
+      | Record<string, unknown>
+      | undefined;
+    return row ? mapDestination(row) : null;
+  }
+
+  createDestination(input: {
+    type: DestinationType;
+    name: string;
+    config: DestinationConfig;
+    enabled?: boolean;
+  }): DestinationRecord {
+    const id = crypto.randomUUID();
+    this.db
+      .prepare(
+        `INSERT INTO destinations (id, type, name, config_json, enabled)
+         VALUES (?, ?, ?, ?, ?)`
+      )
+      .run(
+        id,
+        input.type,
+        input.name,
+        JSON.stringify(input.config),
+        input.enabled === false ? 0 : 1
+      );
+    return this.getDestination(id)!;
+  }
+
+  updateDestination(
+    id: string,
+    patch: Partial<{ name: string; config: DestinationConfig; enabled: boolean }>
+  ): DestinationRecord | null {
+    const current = this.getDestination(id);
+    if (!current) return null;
+
+    this.db
+      .prepare('UPDATE destinations SET name = ?, config_json = ?, enabled = ? WHERE id = ?')
+      .run(
+        patch.name ?? current.name,
+        JSON.stringify(patch.config ?? current.config),
+        (patch.enabled ?? current.enabled) ? 1 : 0,
+        id
+      );
+    return this.getDestination(id);
+  }
+
+  deleteDestination(id: string): boolean {
+    const res = this.db.prepare('DELETE FROM destinations WHERE id = ?').run(id);
+    return Number(res.changes) > 0;
+  }
+
+  listRoutes(): RouteRecord[] {
+    const rows = this.db
+      .prepare('SELECT * FROM routes ORDER BY created_at DESC')
+      .all() as Record<string, unknown>[];
+    return rows.map(mapRoute);
+  }
+
+  listRoutesForSource(sourceId: string): RouteRecord[] {
+    const rows = this.db
+      .prepare('SELECT * FROM routes WHERE source_id = ? AND enabled = 1')
+      .all(sourceId) as Record<string, unknown>[];
+    return rows.map(mapRoute);
+  }
+
+  getRoute(id: string): RouteRecord | null {
+    const row = this.db.prepare('SELECT * FROM routes WHERE id = ?').get(id) as
+      | Record<string, unknown>
+      | undefined;
+    return row ? mapRoute(row) : null;
+  }
+
+  createRoute(input: {
+    sourceId: string;
+    destinationId: string;
+    enabled?: boolean;
+    autoPublish?: boolean;
+    template?: string;
+    filters?: Partial<RouteFilters>;
+  }): RouteRecord {
+    const id = crypto.randomUUID();
+    const filters: RouteFilters = { ...DEFAULT_FILTERS, ...(input.filters ?? {}) };
+    this.db
+      .prepare(
+        `INSERT INTO routes (id, source_id, destination_id, enabled, auto_publish, template, filters_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        id,
+        input.sourceId,
+        input.destinationId,
+        input.enabled === false ? 0 : 1,
+        input.autoPublish === false ? 0 : 1,
+        input.template ?? '{{text}}',
+        JSON.stringify(filters)
+      );
+    return this.getRoute(id)!;
+  }
+
+  updateRoute(
+    id: string,
+    patch: Partial<{
+      enabled: boolean;
+      autoPublish: boolean;
+      template: string;
+      filters: Partial<RouteFilters>;
+    }>
+  ): RouteRecord | null {
+    const current = this.getRoute(id);
+    if (!current) return null;
+
+    const mergedFilters: RouteFilters = { ...current.filters, ...(patch.filters ?? {}) };
+    this.db
+      .prepare(
+        `UPDATE routes
+         SET enabled = ?, auto_publish = ?, template = ?, filters_json = ?
+         WHERE id = ?`
+      )
+      .run(
+        (patch.enabled ?? current.enabled) ? 1 : 0,
+        (patch.autoPublish ?? current.autoPublish) ? 1 : 0,
+        patch.template ?? current.template,
+        JSON.stringify(mergedFilters),
+        id
+      );
+    return this.getRoute(id);
+  }
+
+  deleteRoute(id: string): boolean {
+    const res = this.db.prepare('DELETE FROM routes WHERE id = ?').run(id);
+    return Number(res.changes) > 0;
+  }
+
+  insertItemIfNew(sourceId: string, post: NormalizedPost): { item: ItemRecord; isNew: boolean } {
+    const existing = this.db
+      .prepare('SELECT * FROM items WHERE source_id = ? AND external_id = ?')
+      .get(sourceId, post.externalId) as Record<string, unknown> | undefined;
+
+    if (existing) {
+      return { item: mapItem(existing), isNew: false };
+    }
+
+    const id = crypto.randomUUID();
+    this.db
+      .prepare(
+        `INSERT INTO items (
+           id, source_id, external_id, author_handle, author_name,
+           text, url, media_json, metadata_json, published_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        id,
+        sourceId,
+        post.externalId,
+        post.authorHandle,
+        post.authorName,
+        post.text,
+        post.url,
+        JSON.stringify(post.media),
+        JSON.stringify(post.metadata),
+        post.publishedAt
+      );
+
+    const row = this.db.prepare('SELECT * FROM items WHERE id = ?').get(id) as Record<
+      string,
+      unknown
+    >;
+    return { item: mapItem(row), isNew: true };
+  }
+
+  listItemsBySource(sourceId: string, limit = 20): ItemRecord[] {
+    const rows = this.db
+      .prepare('SELECT * FROM items WHERE source_id = ? ORDER BY published_at DESC LIMIT ?')
+      .all(sourceId, limit) as Record<string, unknown>[];
+    return rows.map(mapItem);
+  }
+
+  getItem(id: string): ItemRecord | null {
+    const row = this.db.prepare('SELECT * FROM items WHERE id = ?').get(id) as
+      | Record<string, unknown>
+      | undefined;
+    return row ? mapItem(row) : null;
+  }
+
+  enqueueDelivery(input: {
+    routeId: string;
+    itemId: string;
+    destinationId: string;
+    status: 'PENDING' | 'DRAFT' | 'SKIPPED';
+    renderedText: string;
+    lastError?: string | null;
+  }): DeliveryRecord | null {
+    const existing = this.db
+      .prepare('SELECT id FROM deliveries WHERE route_id = ? AND item_id = ?')
+      .get(input.routeId, input.itemId) as { id: string } | undefined;
+
+    if (existing) return null;
+
+    const id = crypto.randomUUID();
+    this.db
+      .prepare(
+        `INSERT INTO deliveries (
+           id, route_id, item_id, destination_id, status, rendered_text, last_error
+         ) VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        id,
+        input.routeId,
+        input.itemId,
+        input.destinationId,
+        input.status,
+        input.renderedText,
+        input.lastError ?? null
+      );
+
+    return this.getDelivery(id);
+  }
+
+  getDelivery(id: string): DeliveryRecord | null {
+    const row = this.db
+      .prepare(
+        `SELECT d.*,
+                i.source_id AS item_source_id,
+                i.external_id AS item_external_id,
+                i.author_handle AS item_author_handle,
+                i.author_name AS item_author_name,
+                i.text AS item_text,
+                i.url AS item_url,
+                i.media_json AS item_media_json,
+                i.metadata_json AS item_metadata_json,
+                i.published_at AS item_published_at,
+                i.fetched_at AS item_fetched_at,
+                dest.name AS destination_name,
+                dest.type AS destination_type,
+                s.name AS source_name
+         FROM deliveries d
+         LEFT JOIN items i ON i.id = d.item_id
+         LEFT JOIN destinations dest ON dest.id = d.destination_id
+         LEFT JOIN sources s ON s.id = i.source_id
+         WHERE d.id = ?`
+      )
+      .get(id) as Record<string, unknown> | undefined;
+    return row ? mapDelivery(row) : null;
+  }
+
+  listDeliveries(limit = 50, status?: DeliveryStatus): DeliveryRecord[] {
+    const whereClause = status ? 'WHERE d.status = ?' : '';
+    const sql = `
+      SELECT d.*,
+             i.source_id AS item_source_id,
+             i.external_id AS item_external_id,
+             i.author_handle AS item_author_handle,
+             i.author_name AS item_author_name,
+             i.text AS item_text,
+             i.url AS item_url,
+             i.media_json AS item_media_json,
+             i.metadata_json AS item_metadata_json,
+             i.published_at AS item_published_at,
+             i.fetched_at AS item_fetched_at,
+             dest.name AS destination_name,
+             dest.type AS destination_type,
+             s.name AS source_name
+      FROM deliveries d
+      LEFT JOIN items i ON i.id = d.item_id
+      LEFT JOIN destinations dest ON dest.id = d.destination_id
+      LEFT JOIN sources s ON s.id = i.source_id
+      ${whereClause}
+      ORDER BY d.created_at DESC
+      LIMIT ?
+    `;
+
+    const rows = (status
+      ? this.db.prepare(sql).all(status, limit)
+      : this.db.prepare(sql).all(limit)) as Record<string, unknown>[];
+    return rows.map(mapDelivery);
+  }
+
+  claimNextPendingDelivery(): DeliveryRecord | null {
+    const row = this.db
+      .prepare(
+        `SELECT id FROM deliveries
+         WHERE status = 'PENDING' AND datetime(next_attempt_at) <= datetime('now')
+         ORDER BY created_at ASC
+         LIMIT 1`
+      )
+      .get() as { id: string } | undefined;
+
+    if (!row) return null;
+
+    const updated = this.db
+      .prepare(
+        `UPDATE deliveries
+         SET status = 'SENDING', attempts = attempts + 1, updated_at = datetime('now')
+         WHERE id = ? AND status = 'PENDING'`
+      )
+      .run(row.id);
+
+    if (Number(updated.changes) === 0) return null;
+    return this.getDelivery(row.id);
+  }
+
+  markDeliverySucceeded(id: string, externalMessageId: string): DeliveryRecord | null {
+    this.db
+      .prepare(
+        `UPDATE deliveries
+         SET status = 'DELIVERED', external_message_id = ?, last_error = NULL, updated_at = datetime('now')
+         WHERE id = ?`
+      )
+      .run(externalMessageId, id);
+    return this.getDelivery(id);
+  }
+
+  markDeliveryFailed(id: string, errorMessage: string, retryDelaySec?: number): DeliveryRecord | null {
+    if (retryDelaySec !== undefined) {
+      this.db
+        .prepare(
+          `UPDATE deliveries
+           SET status = 'PENDING',
+               last_error = ?,
+               next_attempt_at = datetime('now', '+' || ? || ' seconds'),
+               updated_at = datetime('now')
+           WHERE id = ?`
+        )
+        .run(errorMessage, retryDelaySec, id);
+    } else {
+      this.db
+        .prepare(
+          `UPDATE deliveries
+           SET status = 'FAILED', last_error = ?, updated_at = datetime('now')
+           WHERE id = ?`
+        )
+        .run(errorMessage, id);
+    }
+    return this.getDelivery(id);
+  }
+
+  retryDelivery(id: string): DeliveryRecord | null {
+    this.db
+      .prepare(
+        `UPDATE deliveries
+         SET status = 'PENDING', attempts = 0, last_error = NULL,
+             next_attempt_at = datetime('now'), updated_at = datetime('now')
+         WHERE id = ?`
+      )
+      .run(id);
+    return this.getDelivery(id);
+  }
+
+  approveDraftDelivery(id: string, renderedText?: string): DeliveryRecord | null {
+    if (renderedText !== undefined) {
+      this.db
+        .prepare(
+          `UPDATE deliveries
+           SET status = 'PENDING', rendered_text = ?, next_attempt_at = datetime('now'), updated_at = datetime('now')
+           WHERE id = ? AND status = 'DRAFT'`
+        )
+        .run(renderedText, id);
+    } else {
+      this.db
+        .prepare(
+          `UPDATE deliveries
+           SET status = 'PENDING', next_attempt_at = datetime('now'), updated_at = datetime('now')
+           WHERE id = ? AND status = 'DRAFT'`
+        )
+        .run(id);
+    }
+    return this.getDelivery(id);
+  }
+
+  getOverviewCounts() {
+    const sourcesRow = this.db
+      .prepare(
+        `SELECT COUNT(*) AS total, SUM(CASE WHEN enabled = 1 THEN 1 ELSE 0 END) AS active FROM sources`
+      )
+      .get() as { total: number; active: number | null };
+
+    const destRow = this.db.prepare('SELECT COUNT(*) AS total FROM destinations').get() as {
+      total: number;
+    };
+    const routesRow = this.db
+      .prepare('SELECT COUNT(*) AS total FROM routes WHERE enabled = 1')
+      .get() as { total: number };
+
+    const delivRow = this.db
+      .prepare(
+        `SELECT
+           SUM(CASE WHEN status = 'DELIVERED' AND datetime(updated_at) >= datetime('now', '-24 hours') THEN 1 ELSE 0 END) AS delivered24h,
+           SUM(CASE WHEN status IN ('PENDING', 'SENDING') THEN 1 ELSE 0 END) AS pending,
+           SUM(CASE WHEN status = 'FAILED' THEN 1 ELSE 0 END) AS failed,
+           SUM(CASE WHEN status = 'DRAFT' THEN 1 ELSE 0 END) AS drafts
+         FROM deliveries`
+      )
+      .get() as {
+      delivered24h: number | null;
+      pending: number | null;
+      failed: number | null;
+      drafts: number | null;
+    };
+
+    return {
+      sources: Number(sourcesRow.total ?? 0),
+      activeSources: Number(sourcesRow.active ?? 0),
+      destinations: Number(destRow.total ?? 0),
+      routes: Number(routesRow.total ?? 0),
+      delivered24h: Number(delivRow.delivered24h ?? 0),
+      pending: Number(delivRow.pending ?? 0),
+      failed: Number(delivRow.failed ?? 0),
+      drafts: Number(delivRow.drafts ?? 0),
+    };
+  }
+}

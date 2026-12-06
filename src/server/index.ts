@@ -1,0 +1,70 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import express from 'express';
+import { envConfig } from './config.js';
+import { logger } from './logger.js';
+import { createDatabase } from './db/client.js';
+import { RelayRepository } from './db/repositories.js';
+import { SourcePoller } from './engine/poller.js';
+import { DeliveryWorker } from './engine/worker.js';
+import { createApiRouter } from './api/routes.js';
+import { localBaileys } from './adapters/destinations/whatsapp-baileys.js';
+
+export function createApp(opts?: { dbPath?: string; dataDir?: string; startLoops?: boolean }) {
+  const dataDir = opts?.dataDir ?? envConfig.dataDir;
+  const dbPath = opts?.dbPath ?? path.join(dataDir, 'relayhub.db');
+
+  const db = createDatabase(dbPath);
+  const repo = new RelayRepository(db);
+  const poller = new SourcePoller(repo);
+  const worker = new DeliveryWorker(repo, dataDir);
+
+  const app = express();
+  app.use(express.json({ limit: '2mb' }));
+  app.use('/api', createApiRouter({ repo, poller, dataDir, autoSeedOnCreate: opts?.startLoops !== false }));
+
+  const webDistDir = path.resolve(import.meta.dirname, '../web');
+  if (fs.existsSync(webDistDir)) {
+    app.use(express.static(webDistDir));
+    app.get('/{*splat}', (_req, res) => {
+      res.sendFile(path.join(webDistDir, 'index.html'));
+    });
+  }
+
+  if (opts?.startLoops !== false) {
+    poller.start();
+    worker.start();
+
+    // Auto-resume local Baileys session if the user already scanned QR previously
+    const settings = repo.getSettings();
+    if (settings.waDriver === 'baileys' && localBaileys.hasSavedAuth(dataDir)) {
+      void localBaileys.connect(dataDir);
+    }
+  }
+
+  return { app, db, repo, poller, worker };
+}
+
+const isEntryPoint =
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === path.resolve(import.meta.filename);
+
+if (isEntryPoint) {
+  const { app, db, poller, worker } = createApp();
+  const server = app.listen(envConfig.port, () => {
+    logger.info({ port: envConfig.port, dataDir: envConfig.dataDir }, 'RelayHub server listening');
+  });
+
+  const shutdown = () => {
+    logger.info('Shutting down RelayHub...');
+    poller.stop();
+    worker.stop();
+    server.close(() => {
+      db.close();
+      process.exit(0);
+    });
+  };
+
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+}

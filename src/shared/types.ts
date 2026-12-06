@@ -1,0 +1,179 @@
+export type SourceType = 'x' | 'rss';
+export type DestinationType = 'whatsapp-channel' | 'telegram' | 'discord';
+export type WhatsAppDriver = 'waha' | 'baileys';
+export type DeliveryStatus =
+  | 'DRAFT'
+  | 'PENDING'
+  | 'SENDING'
+  | 'DELIVERED'
+  | 'FAILED'
+  | 'SKIPPED';
+
+export interface MediaAttachment {
+  type: 'image' | 'video' | 'gif';
+  url: string;
+  mimeType?: string;
+  filename?: string;
+}
+
+export interface NormalizedPost {
+  externalId: string;
+  sourceType: SourceType;
+  authorHandle: string;
+  authorName: string;
+  text: string;
+  url: string;
+  publishedAt: string;
+  media: MediaAttachment[];
+  metadata: {
+    isReply?: boolean;
+    isRepost?: boolean;
+    isQuote?: boolean;
+    quotedText?: string;
+  };
+}
+
+export interface XSourceConfig {
+  username: string;
+  userId?: string;
+}
+
+export interface RssSourceConfig {
+  feedUrl: string;
+}
+
+export type SourceConfig = XSourceConfig | RssSourceConfig | Record<string, unknown>;
+
+export interface WhatsAppChannelConfig {
+  channelJid: string;
+  channelName?: string;
+}
+
+export interface TelegramConfig {
+  botToken: string;
+  chatId: string;
+}
+
+export interface DiscordConfig {
+  webhookUrl: string;
+}
+
+export type DestinationConfig =
+  | WhatsAppChannelConfig
+  | TelegramConfig
+  | DiscordConfig
+  | Record<string, unknown>;
+
+export interface RouteFilters {
+  skipReplies: boolean;
+  skipReposts: boolean;
+  mediaOnly: boolean;
+  includeKeywords: string[];
+  excludeKeywords: string[];
+}
+
+export interface SourceRecord {
+  id: string;
+  type: SourceType;
+  name: string;
+  config: SourceConfig;
+  pollIntervalSec: number;
+  enabled: boolean;
+  seeded: boolean;
+  lastPolledAt: string | null;
+  lastError: string | null;
+  createdAt: string;
+}
+
+export interface DestinationRecord {
+  id: string;
+  type: DestinationType;
+  name: string;
+  config: DestinationConfig;
+  enabled: boolean;
+  createdAt: string;
+}
+
+export interface RouteRecord {
+  id: string;
+  sourceId: string;
+  destinationId: string;
+  enabled: boolean;
+  autoPublish: boolean;
+  template: string;
+  filters: RouteFilters;
+  createdAt: string;
+}
+
+export interface ItemRecord {
+  id: string;
+  sourceId: string;
+  externalId: string;
+  authorHandle: string;
+  authorName: string;
+  text: string;
+  url: string;
+  media: MediaAttachment[];
+  metadata: NormalizedPost['metadata'];
+  publishedAt: string;
+  fetchedAt: string;
+}
+
+export interface DeliveryRecord {
+  id: string;
+  routeId: string;
+  itemId: string;
+  destinationId: string;
+  status: DeliveryStatus;
+  attempts: number;
+  maxAttempts: number;
+  nextAttemptAt: string;
+  externalMessageId: string | null;
+  renderedText: string | null;
+  lastError: string | null;
+  createdAt: string;
+  updatedAt: string;
+  item?: ItemRecord;
+  destinationName?: string;
+  destinationType?: DestinationType;
+  sourceName?: string;
+}
+
+export interface AppSettings {
+  waDriver: WhatsAppDriver;
+  wahaBaseUrl: string;
+  wahaApiKey: string;
+  wahaSession: string;
+  xAuthToken: string;
+  xCt0: string;
+  minSendDelayMs: number;
+}
+
+export interface WhatsAppSessionStatus {
+  driver: WhatsAppDriver;
+  status: 'CONNECTED' | 'SCAN_QR' | 'CONNECTING' | 'DISCONNECTED' | 'ERROR';
+  phone?: string;
+  detail?: string;
+}
+
+export interface WhatsAppChannelInfo {
+  id: string;
+  name: string;
+  role?: string;
+  subscribersCount?: number;
+}
+
+export interface OverviewResponse {
+  whatsapp: WhatsAppSessionStatus;
+  counts: {
+    sources: number;
+    activeSources: number;
+    destinations: number;
+    routes: number;
+    delivered24h: number;
+    pending: number;
+    failed: number;
+    drafts: number;
+  };
+  recentDeliveries: DeliveryRecord[];
+}

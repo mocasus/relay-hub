@@ -1,0 +1,159 @@
+import type {
+  AppSettings,
+  DeliveryRecord,
+  DeliveryStatus,
+  DestinationConfig,
+  DestinationRecord,
+  DestinationType,
+  NormalizedPost,
+  OverviewResponse,
+  RouteFilters,
+  RouteRecord,
+  SourceConfig,
+  SourceRecord,
+  SourceType,
+  WhatsAppChannelInfo,
+  WhatsAppDriver,
+  WhatsAppSessionStatus,
+} from '../../src/shared/types';
+
+async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, {
+    headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
+    ...init,
+  });
+
+  const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+  if (!res.ok) {
+    throw new Error(data.error || `Permintaan gagal (${res.status})`);
+  }
+  return data;
+}
+
+export const api = {
+  getOverview: () => apiRequest<OverviewResponse>('/api/overview'),
+
+  getWhatsAppStatus: () => apiRequest<WhatsAppSessionStatus>('/api/whatsapp/status'),
+  connectWhatsApp: () => apiRequest<WhatsAppSessionStatus>('/api/whatsapp/connect', { method: 'POST' }),
+  disconnectWhatsApp: (wipeAuth = false) =>
+    apiRequest<WhatsAppSessionStatus>('/api/whatsapp/disconnect', {
+      method: 'POST',
+      body: JSON.stringify({ wipeAuth }),
+    }),
+  switchWhatsAppDriver: (driver: WhatsAppDriver) =>
+    apiRequest<{ settings: AppSettings; whatsapp: WhatsAppSessionStatus }>('/api/whatsapp/switch-driver', {
+      method: 'POST',
+      body: JSON.stringify({ driver }),
+    }),
+  getWhatsAppQr: () => apiRequest<{ qrDataUrl: string | null }>('/api/whatsapp/qr'),
+  listWhatsAppChannels: () => apiRequest<{ channels: WhatsAppChannelInfo[] }>('/api/whatsapp/channels'),
+  resolveWhatsAppChannel: (ref: string) =>
+    apiRequest<{ channel: WhatsAppChannelInfo }>('/api/whatsapp/resolve-channel', {
+      method: 'POST',
+      body: JSON.stringify({ ref }),
+    }),
+
+  listSources: () => apiRequest<{ sources: SourceRecord[] }>('/api/sources'),
+  createSource: (payload: {
+    type: SourceType;
+    name?: string;
+    config: SourceConfig;
+    pollIntervalSec?: number;
+  }) => apiRequest<{ source: SourceRecord }>('/api/sources', { method: 'POST', body: JSON.stringify(payload) }),
+  updateSource: (id: string, patch: Partial<{ name: string; pollIntervalSec: number; enabled: boolean }>) =>
+    apiRequest<{ source: SourceRecord }>(`/api/sources/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+  deleteSource: (id: string) => apiRequest<{ deleted: boolean }>(`/api/sources/${id}`, { method: 'DELETE' }),
+  syncSource: (id: string, forceEnqueueLatest = false) =>
+    apiRequest<{
+      result: { fetchedCount: number; newItemsCount: number; enqueuedCount: number; seededNow: boolean };
+    }>(`/api/sources/${id}/sync`, { method: 'POST', body: JSON.stringify({ forceEnqueueLatest }) }),
+  testSource: (id: string) =>
+    apiRequest<{ posts: NormalizedPost[]; totalFetched: number }>(`/api/sources/${id}/test`, {
+      method: 'POST',
+    }),
+
+  listDestinations: () => apiRequest<{ destinations: DestinationRecord[] }>('/api/destinations'),
+  createDestination: (payload: { type: DestinationType; name: string; config: DestinationConfig }) =>
+    apiRequest<{ destination: DestinationRecord }>('/api/destinations', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateDestination: (id: string, patch: Partial<{ name: string; enabled: boolean }>) =>
+    apiRequest<{ destination: DestinationRecord }>(`/api/destinations/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  deleteDestination: (id: string) =>
+    apiRequest<{ deleted: boolean }>(`/api/destinations/${id}`, { method: 'DELETE' }),
+  testDestination: (id: string, text?: string) =>
+    apiRequest<{ ok: boolean; externalMessageId: string }>(`/api/destinations/${id}/test`, {
+      method: 'POST',
+      body: JSON.stringify({ text }),
+    }),
+
+  listRoutes: () => apiRequest<{ routes: RouteRecord[] }>('/api/routes'),
+  createRoute: (payload: {
+    sourceId: string;
+    destinationId: string;
+    autoPublish?: boolean;
+    template?: string;
+    filters?: Partial<RouteFilters>;
+  }) => apiRequest<{ route: RouteRecord }>('/api/routes', { method: 'POST', body: JSON.stringify(payload) }),
+  updateRoute: (
+    id: string,
+    patch: Partial<{ enabled: boolean; autoPublish: boolean; template: string; filters: Partial<RouteFilters> }>
+  ) => apiRequest<{ route: RouteRecord }>(`/api/routes/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+  deleteRoute: (id: string) => apiRequest<{ deleted: boolean }>(`/api/routes/${id}`, { method: 'DELETE' }),
+
+  listDeliveries: (status?: DeliveryStatus) =>
+    apiRequest<{ deliveries: DeliveryRecord[] }>(
+      `/api/deliveries?limit=100${status ? `&status=${encodeURIComponent(status)}` : ''}`
+    ),
+  retryDelivery: (id: string) =>
+    apiRequest<{ delivery: DeliveryRecord }>(`/api/deliveries/${id}/retry`, { method: 'POST' }),
+  approveDelivery: (id: string, renderedText?: string) =>
+    apiRequest<{ delivery: DeliveryRecord }>(`/api/deliveries/${id}/approve`, {
+      method: 'POST',
+      body: JSON.stringify({ renderedText }),
+    }),
+
+  getSettings: () => apiRequest<{ settings: AppSettings }>('/api/settings'),
+  updateSettings: (patch: Partial<AppSettings>) =>
+    apiRequest<{ settings: AppSettings }>('/api/settings', { method: 'PUT', body: JSON.stringify(patch) }),
+  testXConnection: (payload?: { xAuthToken?: string; xCt0?: string }) =>
+    apiRequest<{ ok: boolean; mode: string; detail: string }>('/api/settings/test-x', {
+      method: 'POST',
+      body: JSON.stringify(payload ?? {}),
+    }),
+  testWahaConnection: (payload?: { wahaBaseUrl?: string; wahaApiKey?: string; wahaSession?: string }) =>
+    apiRequest<{ ok: boolean; status: WhatsAppSessionStatus }>('/api/settings/test-waha', {
+      method: 'POST',
+      body: JSON.stringify(payload ?? {}),
+    }),
+};
+
+export function formatTime(iso: string | null | undefined): string {
+  if (!iso) return 'Belum pernah';
+  const date = new Date(iso.endsWith('Z') || iso.includes('+') ? iso : `${iso}Z`);
+  if (Number.isNaN(date.getTime())) return iso;
+  return new Intl.DateTimeFormat('id-ID', {
+    day: '2-digit',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(date);
+}
+
+export function formatRelativeTime(iso: string | null | undefined): string {
+  if (!iso) return 'Belum dicek';
+  const date = new Date(iso.endsWith('Z') || iso.includes('+') ? iso : `${iso}Z`);
+  if (Number.isNaN(date.getTime())) return iso;
+  const diffSec = Math.max(0, Math.floor((Date.now() - date.getTime()) / 1000));
+  if (diffSec < 15) return 'Baru saja';
+  if (diffSec < 60) return `${diffSec}d lalu`;
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m lalu`;
+  const diffHour = Math.floor(diffMin / 60);
+  if (diffHour < 24) return `${diffHour}j lalu`;
+  return formatTime(iso);
+}

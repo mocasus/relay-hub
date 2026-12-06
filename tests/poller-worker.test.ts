@@ -1,0 +1,142 @@
+import { describe, expect, it } from 'vitest';
+import { createDatabase } from '../src/server/db/client.js';
+import { RelayRepository } from '../src/server/db/repositories.js';
+import { SourcePoller } from '../src/server/engine/poller.js';
+import { DeliveryWorker } from '../src/server/engine/worker.js';
+import type { NormalizedPost } from '../src/shared/types.js';
+import type { SourceAdapter } from '../src/server/adapters/sources/types.js';
+import type { DestinationAdapter, PublishPayload } from '../src/server/adapters/destinations/types.js';
+
+function makePost(id: string, text: string): NormalizedPost {
+  return {
+    externalId: id,
+    sourceType: 'x',
+    authorHandle: 'demo_user',
+    authorName: 'Demo User',
+    text,
+    url: `https://x.com/demo_user/status/${id}`,
+    publishedAt: new Date().toISOString(),
+    media: [],
+    metadata: {},
+  };
+}
+
+describe('Poller baseline seeding, deduplication, and worker delivery', () => {
+  it('seeds existing posts without spamming, then auto-enqueues and delivers new posts', async () => {
+    const db = createDatabase(':memory:');
+    const repo = new RelayRepository(db);
+
+    const source = repo.createSource({
+      type: 'x',
+      name: '@demo_user',
+      config: { username: 'demo_user' },
+    });
+    const dest = repo.createDestination({
+      type: 'whatsapp-channel',
+      name: 'Saluran Demo',
+      config: { channelJid: '120363000000@newsletter' },
+    });
+    repo.createRoute({
+      sourceId: source.id,
+      destinationId: dest.id,
+      autoPublish: true,
+      template: '{{text}} ({{url}})',
+    });
+
+    let feed: NormalizedPost[] = [makePost('100', 'Old tweet 1'), makePost('101', 'Old tweet 2')];
+    const mockSourceAdapter: SourceAdapter = {
+      type: 'x',
+      label: 'Mock X',
+      validateConfig: () => {},
+      fetchLatest: async () => feed,
+    };
+
+    const poller = new SourcePoller(repo, () => mockSourceAdapter);
+
+    // First poll seeds baseline only -> 0 deliveries
+    const first = await poller.pollSource(source.id);
+    expect(first.seededNow).toBe(true);
+    expect(first.enqueuedCount).toBe(0);
+    expect(repo.listDeliveries()).toHaveLength(0);
+
+    // Second poll with same posts -> still 0 new deliveries (dedup)
+    const second = await poller.pollSource(source.id);
+    expect(second.newItemsCount).toBe(0);
+    expect(second.enqueuedCount).toBe(0);
+
+    // New tweet arrives -> enqueued as PENDING
+    feed = [...feed, makePost('102', 'Fresh breaking tweet!')];
+    const third = await poller.pollSource(source.id);
+    expect(third.newItemsCount).toBe(1);
+    expect(third.enqueuedCount).toBe(1);
+
+    const deliveries = repo.listDeliveries();
+    expect(deliveries).toHaveLength(1);
+    expect(deliveries[0].status).toBe('PENDING');
+
+    // Worker delivers job to destination
+    const sentPayloads: PublishPayload[] = [];
+    const mockDestAdapter: DestinationAdapter = {
+      type: 'whatsapp-channel',
+      label: 'Mock WA',
+      validateConfig: () => {},
+      publish: async (_d, payload) => {
+        sentPayloads.push(payload);
+        return { externalMessageId: 'msg-999' };
+      },
+    };
+
+    const worker = new DeliveryWorker(repo, './data', () => mockDestAdapter);
+    const worked = await worker.processNext({ skipDelay: true });
+    expect(worked).toBe(true);
+    expect(sentPayloads).toHaveLength(1);
+    expect(sentPayloads[0].text).toContain('Fresh breaking tweet!');
+
+    const after = repo.listDeliveries();
+    expect(after[0].status).toBe('DELIVERED');
+    expect(after[0].externalMessageId).toBe('msg-999');
+
+    db.close();
+  });
+
+  it('schedules retry backoff when destination temporarily fails', async () => {
+    const db = createDatabase(':memory:');
+    const repo = new RelayRepository(db);
+
+    const source = repo.createSource({ type: 'x', name: '@demo', config: { username: 'demo' } });
+    repo.updateSource(source.id, { seeded: true });
+    const dest = repo.createDestination({
+      type: 'whatsapp-channel',
+      name: 'Saluran Retry',
+      config: { channelJid: '120363000001@newsletter' },
+    });
+    const route = repo.createRoute({ sourceId: source.id, destinationId: dest.id });
+    const { item } = repo.insertItemIfNew(source.id, makePost('200', 'Transient fail test'));
+    repo.enqueueDelivery({
+      routeId: route.id,
+      itemId: item.id,
+      destinationId: dest.id,
+      status: 'PENDING',
+      renderedText: 'Transient fail test',
+    });
+
+    const failingAdapter: DestinationAdapter = {
+      type: 'whatsapp-channel',
+      label: 'Failing WA',
+      validateConfig: () => {},
+      publish: async () => {
+        throw new Error('WAHA timeout');
+      },
+    };
+
+    const worker = new DeliveryWorker(repo, './data', () => failingAdapter);
+    await worker.processNext({ skipDelay: true });
+
+    const [job] = repo.listDeliveries();
+    expect(job.status).toBe('PENDING');
+    expect(job.attempts).toBe(1);
+    expect(job.lastError).toContain('WAHA timeout');
+
+    db.close();
+  });
+});

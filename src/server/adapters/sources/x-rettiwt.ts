@@ -1,0 +1,166 @@
+import { Rettiwt } from 'rettiwt-api';
+import type { MediaAttachment, NormalizedPost, SourceRecord, XSourceConfig } from '../../../shared/types.js';
+import type { SourceAdapter, SourceAdapterContext } from './types.js';
+
+export interface RawRettiwtMedia {
+  type?: string;
+  url?: string;
+  videos?: Array<{
+    bitrate?: number;
+    contentType?: string;
+    url?: string;
+  }>;
+}
+
+export interface RawRettiwtTweet {
+  id: string;
+  createdAt?: string;
+  fullText?: string;
+  text?: string;
+  replyTo?: string | null;
+  retweetedTweet?: unknown;
+  quoted?: {
+    fullText?: string;
+    text?: string;
+    tweetBy?: { userName?: string };
+  } | null;
+  tweetBy?: {
+    userName?: string;
+    fullName?: string;
+  };
+  media?: RawRettiwtMedia[];
+}
+
+export function buildRettiwtApiKey(authToken: string, ct0: string): string | undefined {
+  const token = authToken.trim();
+  const csrf = ct0.trim();
+  if (!token || !csrf) return undefined;
+  return Buffer.from(`auth_token=${token}; ct0=${csrf};`, 'utf8').toString('base64');
+}
+
+export function cleanUsername(raw: string): string {
+  return raw.trim().replace(/^@+/, '').replace(/^https?:\/\/(x|twitter)\.com\//i, '').split(/[/?#]/)[0] ?? '';
+}
+
+function pickOptimalVideoUrl(videos?: RawRettiwtMedia['videos']): string | null {
+  if (!videos || videos.length === 0) return null;
+  const mp4s = videos.filter((v) => v.url && (!v.contentType || v.contentType.includes('mp4')));
+  if (mp4s.length === 0) return null;
+
+  // Prefer <= 2.5 Mbps MP4 so WhatsApp Channels accept the payload without size rejection
+  const sorted = [...mp4s].sort((a, b) => (a.bitrate ?? 0) - (b.bitrate ?? 0));
+  const underCap = sorted.filter((v) => (v.bitrate ?? 0) <= 2_500_000);
+  const picked = underCap.at(-1) ?? sorted.at(-1);
+  return picked?.url ?? null;
+}
+
+export function extractRettiwtMedia(mediaList?: RawRettiwtMedia[]): MediaAttachment[] {
+  if (!mediaList || mediaList.length === 0) return [];
+  const results: MediaAttachment[] = [];
+
+  for (const item of mediaList) {
+    const typeLower = (item.type ?? '').toLowerCase();
+    if (typeLower === 'video' || typeLower === 'animated_gif') {
+      const videoUrl = pickOptimalVideoUrl(item.videos) ?? item.url;
+      if (videoUrl) {
+        results.push({
+          type: typeLower === 'animated_gif' ? 'gif' : 'video',
+          url: videoUrl,
+          mimeType: 'video/mp4',
+          filename: 'video.mp4',
+        });
+      }
+      continue;
+    }
+
+    if (item.url) {
+      results.push({
+        type: 'image',
+        url: item.url,
+        mimeType: 'image/jpeg',
+        filename: 'image.jpg',
+      });
+    }
+  }
+
+  return results;
+}
+
+export function normalizeRettiwtTweet(
+  tweet: RawRettiwtTweet,
+  fallbackUsername: string
+): NormalizedPost {
+  const handle = tweet.tweetBy?.userName || fallbackUsername;
+  const name = tweet.tweetBy?.fullName || handle;
+  const media = extractRettiwtMedia(tweet.media);
+
+  let text = (tweet.fullText ?? tweet.text ?? '').trim();
+  if (media.length > 0) {
+    text = text.replace(/\s*https:\/\/t\.co\/[A-Za-z0-9]+$/g, '').trim();
+  }
+
+  const parsedDate = tweet.createdAt ? new Date(tweet.createdAt) : new Date();
+  const publishedAt = Number.isNaN(parsedDate.getTime())
+    ? new Date().toISOString()
+    : parsedDate.toISOString();
+
+  const quotedText = tweet.quoted?.fullText ?? tweet.quoted?.text;
+
+  return {
+    externalId: String(tweet.id),
+    sourceType: 'x',
+    authorHandle: handle,
+    authorName: name,
+    text,
+    url: `https://x.com/${handle}/status/${tweet.id}`,
+    publishedAt,
+    media,
+    metadata: {
+      isReply: Boolean(tweet.replyTo),
+      isRepost: Boolean(tweet.retweetedTweet),
+      isQuote: Boolean(tweet.quoted),
+      quotedText: quotedText ? quotedText.trim() : undefined,
+    },
+  };
+}
+
+export const xRettiwtAdapter: SourceAdapter = {
+  type: 'x',
+  label: 'X (Twitter) Account',
+
+  validateConfig(config) {
+    const username = cleanUsername(String(config.username ?? ''));
+    if (!username || !/^[A-Za-z0-9_]{1,30}$/.test(username)) {
+      throw new Error('Username X tidak valid. Contoh: elonmusk atau @elonmusk');
+    }
+  },
+
+  async fetchLatest(source: SourceRecord, ctx: SourceAdapterContext): Promise<NormalizedPost[]> {
+    const cfg = source.config as XSourceConfig;
+    const username = cleanUsername(cfg.username);
+    if (!username) {
+      throw new Error(`Source ${source.name} tidak memiliki username X`);
+    }
+
+    const apiKey = buildRettiwtApiKey(ctx.settings.xAuthToken, ctx.settings.xCt0);
+    const rettiwt = apiKey ? new Rettiwt({ apiKey }) : new Rettiwt();
+
+    let userId = cfg.userId;
+    if (!userId) {
+      const details = await rettiwt.user.details(username);
+      if (!details?.id) {
+        throw new Error(`Akun X @${username} tidak ditemukan atau tidak bisa diakses`);
+      }
+      userId = String(details.id);
+      ctx.updateSourceConfig({ username, userId });
+    }
+
+    const timeline = await rettiwt.user.timeline(userId, 20);
+    const list = (timeline?.list ?? []) as unknown as RawRettiwtTweet[];
+
+    return list
+      .filter((t) => Boolean(t?.id))
+      .map((t) => normalizeRettiwtTweet(t, username))
+      .sort((a, b) => new Date(a.publishedAt).getTime() - new Date(b.publishedAt).getTime());
+  },
+};

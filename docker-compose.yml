@@ -1,0 +1,38 @@
+services:
+  waha:
+    image: devlikeapro/waha:latest
+    container_name: relay-hub-waha
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - WAHA_API_KEY=${WAHA_API_KEY:-change-this-secret-key}
+      - WHATSAPP_DEFAULT_ENGINE=${WAHA_ENGINE:-GOWS}
+      - WAHA_PRINT_QR=False
+    volumes:
+      - waha_sessions:/app/.sessions
+
+  relay-hub:
+    build:
+      context: .
+    container_name: relay-hub-app
+    restart: unless-stopped
+    depends_on:
+      - waha
+    ports:
+      - "${PORT:-3001}:3001"
+    environment:
+      - PORT=3001
+      - DATA_DIR=/app/data
+      - WA_DRIVER=waha
+      - WAHA_BASE_URL=http://waha:3000
+      - WAHA_API_KEY=${WAHA_API_KEY:-change-this-secret-key}
+      - WAHA_SESSION=${WAHA_SESSION:-default}
+      - X_COOKIE_AUTH_TOKEN=${X_COOKIE_AUTH_TOKEN:-}
+      - X_COOKIE_CT0=${X_COOKIE_CT0:-}
+      - MIN_SEND_DELAY_MS=${MIN_SEND_DELAY_MS:-15000}
+    volumes:
+      - ./data:/app/data
+
+volumes:
+  waha_sessions:
