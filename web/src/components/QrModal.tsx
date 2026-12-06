@@ -170,7 +170,7 @@ export function QrModal({ open, onClose, onConnected }: QrModalProps) {
               </button>
             </div>
             <p className="mt-2 text-[11px] leading-relaxed text-[var(--fg-secondary)]">
-              WhatsApp otomatis memakai identitas Desktop di atas. Jika HP kamu (khususnya WA Business) memunculkan kolom opsional "Beri nama perangkat", cukup tekan Simpan/Lewati atau tempel nama di atas.
+              WhatsApp otomatis menampilkan label <span className="font-mono text-[var(--fg-primary)]">Google Chrome (Relayhub mocasus)</span>. Khusus <strong>WhatsApp Business</strong>, kolom "Beri nama perangkat" adalah fitur lokal di HP yang dibatasi Meta agar tidak bisa diisi otomatis via QR — klik <strong>Salin</strong> di atas lalu tempel sekali saja saat ditanya di HP.
             </p>
           </div>
         </div>

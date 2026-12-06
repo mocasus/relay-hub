@@ -35,6 +35,8 @@ export function SourcesTab({
   const [username, setUsername] = useState('');
   const [feedUrl, setFeedUrl] = useState('');
   const [ytChannel, setYtChannel] = useState('');
+  const [tgChannel, setTgChannel] = useState('');
+  const [bskyHandle, setBskyHandle] = useState('');
   const [webhookAuthor, setWebhookAuthor] = useState('');
   const [name, setName] = useState('');
   const [pollIntervalSec, setPollIntervalSec] = useState(90);
@@ -72,7 +74,11 @@ export function SourcesTab({
             ? { feedUrl: feedUrl.trim() }
             : type === 'youtube'
               ? { channelInput: ytChannel.trim() }
-              : { defaultAuthor: webhookAuthor.trim() || undefined };
+              : type === 'telegram-public'
+                ? { channelUsername: tgChannel.trim() }
+                : type === 'bluesky'
+                  ? { handle: bskyHandle.trim() }
+                  : { defaultAuthor: webhookAuthor.trim() || undefined };
       await api.createSource({
         type,
         name: name.trim() || undefined,
@@ -82,6 +88,8 @@ export function SourcesTab({
       setUsername('');
       setFeedUrl('');
       setYtChannel('');
+      setTgChannel('');
+      setBskyHandle('');
       setWebhookAuthor('');
       setName('');
       setDrawerMode(null);
@@ -231,7 +239,7 @@ export function SourcesTab({
         <div>
           <h1 className="text-2xl font-semibold tracking-[-0.03em] text-[var(--fg-primary)]">Sources</h1>
           <p className="mt-1 text-sm text-[var(--fg-secondary)]">
-            Akun X (satuan/bulk), YouTube Channel, RSS/IG/TikTok Bridge, dan Custom Inbound Webhook.
+            Pantau X, YouTube Channel, Telegram Publik, Bluesky, RSS/IG/TikTok Bridge, dan Custom Inbound Webhook.
           </p>
         </div>
 
@@ -252,6 +260,33 @@ export function SourcesTab({
             Tambah Sumber
           </button>
         </div>
+      </div>
+
+      {/* Quick Platform Shortcuts */}
+      <div className="flex flex-wrap items-center gap-2" aria-label="Tambah cepat berdasarkan platform">
+        {(
+          [
+            { id: 'x', label: 'X / Twitter', branded: false },
+            { id: 'youtube', label: 'YouTube', branded: true },
+            { id: 'telegram-public', label: 'Telegram Publik', branded: true },
+            { id: 'bluesky', label: 'Bluesky', branded: true },
+            { id: 'rss', label: 'RSS / IG-TikTok Bridge', branded: true },
+            { id: 'webhook', label: 'Custom Webhook', branded: true },
+          ] as const
+        ).map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => {
+              setType(item.id);
+              setDrawerMode('single');
+            }}
+            className="inline-flex min-h-8 items-center gap-2 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--fg-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]"
+          >
+            <PlatformIcon platform={item.id} size={13} branded={item.branded} />
+            <span>+ {item.label}</span>
+          </button>
+        ))}
       </div>
 
       {hasXSource && !xConfigured && (
@@ -297,7 +332,7 @@ export function SourcesTab({
                   <PlatformIcon
                     platform={s.type}
                     size={14}
-                    branded={s.type === 'rss' || s.type === 'youtube' || s.type === 'webhook'}
+                    branded={s.type !== 'x'}
                   />
                   <span className="text-sm font-medium text-[var(--fg-primary)]">{s.name}</span>
                   <span className="rounded border border-[var(--border-hairline)] px-1.5 py-0.5 font-mono text-[10px] uppercase text-[var(--fg-secondary)]">
@@ -420,12 +455,14 @@ export function SourcesTab({
       >
         <form onSubmit={handleAdd} className="space-y-5">
           <div>
-            <p className="mb-2 text-xs font-medium text-[var(--fg-secondary)]">Platform</p>
-            <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-1.5">
+            <p className="mb-2 text-xs font-medium text-[var(--fg-secondary)]">Platform Sumber</p>
+            <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-1.5 sm:grid-cols-3">
               {(
                 [
                   { id: 'x', label: 'X / Twitter', branded: false },
                   { id: 'youtube', label: 'YouTube', branded: true },
+                  { id: 'telegram-public', label: 'Telegram', branded: true },
+                  { id: 'bluesky', label: 'Bluesky', branded: true },
                   { id: 'rss', label: 'RSS / Bridge', branded: true },
                   { id: 'webhook', label: 'Webhook', branded: true },
                 ] as const
@@ -435,7 +472,7 @@ export function SourcesTab({
                   type="button"
                   data-active={type === item.id}
                   onClick={() => setType(item.id)}
-                  className="segmented-item justify-center !text-xs"
+                  className="segmented-item justify-center !px-2 !text-xs"
                 >
                   <PlatformIcon platform={item.id} size={13} branded={item.branded} />
                   {item.label}
@@ -443,6 +480,46 @@ export function SourcesTab({
               ))}
             </div>
           </div>
+
+          {type === 'telegram-public' && (
+            <div>
+              <label htmlFor="source-tg-channel" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
+                Username atau URL Channel Telegram Publik
+              </label>
+              <input
+                id="source-tg-channel"
+                type="text"
+                required
+                value={tgChannel}
+                onChange={(e) => setTgChannel(e.target.value)}
+                placeholder="@infosemarang atau https://t.me/infosemarang"
+                className="field-input font-mono text-xs"
+              />
+              <p className="mt-1.5 text-[11px] text-[var(--fg-secondary)]">
+                Membaca preview publik <code className="font-mono">t.me/s/...</code> — tanpa perlu Bot Token atau API key Telegram.
+              </p>
+            </div>
+          )}
+
+          {type === 'bluesky' && (
+            <div>
+              <label htmlFor="source-bsky-handle" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
+                Handle atau URL Profil Bluesky
+              </label>
+              <input
+                id="source-bsky-handle"
+                type="text"
+                required
+                value={bskyHandle}
+                onChange={(e) => setBskyHandle(e.target.value)}
+                placeholder="bsky.app atau akun.bsky.social"
+                className="field-input font-mono text-xs"
+              />
+              <p className="mt-1.5 text-[11px] text-[var(--fg-secondary)]">
+                Memakai API publik resmi Bluesky — gratis, stabil, dan tanpa login/cookie.
+              </p>
+            </div>
+          )}
 
           {type === 'x' && (
             <div>

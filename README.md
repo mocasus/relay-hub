@@ -4,7 +4,7 @@
 
 # RelayHub
 
-Self-hosted multi-platform auto-post hub that monitors X (Twitter) accounts, YouTube Channels, RSS/Atom & Instagram/TikTok RSS bridges, and Custom Inbound Webhooks, filters and combines threads, and publishes text, photos, and MP4 videos to WhatsApp Channels (`@newsletter`), Telegram Channels, and Discord Webhooks.
+Self-hosted multi-platform auto-post hub that monitors **X (Twitter)**, **YouTube Channels**, **Telegram Public Channels**, **Bluesky**, **RSS/Atom & Instagram/TikTok RSS bridges**, and **Custom Inbound Webhooks**, filters and combines threads, and publishes text, photos, and MP4 videos to WhatsApp Channels (`@newsletter`), Telegram Channels, and Discord Webhooks.
 
 Runs on Node.js 24's built-in SQLite (`node:sqlite`), Express, and React—zero PostgreSQL or Redis infrastructure required.
 
@@ -20,7 +20,7 @@ Runs on Node.js 24's built-in SQLite (`node:sqlite`), Express, and React—zero 
 ## Architecture
 
 ```text
-  Sources (X single/bulk · YouTube Channel · RSS/IG/TikTok Bridge · Custom Webhook)
+  Sources (X · YouTube · Telegram Publik · Bluesky · RSS/IG/TikTok Bridge · Custom Webhook)
          │  poll + baseline seed (or instant push via /api/webhooks/in/:id)
          ▼
    Route Engine   ──▶  Auto-Thread X combiner + Filters (replies, reposts, quotes, media, length, regex)
@@ -42,7 +42,7 @@ Runs on Node.js 24's built-in SQLite (`node:sqlite`), Express, and React—zero 
 - **Dual WhatsApp Drivers + Channel Auto-Discovery**:
   - **Baileys Embedded (`@whiskeysockets/baileys`)** — zero-Docker local driver with live WA Web version negotiation, automatic owned/admin `@newsletter` discovery (`xwa2_newsletter_subscribed`), invite link resolution, and custom linked-device label (`Relayhub mocasus`).
   - **WAHA (`devlikeapro/waha`)** — HTTP driver bundled in `docker-compose.yml` for production VPS stability.
-- **YouTube Channel Feed, RSS/Bridge & Custom Inbound Webhook**: Monitor YouTube Channels via `@handle` or `UC...` ID (no API key needed), connect Instagram/TikTok RSSHub bridges, or push JSON directly from n8n/Make/Zapier/custom scripts via `POST /api/webhooks/in/:sourceId?token=...`.
+- **6 Native Source Platforms (Zero-API-Key Options Included)**: Monitor **X** (single/bulk + Auto-Thread), **YouTube Channels** (`@handle` or `UC...`), **Telegram Public Channels** (`t.me/s/...`, no Bot Token needed), **Bluesky** (`*.bsky.social`, free public API), **RSS / Instagram-TikTok Bridges** (RSSHub/RSS-Bridge), or push JSON directly via **Custom Inbound Webhooks** (`POST /api/webhooks/in/:sourceId?token=...`).
 - **X Auto-Thread Combiner**: Automatically stitches sequential self-replies from the same X author into a single clean caption with combined media instead of fragmenting threads across separate messages.
 - **Integrated Sidebar Mode Controller & Topbar Pill**: Switch cleanly between **Autopilot**, **Kurasi (Draft)**, and **Standby** from the left sidebar controller or the unified pill dropdown in the top bar, plus **True-Black Dark** and **Clean Light** themes.
 - **One-Click Setup (`Persiapan 1-Klik`)**: Guided 3-step interactive setup panel right on Overview with 1-click WhatsApp QR pairing, automatic WA Channel import, 1-paste X Cookie drawer, and 1-click full pipeline creation (Source + Destination + Route).

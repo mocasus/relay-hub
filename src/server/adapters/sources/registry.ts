@@ -4,11 +4,15 @@ import { xRettiwtAdapter } from './x-rettiwt.js';
 import { rssAdapter } from './rss.js';
 import { youtubeAdapter } from './youtube.js';
 import { webhookAdapter } from './webhook.js';
+import { telegramPublicAdapter } from './telegram-public.js';
+import { blueskyAdapter } from './bluesky.js';
 
 const registry = new Map<SourceType, SourceAdapter>([
   [xRettiwtAdapter.type, xRettiwtAdapter],
-  [rssAdapter.type, rssAdapter],
   [youtubeAdapter.type, youtubeAdapter],
+  [telegramPublicAdapter.type, telegramPublicAdapter],
+  [blueskyAdapter.type, blueskyAdapter],
+  [rssAdapter.type, rssAdapter],
   [webhookAdapter.type, webhookAdapter],
 ]);
 

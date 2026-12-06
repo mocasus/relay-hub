@@ -1,4 +1,4 @@
-export type SourceType = 'x' | 'rss' | 'youtube' | 'webhook';
+export type SourceType = 'x' | 'rss' | 'youtube' | 'webhook' | 'telegram-public' | 'bluesky';
 export type DestinationType = 'whatsapp-channel' | 'telegram' | 'discord';
 export type WhatsAppDriver = 'waha' | 'baileys';
 export type RelayMode = 'autopilot' | 'review' | 'paused';
@@ -55,11 +55,21 @@ export interface WebhookSourceConfig {
   defaultAuthor?: string;
 }
 
+export interface TelegramPublicSourceConfig {
+  channelUsername: string;
+}
+
+export interface BlueskySourceConfig {
+  handle: string;
+}
+
 export type SourceConfig =
   | XSourceConfig
   | RssSourceConfig
   | YoutubeSourceConfig
   | WebhookSourceConfig
+  | TelegramPublicSourceConfig
+  | BlueskySourceConfig
   | Record<string, unknown>;
 
 export interface WhatsAppChannelConfig {

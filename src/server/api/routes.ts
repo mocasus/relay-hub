@@ -16,13 +16,15 @@ import type { SourcePoller } from '../engine/poller.js';
 import { getSourceAdapter, listSourceAdapters } from '../adapters/sources/registry.js';
 import { buildRettiwtApiKey, cleanUsername } from '../adapters/sources/x-rettiwt.js';
 import { normalizeYoutubeInput } from '../adapters/sources/youtube.js';
+import { cleanTelegramChannelUsername } from '../adapters/sources/telegram-public.js';
+import { cleanBlueskyHandle } from '../adapters/sources/bluesky.js';
 import { getDestinationAdapter, listDestinationAdapters } from '../adapters/destinations/registry.js';
 import { WahaClient } from '../adapters/destinations/whatsapp-waha.js';
 import { localBaileys } from '../adapters/destinations/whatsapp-baileys.js';
 import { hubEvents, type HubEvent } from '../engine/events.js';
 
 const createSourceSchema = z.object({
-  type: z.enum(['x', 'rss', 'youtube', 'webhook']),
+  type: z.enum(['x', 'rss', 'youtube', 'webhook', 'telegram-public', 'bluesky']),
   name: z.string().trim().min(1).max(120).optional(),
   config: z.record(z.unknown()),
   pollIntervalSec: z.number().int().min(30).max(86400).optional(),
@@ -347,6 +349,14 @@ export function createApiRouter(deps: {
         const input = normalizeYoutubeInput(String(normalizedConfig.channelInput ?? normalizedConfig.channelId ?? ''));
         normalizedConfig.channelInput = input;
         defaultName = defaultName || `YouTube ${input}`;
+      } else if (body.type === 'telegram-public') {
+        const handle = cleanTelegramChannelUsername(String(normalizedConfig.channelUsername ?? ''));
+        normalizedConfig.channelUsername = handle;
+        defaultName = defaultName || `t.me/${handle}`;
+      } else if (body.type === 'bluesky') {
+        const handle = cleanBlueskyHandle(String(normalizedConfig.handle ?? ''));
+        normalizedConfig.handle = handle;
+        defaultName = defaultName || `@${handle}`;
       } else if (body.type === 'webhook') {
         const secret = String(normalizedConfig.secret ?? '').trim() || crypto.randomBytes(16).toString('hex');
         normalizedConfig.secret = secret;

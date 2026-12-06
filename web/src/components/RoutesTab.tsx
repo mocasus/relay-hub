@@ -322,7 +322,7 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
                         <PlatformIcon
                           platform={src.type}
                           size={13}
-                          branded={src.type === 'rss' || src.type === 'youtube' || src.type === 'webhook'}
+                          branded={src.type !== 'x'}
                         />
                       )}
                       <span className="truncate">{src?.name || r.sourceId}</span>

@@ -9,6 +9,14 @@ import {
   extractYoutubeChannelIdFromInput,
   parseYoutubeAtomXml,
 } from '../src/server/adapters/sources/youtube.js';
+import {
+  cleanTelegramChannelUsername,
+  parseTelegramPublicHtml,
+} from '../src/server/adapters/sources/telegram-public.js';
+import {
+  cleanBlueskyHandle,
+  normalizeBlueskyFeed,
+} from '../src/server/adapters/sources/bluesky.js';
 import { combineSelfThreads } from '../src/server/engine/thread-combiner.js';
 import { WahaClient } from '../src/server/adapters/destinations/whatsapp-waha.js';
 import { parseXCookieInput } from '../src/shared/x-cookie.js';
@@ -206,5 +214,40 @@ describe('Source & Destination adapters', () => {
     expect(combined[0].post.media).toHaveLength(1);
     expect(combined[1].post.externalId).toBe('102');
     expect(combined[1].post.metadata.isReply).toBe(true);
+  });
+
+  it('parses Telegram public channel HTML and Bluesky feed items', () => {
+    expect(cleanTelegramChannelUsername('https://t.me/s/infosemarang')).toBe('infosemarang');
+    const tgHtml = `
+      <div class="tgme_channel_info_header_title"><span>Info Semarang</span></div>
+      <div class="tgme_widget_message_wrap">
+        <div class="tgme_widget_message" data-post="infosemarang/42">
+          <div class="tgme_widget_message_text">Bakso baru buka di dekat kampus!<br/>Harga mulai 12rb.</div>
+          <a class="tgme_widget_message_photo_wrap" style="background-image:url('https://cdn.t.me/photo42.jpg')"></a>
+          <time datetime="2026-12-06T12:00:00+00:00"></time>
+        </div>
+      </div>`;
+    const tgPosts = parseTelegramPublicHtml(tgHtml, 'infosemarang');
+    expect(tgPosts).toHaveLength(1);
+    expect(tgPosts[0].externalId).toBe('42');
+    expect(tgPosts[0].media[0]?.url).toBe('https://cdn.t.me/photo42.jpg');
+
+    expect(cleanBlueskyHandle('https://bsky.app/profile/kuliner.bsky.social')).toBe('kuliner.bsky.social');
+    const bskyPosts = normalizeBlueskyFeed(
+      [
+        {
+          post: {
+            uri: 'at://did:plc:123/app.bsky.feed.post/3lbxyz',
+            author: { handle: 'kuliner.bsky.social', displayName: 'Kuliner Bsky' },
+            record: { text: 'Kopi susu enak di Tembalang', createdAt: '2026-12-06T12:30:00Z' },
+            embed: { images: [{ fullsize: 'https://cdn.bsky.app/img1.jpg' }] },
+          },
+        },
+      ],
+      'kuliner.bsky.social'
+    );
+    expect(bskyPosts).toHaveLength(1);
+    expect(bskyPosts[0].externalId).toBe('3lbxyz');
+    expect(bskyPosts[0].media[0]?.url).toBe('https://cdn.bsky.app/img1.jpg');
   });
 });

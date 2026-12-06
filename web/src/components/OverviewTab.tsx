@@ -674,7 +674,9 @@ export function OverviewTab({
                 </button>
               </div>
               {sources.length === 0 ? (
-                <p className="mt-4 text-xs text-[var(--fg-secondary)]">Belum ada akun X atau RSS.</p>
+                <p className="mt-4 text-xs text-[var(--fg-secondary)]">
+                  Belum ada sumber (X, YouTube, Telegram, Bluesky, RSS, Webhook).
+                </p>
               ) : (
                 <ul className="mt-3 divide-y divide-[var(--border-hairline)]">
                   {sources.slice(0, 4).map((s) => (
@@ -683,7 +685,7 @@ export function OverviewTab({
                         <PlatformIcon
                         platform={s.type}
                         size={13}
-                        branded={s.type === 'rss' || s.type === 'youtube'}
+                        branded={s.type !== 'x'}
                       />
                         <span className="truncate font-medium text-[var(--fg-primary)]">{s.name}</span>
                       </span>

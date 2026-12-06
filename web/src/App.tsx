@@ -224,9 +224,9 @@ export function App() {
   }
 
   return (
-    <div className="min-h-dvh bg-[var(--bg-canvas)] text-[var(--fg-primary)] lg:flex">
-      {/* Left Navigation Rail with Integrated Engine Mode */}
-      <aside className="hidden lg:sticky lg:top-0 lg:flex lg:h-dvh lg:w-56 lg:shrink-0 lg:flex-col lg:border-r lg:border-[var(--border-hairline)] lg:bg-[var(--bg-canvas)]">
+    <div className="min-h-dvh bg-[var(--bg-canvas)] text-[var(--fg-primary)]">
+      {/* Fixed Left Navigation Rail with Integrated Engine Mode */}
+      <aside className="hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-40 lg:flex lg:w-56 lg:flex-col lg:border-r lg:border-[var(--border-hairline)] lg:bg-[var(--bg-canvas)]">
         <div className="flex h-14 items-center border-b border-[var(--border-hairline)] px-5">
           <RelayHubLogo size={22} />
         </div>
@@ -331,7 +331,7 @@ export function App() {
       </aside>
 
       {/* Main Column */}
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="flex min-h-dvh min-w-0 flex-1 flex-col lg:pl-56">
         {/* Clean Unified Top Bar */}
         <header className="sticky top-0 z-30 border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)]/90 backdrop-blur-xs">
           <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-2 px-4 sm:gap-3 sm:px-8">
