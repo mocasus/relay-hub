@@ -179,6 +179,62 @@ export function createApiRouter(deps: {
     res.json({ ok: true, time: new Date().toISOString() });
   });
 
+  // Cached GitHub repository star counter for dashboard header badge
+  let githubStatsCache: {
+    stars: number | null;
+    forks: number | null;
+    repo: string;
+    url: string;
+    fetchedAt: number;
+  } | null = null;
+
+  router.get('/github/stats', async (_req, res) => {
+    const repoSlug = 'mocasus/relay-hub';
+    const repoUrl = `https://github.com/${repoSlug}`;
+    const now = Date.now();
+    if (githubStatsCache && now - githubStatsCache.fetchedAt < 5 * 60_000) {
+      return res.json({
+        stars: githubStatsCache.stars,
+        forks: githubStatsCache.forks,
+        repo: repoSlug,
+        url: repoUrl,
+      });
+    }
+
+    try {
+      const ghRes = await fetch(`https://api.github.com/repos/${repoSlug}`, {
+        headers: {
+          Accept: 'application/vnd.github+json',
+          'User-Agent': 'RelayHub/1.5',
+        },
+        signal: AbortSignal.timeout(5_000),
+      });
+      if (!ghRes.ok) throw new Error(`HTTP ${ghRes.status}`);
+      const payload = (await ghRes.json()) as {
+        stargazers_count?: number;
+        forks_count?: number;
+      };
+      githubStatsCache = {
+        stars: typeof payload.stargazers_count === 'number' ? payload.stargazers_count : null,
+        forks: typeof payload.forks_count === 'number' ? payload.forks_count : null,
+        repo: repoSlug,
+        url: repoUrl,
+        fetchedAt: now,
+      };
+    } catch {
+      if (!githubStatsCache) {
+        githubStatsCache = { stars: null, forks: null, repo: repoSlug, url: repoUrl, fetchedAt: now - 4 * 60_000 };
+      }
+    }
+
+    res.json({
+      stars: githubStatsCache.stars,
+      forks: githubStatsCache.forks,
+      repo: repoSlug,
+      url: repoUrl,
+    });
+  });
+
   router.get('/analytics', (_req, res) => {
     res.json(repo.getAnalytics());
   });

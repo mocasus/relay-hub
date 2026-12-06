@@ -63,6 +63,10 @@ export const api = {
   getOverview: () => apiRequest<OverviewResponse>('/api/overview'),
   getAnalytics: () => apiRequest<AnalyticsResponse>('/api/analytics'),
   getDiagnostics: () => apiRequest<DiagnosticsResponse>('/api/diagnostics'),
+  getGithubStats: () =>
+    apiRequest<{ stars: number | null; forks: number | null; repo: string; url: string }>(
+      '/api/github/stats'
+    ),
 
   listBroadcasts: () => apiRequest<{ broadcasts: ScheduledPostRecord[] }>('/api/broadcasts'),
   createBroadcast: (payload: {
@@ -166,7 +170,10 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  updateDestination: (id: string, patch: Partial<{ name: string; enabled: boolean }>) =>
+  updateDestination: (
+    id: string,
+    patch: Partial<{ name: string; config: DestinationConfig; enabled: boolean }>
+  ) =>
     apiRequest<{ destination: DestinationRecord }>(`/api/destinations/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(patch),

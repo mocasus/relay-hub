@@ -48,10 +48,19 @@ Runs on Node.js 24's built-in SQLite (`node:sqlite`), Express, and React—zero 
 - **Auto Photo Watermark Studio (`sharp`)**: Automatically composite customizable text watermarks onto outgoing photos across WhatsApp (Baileys & WAHA), Telegram, Discord, and Compose broadcasts—featuring **6 font families** (`Modern Sans`, `Tech Mono`, `Editorial Serif`, `Bold Display`, `Soft Rounded`, `Signature Italic`), 4 quick style presets, local test-photo upload, 6 positions (corners, center, diagonal tile), opacity (`10–100%`), font scale (`1–10`), padding, rotation (`-45°` to `+45°`), color, optional semi-transparent pill backdrop, instant preview, and server-side Sharp test render (`POST /api/watermark/preview`).
 - **Cross-Source Auto-Detect Anti-Double-Post (`dedupEnabled`)**: Automatically fingerprints normalized caption text (SHA-256) and canonical URLs (stripping tracking parameters) across a configurable window (`1–168h`, default `48h`) so identical or mirrored posts from multiple accounts never double-post to the same channel.
 - **Rich Media Preview Curator (`Sources → Pratinjau`)**: Inspect up to 12 latest posts with live proxied photos (lightbox zoom) and `<video>` playback, automatic `Sudah dipost` / `Belum dipost` status detection, inline caption editing, and 1-click single or multi-select batch publishing directly to any channel.
-- **Compose Templates & Recurring Broadcast Scheduler (`Compose`)**: Start from 5 built-in broadcast templates or save your own reusable custom templates, attach optional media, preview live, send immediately to multiple channels, or schedule recurring runs (every 4h / 6h / 12h / daily) persisted in SQLite.
+- **Compose Studio & Recurring Broadcast Scheduler (`Compose`)**: Start from 5 built-in broadcast templates or save your own reusable custom templates, format captions with a 1-click toolbar (`*Bold*`, `_Italic_`, `~Strike~`, `` `Mono` ``, bullets), attach photo/video media, switch live preview tabs across selected destinations with per-platform character limit gauges, reuse past broadcasts, or schedule recurring runs (every 4h / 6h / 12h / daily) persisted in SQLite.
+- **Destinations Manager (`Destinations`)**: Summary counters across WhatsApp Channels, Telegram, and Discord, 1-click **Tambahkan Semua** for auto-discovered WA channels, platform filter tabs, instant search, inline **Edit** (`PATCH /api/destinations/:id`), copyable IDs, and live test sends.
 - **7-Day Analytics & Polished Queue (`Analytics` / `Queue`)**: Track 7-day delivery trends, success rate %, top sources/destinations, interactive queue status filters, media thumbnails, and 1-click **Setujui Semua Draft** / **Ulangi Gagal** batch actions.
-- **Display & Privacy Controls, Dynamic SVG Favicon & WCAG AAA Light Mode**: Switch between **Autopilot**, **Kurasi (Draft)**, and **Standby** from the fixed left sidebar or unified topbar pill—live-updating the browser tab SVG favicon—with **True-Black Dark**, **WCAG AAA Clean Light**, Telegram-style privacy blur, **Auto-Blur on Tab Switch**, **Compact / Comfortable Density**, **5 WCAG-calibrated Accent Themes** (`Emerald`, `Blue`, `Amber`, `Violet`, `Monochrome`), and full mobile (`375px`) responsiveness.
+- **Display & Privacy Suite, Live GitHub Star Badge, Dynamic SVG Favicon & WCAG AAA Light Mode**: Switch between **Autopilot**, **Kurasi (Draft)**, and **Standby** from the fixed left sidebar or unified topbar pill—live-updating the browser tab SVG favicon—with a live cached GitHub Star button (`GET /api/github/stats`), **True-Black Dark**, **WCAG AAA Clean Light**, Telegram-style privacy blur, **Auto-Blur on Tab Switch**, **Compact / Comfortable Density**, **5 WCAG-calibrated Accent Themes** (`Emerald`, `Blue`, `Amber`, `Violet`, `Monochrome`), and full mobile (`375px`) responsiveness.
 - **Full Settings Suite**: Configure anti-spam delay, random jitter, max retries, default poll interval, anti-duplicate window, log retention, failure alert webhooks (`alertWebhookUrl`), 1-click JSON config backup/restore (secrets auto-redacted), SQLite cleanup, and live diagnostics (`/api/diagnostics`).
+
+<p align="center">
+  <img src="./docs/screenshots/compose-dark.png" alt="RelayHub Compose — Templates, Formatting Toolbar & Multi-Channel Preview" width="100%" />
+</p>
+
+<p align="center">
+  <img src="./docs/screenshots/destinations-dark.png" alt="RelayHub Destinations — Platform Summary, WA Auto-Discovery & Inline Edit" width="100%" />
+</p>
 
 <p align="center">
   <img src="./docs/screenshots/routes-dark.png" alt="RelayHub Routes — Multi-Destination Picker & Anti-Duplicate Rules" width="100%" />
@@ -62,7 +71,7 @@ Runs on Node.js 24's built-in SQLite (`node:sqlite`), Express, and React—zero 
 </p>
 
 <p align="center">
-  <img src="./docs/screenshots/settings-dark.png" alt="RelayHub Settings, Privacy Blur, Backup JSON & Diagnostics" width="100%" />
+  <img src="./docs/screenshots/settings-dark.png" alt="RelayHub Auto Photo Watermark Studio & Settings" width="100%" />
 </p>
 
 ---

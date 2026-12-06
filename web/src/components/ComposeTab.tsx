@@ -1,6 +1,25 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { BookmarkPlus, CalendarClock, Clock, FileText, Play, Repeat, Send, Trash2, X } from 'lucide-react';
-import type { DestinationRecord, ScheduledPostRecord } from '../../../src/shared/types';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import {
+  Bold,
+  BookmarkPlus,
+  CalendarClock,
+  Check,
+  Clock,
+  Code,
+  Copy,
+  FileText,
+  Film,
+  Image as ImageIcon,
+  Italic,
+  List,
+  Play,
+  Repeat,
+  Send,
+  Strikethrough,
+  Trash2,
+  X,
+} from 'lucide-react';
+import type { DestinationRecord, DestinationType, ScheduledPostRecord } from '../../../src/shared/types';
 import { api, formatRelativeTime, formatTime } from '../api';
 import { PlatformIcon } from './PlatformIcon';
 import { RefreshButton } from './RefreshButton';
@@ -56,7 +75,10 @@ function loadCustomTemplates(): ComposeTemplate[] {
     const parsed = JSON.parse(raw) as ComposeTemplate[];
     if (!Array.isArray(parsed)) return [];
     return parsed
-      .filter((item) => item && typeof item.id === 'string' && typeof item.name === 'string' && typeof item.text === 'string')
+      .filter(
+        (item) =>
+          item && typeof item.id === 'string' && typeof item.name === 'string' && typeof item.text === 'string'
+      )
       .map((item) => ({ ...item, custom: true }));
   } catch {
     return [];
@@ -71,6 +93,12 @@ const REPEAT_PRESETS: Array<{ hours: number; label: string }> = [
   { hours: 24, label: 'Harian' },
 ];
 
+function getPlatformCharLimit(type?: DestinationType, hasMedia?: boolean): number {
+  if (type === 'telegram') return hasMedia ? 1024 : 4096;
+  if (type === 'discord') return 2000;
+  return 4096;
+}
+
 export function ComposeTab({ destinations, onReloadAll, onNotify }: ComposeTabProps) {
   const [broadcasts, setBroadcasts] = useState<ScheduledPostRecord[]>([]);
   const [loading, setLoading] = useState(false);
@@ -81,6 +109,7 @@ export function ComposeTab({ destinations, onReloadAll, onNotify }: ComposeTabPr
   const [selectedDestIds, setSelectedDestIds] = useState<string[]>(() =>
     destinations.length > 0 ? [destinations[0].id] : []
   );
+  const [previewDestId, setPreviewDestId] = useState<string>('');
   const [mode, setMode] = useState<'now' | 'schedule'>('now');
   const [repeatHours, setRepeatHours] = useState(0);
   const [scheduledAt, setScheduledAt] = useState('');
@@ -88,6 +117,65 @@ export function ComposeTab({ destinations, onReloadAll, onNotify }: ComposeTabPr
   const [busyId, setBusyId] = useState<string | null>(null);
   const [customTemplates, setCustomTemplates] = useState<ComposeTemplate[]>(() => loadCustomTemplates());
   const [activeTemplateId, setActiveTemplateId] = useState<string | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const loadBroadcasts = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await api.listBroadcasts();
+      setBroadcasts(res.broadcasts);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setLoading(false);
+    }
+  }, [onNotify]);
+
+  useEffect(() => {
+    void loadBroadcasts();
+  }, [loadBroadcasts]);
+
+  useEffect(() => {
+    if (selectedDestIds.length === 0 && destinations.length > 0) {
+      setSelectedDestIds([destinations[0].id]);
+    }
+  }, [destinations, selectedDestIds.length]);
+
+  useEffect(() => {
+    if (selectedDestIds.length > 0 && !selectedDestIds.includes(previewDestId)) {
+      setPreviewDestId(selectedDestIds[0]);
+    }
+  }, [selectedDestIds, previewDestId]);
+
+  const destMap = new Map(destinations.map((d) => [d.id, d]));
+  const activePreviewDest = destMap.get(previewDestId) ?? destMap.get(selectedDestIds[0]);
+  const charLimit = getPlatformCharLimit(activePreviewDest?.type, Boolean(mediaUrl.trim()));
+  const charRatio = Math.min(1, text.length / charLimit);
+  const overLimit = text.length > charLimit;
+
+  function toggleDest(id: string) {
+    setSelectedDestIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  }
+
+  function applyFormat(prefix: string, suffix = prefix, placeholder = 'teks') {
+    const el = textareaRef.current;
+    if (!el) {
+      setText((prev) => `${prev}${prev ? ' ' : ''}${prefix}${placeholder}${suffix}`);
+      return;
+    }
+    const start = el.selectionStart;
+    const end = el.selectionEnd;
+    const selected = text.slice(start, end) || placeholder;
+    const next = `${text.slice(0, start)}${prefix}${selected}${suffix}${text.slice(end)}`;
+    setText(next);
+    setActiveTemplateId(null);
+    requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(start + prefix.length, start + prefix.length + selected.length);
+    });
+  }
 
   function applyComposeTemplate(tpl: ComposeTemplate) {
     setText(tpl.text);
@@ -125,34 +213,18 @@ export function ComposeTab({ destinations, onReloadAll, onNotify }: ComposeTabPr
     onNotify('Template kustom dihapus.');
   }
 
-  const loadBroadcasts = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await api.listBroadcasts();
-      setBroadcasts(res.broadcasts);
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : String(err), true);
-    } finally {
-      setLoading(false);
+  function handleReuseBroadcast(item: ScheduledPostRecord) {
+    setTitle(item.title);
+    setText(item.text);
+    setMediaUrl(item.mediaUrl ?? '');
+    if (item.mediaType === 'image' || item.mediaType === 'video') {
+      setMediaType(item.mediaType);
     }
-  }, [onNotify]);
-
-  useEffect(() => {
-    void loadBroadcasts();
-  }, [loadBroadcasts]);
-
-  useEffect(() => {
-    if (selectedDestIds.length === 0 && destinations.length > 0) {
-      setSelectedDestIds([destinations[0].id]);
-    }
-  }, [destinations, selectedDestIds.length]);
-
-  const destMap = new Map(destinations.map((d) => [d.id, d]));
-
-  function toggleDest(id: string) {
-    setSelectedDestIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
-    );
+    const validIds = item.destinationIds.filter((id) => destMap.has(id));
+    if (validIds.length > 0) setSelectedDestIds(validIds);
+    setActiveTemplateId(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    onNotify(`Isi "${item.title}" dimuat ke editor Compose.`);
   }
 
   async function handleSubmit(e: FormEvent) {
@@ -205,6 +277,7 @@ export function ComposeTab({ destinations, onReloadAll, onNotify }: ComposeTabPr
       setTitle('');
       setText('');
       setMediaUrl('');
+      setActiveTemplateId(null);
       await loadBroadcasts();
       onReloadAll();
     } catch (err) {
@@ -278,13 +351,33 @@ export function ComposeTab({ destinations, onReloadAll, onNotify }: ComposeTabPr
         />
       </div>
 
-      {/* Composer + Live Preview Grid */}
+      {/* Composer + Live Multi-Channel Preview */}
       <div className="grid gap-6 lg:grid-cols-12">
         <form onSubmit={handleSubmit} className="surface-panel space-y-5 p-5 lg:col-span-7">
-          <div>
-            <p className="mb-2 text-xs font-medium text-[var(--fg-secondary)]">
-              Pilih Tujuan ({selectedDestIds.length} dipilih)
-            </p>
+          {/* Destination Picker */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-medium text-[var(--fg-secondary)]">
+                Tujuan Pengiriman{' '}
+                <span className="font-mono text-[11px] tabular-nums text-[var(--fg-primary)]">
+                  ({selectedDestIds.length}/{destinations.length})
+                </span>
+              </p>
+              {destinations.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSelectedDestIds(
+                      selectedDestIds.length === destinations.length ? [] : destinations.map((d) => d.id)
+                    )
+                  }
+                  className="font-mono text-[11px] text-[var(--fg-secondary)] hover:text-[var(--fg-primary)] hover:underline"
+                >
+                  {selectedDestIds.length === destinations.length ? 'Kosongkan' : 'Pilih semua'}
+                </button>
+              )}
+            </div>
+
             {destinations.length === 0 ? (
               <p className="rounded-lg border border-dashed border-[var(--border-strong)] p-3 text-xs text-[var(--fg-secondary)]">
                 Belum ada Tujuan tersimpan. Tambahkan Saluran WA, Telegram, atau Discord di tab Destinations dulu.
@@ -307,6 +400,7 @@ export function ComposeTab({ destinations, onReloadAll, onNotify }: ComposeTabPr
                     >
                       <PlatformIcon platform={d.type} size={13} branded />
                       <span className="max-w-[160px] truncate">{d.name}</span>
+                      {checked && <Check className="h-3 w-3 shrink-0 text-[var(--signal-live)]" />}
                     </button>
                   );
                 })}
@@ -323,12 +417,13 @@ export function ComposeTab({ destinations, onReloadAll, onNotify }: ComposeTabPr
               type="text"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="Contoh: Promo Saluran Kuliner Gunpat"
+              placeholder="Contoh: Promo Akhir Pekan Saluran"
               className="field-input"
             />
           </div>
 
-          <div className="space-y-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5">
+          {/* Template Broadcast Panel */}
+          <div className="space-y-2.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--fg-primary)]">
                 <FileText className="h-3.5 w-3.5 text-[var(--fg-secondary)]" />
@@ -389,15 +484,59 @@ export function ComposeTab({ destinations, onReloadAll, onNotify }: ComposeTabPr
             </div>
           </div>
 
-          <div>
-            <div className="mb-1.5 flex items-center justify-between gap-2">
+          {/* Caption Editor + Quick Formatting Toolbar */}
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <label htmlFor="compose-text" className="text-xs font-medium text-[var(--fg-secondary)]">
                 Isi Pesan / Caption
               </label>
-              <div className="flex items-center gap-2.5">
-                <span className="font-mono text-[11px] tabular-nums text-[var(--fg-secondary)]">
-                  {text.length} karakter
-                </span>
+
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => applyFormat('*', '*', 'tebal')}
+                  title="Tebal (*teks*)"
+                  aria-label="Format tebal"
+                  className="rounded border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-1 text-[var(--fg-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]"
+                >
+                  <Bold className="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyFormat('_', '_', 'miring')}
+                  title="Miring (_teks_)"
+                  aria-label="Format miring"
+                  className="rounded border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-1 text-[var(--fg-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]"
+                >
+                  <Italic className="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyFormat('~', '~', 'coret')}
+                  title="Coret (~teks~)"
+                  aria-label="Format coret"
+                  className="rounded border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-1 text-[var(--fg-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]"
+                >
+                  <Strikethrough className="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyFormat('`', '`', 'kode')}
+                  title="Monospace (`kode`)"
+                  aria-label="Format monospace"
+                  className="rounded border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-1 text-[var(--fg-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]"
+                >
+                  <Code className="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyFormat('\n- ', '', 'Poin baru')}
+                  title="Tambah poin daftar"
+                  aria-label="Tambah poin daftar"
+                  className="rounded border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-1 text-[var(--fg-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]"
+                >
+                  <List className="h-3 w-3" />
+                </button>
                 {text.length > 0 && (
                   <button
                     type="button"
@@ -405,7 +544,7 @@ export function ComposeTab({ destinations, onReloadAll, onNotify }: ComposeTabPr
                       setText('');
                       setActiveTemplateId(null);
                     }}
-                    className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--signal-err)] hover:underline"
+                    className="ml-1 inline-flex items-center gap-1 rounded border border-[var(--signal-err-border)] bg-[var(--signal-err-bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--signal-err)] transition-opacity hover:opacity-85"
                   >
                     <Trash2 className="h-3 w-3" />
                     Bersihkan
@@ -413,7 +552,9 @@ export function ComposeTab({ destinations, onReloadAll, onNotify }: ComposeTabPr
                 )}
               </div>
             </div>
+
             <textarea
+              ref={textareaRef}
               id="compose-text"
               rows={5}
               required
@@ -427,33 +568,55 @@ export function ComposeTab({ destinations, onReloadAll, onNotify }: ComposeTabPr
             />
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-3">
-            <div className="sm:col-span-2">
+          {/* Media URL + Segmented Type */}
+          <div className="grid gap-3 sm:grid-cols-12">
+            <div className="sm:col-span-8">
               <label htmlFor="compose-media" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
                 URL Media Lampiran (Opsional)
               </label>
-              <input
-                id="compose-media"
-                type="url"
-                value={mediaUrl}
-                onChange={(e) => setMediaUrl(e.target.value)}
-                placeholder="https://example.com/banner.jpg"
-                className="field-input font-mono text-xs"
-              />
+              <div className="relative">
+                <input
+                  id="compose-media"
+                  type="url"
+                  value={mediaUrl}
+                  onChange={(e) => setMediaUrl(e.target.value)}
+                  placeholder="https://example.com/banner.jpg"
+                  className="field-input !pr-8 font-mono text-xs"
+                />
+                {mediaUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setMediaUrl('')}
+                    aria-label="Hapus URL media"
+                    className="absolute top-1/2 right-2.5 -translate-y-1/2 text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
             </div>
-            <div>
-              <label htmlFor="compose-media-type" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
-                Jenis Media
-              </label>
-              <select
-                id="compose-media-type"
-                value={mediaType}
-                onChange={(e) => setMediaType(e.target.value as 'image' | 'video')}
-                className="field-input text-xs"
-              >
-                <option value="image">Gambar (Foto)</option>
-                <option value="video">Video (MP4)</option>
-              </select>
+            <div className="sm:col-span-4">
+              <span className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">Jenis Media</span>
+              <div className="segmented-track w-full">
+                <button
+                  type="button"
+                  data-active={mediaType === 'image'}
+                  onClick={() => setMediaType('image')}
+                  className="segmented-item flex-1 justify-center !min-h-[30px] !text-xs"
+                >
+                  <ImageIcon className="h-3.5 w-3.5" />
+                  Foto
+                </button>
+                <button
+                  type="button"
+                  data-active={mediaType === 'video'}
+                  onClick={() => setMediaType('video')}
+                  className="segmented-item flex-1 justify-center !min-h-[30px] !text-xs"
+                >
+                  <Film className="h-3.5 w-3.5" />
+                  Video
+                </button>
+              </div>
             </div>
           </div>
 
@@ -537,7 +700,7 @@ export function ComposeTab({ destinations, onReloadAll, onNotify }: ComposeTabPr
           <div className="flex justify-end">
             <button
               type="submit"
-              disabled={submitting || destinations.length === 0}
+              disabled={submitting || destinations.length === 0 || selectedDestIds.length === 0}
               className="btn-primary w-full sm:w-auto"
             >
               {mode === 'now' ? <Send className="h-3.5 w-3.5" /> : <CalendarClock className="h-3.5 w-3.5" />}
@@ -552,19 +715,70 @@ export function ComposeTab({ destinations, onReloadAll, onNotify }: ComposeTabPr
           </div>
         </form>
 
-        {/* Live Preview Panel */}
+        {/* Live Multi-Channel Preview Panel */}
         <div className="surface-panel flex flex-col justify-between p-5 lg:col-span-5">
-          <div>
-            <p className="text-xs font-medium text-[var(--fg-secondary)]">Pratinjau Pesan</p>
-            <div className="mt-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-4">
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-[var(--fg-primary)]">Pratinjau Pesan</p>
+              <span
+                className={`font-mono text-[11px] tabular-nums ${
+                  overLimit ? 'text-[var(--signal-err)]' : 'text-[var(--fg-secondary)]'
+                }`}
+              >
+                {text.length} / {charLimit} karakter
+              </span>
+            </div>
+
+            {/* Platform Preview Switcher Tabs */}
+            {selectedDestIds.length > 1 && (
+              <div className="flex flex-wrap gap-1.5">
+                {selectedDestIds.map((id) => {
+                  const d = destMap.get(id);
+                  if (!d) return null;
+                  const active = activePreviewDest?.id === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setPreviewDestId(id)}
+                      className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
+                        active
+                          ? 'border-[var(--fg-primary)] bg-[var(--bg-active)] text-[var(--fg-primary)]'
+                          : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
+                      }`}
+                    >
+                      <PlatformIcon platform={d.type} size={11} branded />
+                      <span className="max-w-[110px] truncate">{d.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Character Limit Progress Meter */}
+            <div className="h-1 w-full overflow-hidden rounded-full bg-[var(--bg-elevated)]">
+              <div
+                style={{
+                  width: `${Math.round(charRatio * 100)}%`,
+                  backgroundColor: overLimit
+                    ? 'var(--signal-err)'
+                    : charRatio > 0.85
+                      ? 'var(--signal-warn)'
+                      : 'var(--signal-live)',
+                }}
+                className="h-full rounded-full transition-[width] duration-150"
+              />
+            </div>
+
+            <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-4">
               <div className="mb-2.5 flex items-center justify-between text-xs text-[var(--fg-secondary)]">
                 <span className="inline-flex items-center gap-1.5 font-medium text-[var(--fg-primary)]">
                   <PlatformIcon
-                    platform={destMap.get(selectedDestIds[0])?.type ?? 'whatsapp-channel'}
+                    platform={activePreviewDest?.type ?? 'whatsapp-channel'}
                     size={14}
                     branded
                   />
-                  {destMap.get(selectedDestIds[0])?.name || 'Saluran Tujuan'}
+                  {activePreviewDest?.name || 'Saluran Tujuan'}
                 </span>
                 <span className="font-mono text-[10px] tabular-nums">Sekarang</span>
               </div>
@@ -580,22 +794,37 @@ export function ComposeTab({ destinations, onReloadAll, onNotify }: ComposeTabPr
                 </div>
               )}
 
+              {mediaUrl.trim() && mediaType === 'video' && (
+                <div className="mb-3 flex items-center gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-3 py-2.5 font-mono text-xs text-[var(--fg-secondary)]">
+                  <Film className="h-4 w-4 shrink-0 text-[var(--fg-primary)]" />
+                  <span className="truncate">Lampiran Video MP4 terpasang</span>
+                </div>
+              )}
+
               <p className="whitespace-pre-wrap text-sm leading-relaxed text-[var(--fg-primary)]">
-                {text.trim() || 'Ketik caption di sebelah kiri untuk melihat pratinjau pesan secara langsung.'}
+                {text.trim() || 'Ketik caption atau pilih Template Broadcast di sebelah kiri untuk melihat pratinjau.'}
               </p>
             </div>
           </div>
 
-          <p className="mt-4 text-[11px] leading-relaxed text-[var(--fg-secondary)]">
-            Broadcast terjadwal otomatis mengikuti Mode Operasi RelayHub. Saat mode <strong>Standby</strong> aktif, jadwal ditahan sementara.
-          </p>
+          <div className="mt-4 space-y-1.5 border-t border-[var(--border-hairline)] pt-3 text-[11px] leading-relaxed text-[var(--fg-secondary)]">
+            <p>
+              Broadcast terjadwal otomatis mengikuti Mode Operasi RelayHub dan pengaturan{' '}
+              <strong>Auto Watermark Foto</strong> jika aktif di Settings.
+            </p>
+            {overLimit && (
+              <p className="font-medium text-[var(--signal-err)]">
+                Teks melebihi batas {charLimit} karakter untuk platform ini dan akan dipotong saat terkirim.
+              </p>
+            )}
+          </div>
         </div>
       </div>
 
       {/* Scheduled & Recurring Broadcasts List */}
       <section>
         <div className="mb-3 flex items-center justify-between">
-          <h2 className="text-sm font-medium text-[var(--fg-primary)]">
+          <h2 className="text-sm font-semibold text-[var(--fg-primary)]">
             Riwayat & Jadwal Broadcast ({broadcasts.length})
           </h2>
         </div>
@@ -606,83 +835,115 @@ export function ComposeTab({ destinations, onReloadAll, onNotify }: ComposeTabPr
           </div>
         ) : (
           <div className="surface-panel divide-y divide-[var(--border-hairline)] overflow-hidden">
-            {broadcasts.map((b) => (
-              <div
-                key={b.id}
-                className="flex flex-col gap-3 px-4 py-4 transition-colors hover:bg-[var(--bg-hover)] lg:flex-row lg:items-center lg:justify-between"
-              >
-                <div className="min-w-0 flex-1 space-y-1.5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm font-medium text-[var(--fg-primary)]">{b.title}</span>
-                    {b.repeatEveryHours > 0 ? (
-                      <span
-                        style={{
-                          color: 'var(--signal-live)',
-                          backgroundColor: 'var(--signal-live-bg)',
-                          borderColor: 'var(--signal-live-border)',
-                        }}
-                        className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] font-medium"
-                      >
-                        <Repeat className="h-3 w-3" />
-                        Tiap {b.repeatEveryHours} jam
+            {broadcasts.map((b) => {
+              const targetDests = b.destinationIds
+                .map((id) => destMap.get(id))
+                .filter((item): item is DestinationRecord => Boolean(item));
+
+              return (
+                <div
+                  key={b.id}
+                  className="flex flex-col gap-3 px-4 py-4 transition-colors hover:bg-[var(--bg-hover)] lg:flex-row lg:items-center lg:justify-between"
+                >
+                  <div className="min-w-0 flex-1 space-y-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-medium text-[var(--fg-primary)]">{b.title}</span>
+                      {b.repeatEveryHours > 0 ? (
+                        <span
+                          style={{
+                            color: 'var(--signal-live)',
+                            backgroundColor: 'var(--signal-live-bg)',
+                            borderColor: 'var(--signal-live-border)',
+                          }}
+                          className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] font-medium"
+                        >
+                          <Repeat className="h-3 w-3" />
+                          Tiap {b.repeatEveryHours} jam
+                        </span>
+                      ) : (
+                        <span className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2 py-0.5 font-mono text-[10px] text-[var(--fg-secondary)]">
+                          Sekali kirim
+                        </span>
+                      )}
+                      <span className="font-mono text-[11px] tabular-nums text-[var(--fg-secondary)]">
+                        {b.runCount}x terkirim
                       </span>
-                    ) : (
-                      <span className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2 py-0.5 font-mono text-[10px] text-[var(--fg-secondary)]">
-                        Sekali kirim
+                    </div>
+
+                    <p className="line-clamp-2 text-xs text-[var(--fg-secondary)]">{b.text}</p>
+
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                      {targetDests.slice(0, 3).map((td) => (
+                        <span
+                          key={td.id}
+                          className="inline-flex items-center gap-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[11px] text-[var(--fg-primary)]"
+                        >
+                          <PlatformIcon platform={td.type} size={11} branded />
+                          <span className="max-w-[120px] truncate">{td.name}</span>
+                        </span>
+                      ))}
+                      {targetDests.length > 3 && (
+                        <span className="font-mono text-[11px] text-[var(--fg-secondary)]">
+                          +{targetDests.length - 3} lainnya
+                        </span>
+                      )}
+                      <span className="inline-flex items-center gap-1 font-mono text-[11px] text-[var(--fg-secondary)]">
+                        <Clock className="h-3 w-3" />
+                        {b.enabled ? formatTime(b.nextRunAt) : 'Selesai / Jeda'}
                       </span>
-                    )}
-                    <span className="font-mono text-[11px] tabular-nums text-[var(--fg-secondary)]">
-                      {b.runCount}x terkirim
-                    </span>
+                      {b.lastRunAt && (
+                        <span className="font-mono text-[11px] text-[var(--fg-secondary)]">
+                          Terakhir: {formatRelativeTime(b.lastRunAt)}
+                        </span>
+                      )}
+                    </div>
+                    {b.lastError && <p className="text-xs text-[var(--signal-err)]">{b.lastError}</p>}
                   </div>
 
-                  <p className="line-clamp-2 text-xs text-[var(--fg-secondary)]">{b.text}</p>
-
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[11px] text-[var(--fg-secondary)]">
-                    <span className="inline-flex items-center gap-1">
-                      <Clock className="h-3 w-3" />
-                      Berikutnya: {b.enabled ? formatTime(b.nextRunAt) : 'Selesai / Jeda'}
-                    </span>
-                    {b.lastRunAt && <span>Terakhir: {formatRelativeTime(b.lastRunAt)}</span>}
-                    <span>{b.destinationIds.length} tujuan</span>
+                  <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={b.enabled}
+                      disabled={busyId === b.id}
+                      data-checked={b.enabled}
+                      onClick={() => void handleToggle(b)}
+                      aria-label={b.enabled ? 'Jeda broadcast' : 'Aktifkan broadcast'}
+                      className="toggle-switch"
+                    >
+                      <span className="toggle-switch-knob" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleReuseBroadcast(b)}
+                      title="Muat ke editor Compose"
+                      className="btn-secondary !min-h-8 !px-2.5 !text-xs"
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                      Salin
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyId === b.id}
+                      onClick={() => void handleRunNow(b)}
+                      className="btn-secondary !min-h-8 !px-2.5 !text-xs"
+                    >
+                      <Play className="h-3.5 w-3.5" />
+                      Kirim
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyId === b.id}
+                      onClick={() => void handleDelete(b)}
+                      className="btn-danger !min-h-8 !px-2"
+                      aria-label={`Hapus ${b.title}`}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
                   </div>
-                  {b.lastError && <p className="text-xs text-[var(--signal-err)]">{b.lastError}</p>}
                 </div>
-
-                <div className="flex shrink-0 flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={b.enabled}
-                    disabled={busyId === b.id}
-                    data-checked={b.enabled}
-                    onClick={() => void handleToggle(b)}
-                    aria-label={b.enabled ? 'Jeda broadcast' : 'Aktifkan broadcast'}
-                    className="toggle-switch"
-                  >
-                    <span className="toggle-switch-knob" />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busyId === b.id}
-                    onClick={() => void handleRunNow(b)}
-                    className="btn-secondary !min-h-8 !px-2.5 !text-xs"
-                  >
-                    <Play className="h-3.5 w-3.5" />
-                    Kirim
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busyId === b.id}
-                    onClick={() => void handleDelete(b)}
-                    className="btn-danger !min-h-8 !px-2"
-                    aria-label={`Hapus ${b.title}`}
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </section>

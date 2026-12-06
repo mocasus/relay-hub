@@ -2,6 +2,16 @@
 
 Catatan lengkap setiap pembaruan, perbaikan, dan fungsi pada RelayHub.
 
+## v1.5.2 — 2026-12-07
+
+### Polish Compose, Polish Destinations, & Tombol GitHub Stars
+- **Tombol GitHub + Jumlah Stars Live (`GET /api/github/stats`)**: Ditambahkan pill tombol GitHub di top navbar (beserta tautan di footer sidebar) yang menampilkan jumlah *stars* repositori `mocasus/relay-hub` secara langsung dengan cache server 5 menit dan fallback aman saat offline.
+- **Polish Halaman Compose**: Toolbar format teks cepat (`*Tebal*`, `_Miring_`, `~Coret~`, `` `Mono` ``, poin daftar), tombol `Pilih semua` / `Kosongkan` tujuan, pemilih jenis media segmented (`Foto` / `Video`), tab pratinjau multi-tujuan dengan indikator batas karakter per platform (`1024c` Telegram / `2000c` Discord / `4096c` WhatsApp), badge tujuan pada riwayat broadcast, serta tombol 1-klik **Salin** untuk memakai ulang broadcast lama ke editor.
+- **Polish Halaman Destinations**: Strip ringkasan 4 metrik platform (`Total`, `Saluran WA`, `Telegram`, `Discord`), tombol **Tambahkan Semua** untuk saluran WA hasil auto-discovery, filter tab platform + pencarian cepat, tombol **Salin ID**, dan aksi **Edit** langsung untuk mengubah nama atau konfigurasi tujuan tanpa menghapusnya.
+- **Pembaruan README & Screenshot Terbaru**: Menambahkan screenshot terbaru untuk `Compose`, `Destinations`, dan `Overview` lengkap dengan tombol GitHub Stars dan Privacy Blur aktif.
+
+---
+
 ## v1.5.1 — 2026-12-07
 
 ### Polish Auto Watermark Foto & Tampilan & Privasi
