@@ -65,6 +65,10 @@ if (isEntryPoint) {
     });
   };
 
+  process.on('unhandledRejection', (reason) => {
+    logger.error({ err: reason }, 'Unhandled promise rejection');
+  });
+
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
 }

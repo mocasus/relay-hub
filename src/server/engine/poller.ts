@@ -49,7 +49,9 @@ export class SourcePoller {
       const due = !lastMs || now - lastMs >= source.pollIntervalSec * 1000;
       if (!due) continue;
 
-      void this.pollSource(source.id);
+      void this.pollSource(source.id).catch(() => {
+        // Error is already logged and persisted to source.lastError inside pollSource
+      });
     }
   }
 
