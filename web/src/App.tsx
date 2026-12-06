@@ -29,10 +29,13 @@ import type {
   RelayMode,
   RouteRecord,
   SourceRecord,
+  WhatsAppAccountRecord,
+  WorkspaceRecord,
 } from '../../src/shared/types';
-import { api } from './api';
+import { api, getActiveWorkspaceId, setActiveWorkspaceId } from './api';
 import { applyModeFavicon } from './utils/modeFavicon';
 import { RelayHubLogo } from './components/RelayHubLogo';
+import { WorkspaceSwitcher } from './components/WorkspaceSwitcher';
 import { PlatformIcon } from './components/PlatformIcon';
 import { PrivacyValue } from './components/PrivacyValue';
 import { RefreshButton } from './components/RefreshButton';
@@ -123,6 +126,9 @@ export function App() {
     if (saved === 'blue' || saved === 'amber' || saved === 'violet' || saved === 'mono') return saved;
     return 'emerald';
   });
+  const [workspaces, setWorkspaces] = useState<WorkspaceRecord[]>([]);
+  const [workspaceId, setWorkspaceId] = useState<string>(() => getActiveWorkspaceId());
+  const [waAccounts, setWaAccounts] = useState<WhatsAppAccountRecord[]>([]);
   const [overview, setOverview] = useState<OverviewResponse | null>(null);
   const [sources, setSources] = useState<SourceRecord[]>([]);
   const [destinations, setDestinations] = useState<DestinationRecord[]>([]);
@@ -133,7 +139,11 @@ export function App() {
   const [switchingMode, setSwitchingMode] = useState(false);
   const [optimisticMode, setOptimisticMode] = useState<RelayMode | null>(null);
   const [modeMenuOpen, setModeMenuOpen] = useState(false);
-  const [qrOpen, setQrOpen] = useState(false);
+  const [qrTarget, setQrTarget] = useState<{ open: boolean; accountId: string; label: string }>({
+    open: false,
+    accountId: 'primary',
+    label: 'WhatsApp Utama',
+  });
   const [githubStats, setGithubStats] = useState<{ stars: number | null; url: string }>({
     stars: null,
     url: 'https://github.com/mocasus/relay-hub',
@@ -220,16 +230,32 @@ export function App() {
     return () => clearTimeout(timer);
   }, [notice]);
 
+  const openQrFor = useCallback(
+    (accountId = 'primary', label?: string) => {
+      const found = waAccounts.find((a) => a.id === accountId);
+      setQrTarget({
+        open: true,
+        accountId,
+        label: label || found?.label || 'WhatsApp Utama',
+      });
+    },
+    [waAccounts]
+  );
+
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [ov, src, dst, rts, dlv] = await Promise.all([
+      const [wsRes, waRes, ov, src, dst, rts, dlv] = await Promise.all([
+        api.listWorkspaces().catch(() => ({ workspaces: [] as WorkspaceRecord[] })),
+        api.listWaAccounts().catch(() => ({ accounts: [] as WhatsAppAccountRecord[] })),
         api.getOverview(),
         api.listSources(),
         api.listDestinations(),
         api.listRoutes(),
         api.listDeliveries(queueFilter || undefined),
       ]);
+      if (wsRes.workspaces.length > 0) setWorkspaces(wsRes.workspaces);
+      if (waRes.accounts.length > 0) setWaAccounts(waRes.accounts);
       setOverview(ov);
       setOptimisticMode(null);
       setSources(src.sources);
@@ -242,6 +268,15 @@ export function App() {
       setLoading(false);
     }
   }, [queueFilter, notify]);
+
+  const handleSelectWorkspace = useCallback(
+    (nextId: string) => {
+      setActiveWorkspaceId(nextId);
+      setWorkspaceId(nextId);
+      void loadAll();
+    },
+    [loadAll]
+  );
 
   useEffect(() => {
     void loadAll();
@@ -315,7 +350,18 @@ export function App() {
           <RelayHubLogo size={22} mode={relayMode} />
         </div>
 
-        <nav aria-label="Navigasi utama" className="flex-1 space-y-0.5 px-3 py-4">
+        {/* Multi-Workspace Switcher */}
+        <div className="border-b border-[var(--border-hairline)] px-3 py-2.5">
+          <WorkspaceSwitcher
+            workspaces={workspaces}
+            activeId={workspaceId}
+            onSelect={handleSelectWorkspace}
+            onChanged={() => void loadAll()}
+            onNotify={notify}
+          />
+        </div>
+
+        <nav aria-label="Navigasi utama" className="flex-1 space-y-0.5 px-3 py-3">
           {NAV_ITEMS.map(({ key, label, icon: Icon }) => {
             const active = tab === key;
             const badge = getCount(key);
@@ -508,7 +554,7 @@ export function App() {
 
               <button
                 type="button"
-                onClick={() => (waConnected ? setTab('settings') : setQrOpen(true))}
+                onClick={() => (waConnected ? setTab('settings') : openQrFor('primary'))}
                 className="inline-flex min-h-8 items-center gap-2 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--fg-primary)] transition-colors hover:border-[var(--border-strong)] sm:px-3"
                 title={wa?.detail || 'Status koneksi WhatsApp'}
               >
@@ -640,7 +686,7 @@ export function App() {
                 privacyHidden={privacyHidden}
                 onTogglePrivacy={() => setPrivacyHidden((v) => !v)}
                 onRefresh={loadAll}
-                onOpenQr={() => setQrOpen(true)}
+                onOpenQr={() => openQrFor('primary')}
                 onNavigate={(target) => setTab(target)}
                 onNotify={notify}
               />
@@ -670,9 +716,10 @@ export function App() {
               <DestinationsTab
                 destinations={destinations}
                 routes={routes}
+                waAccounts={waAccounts}
                 whatsappStatus={wa ?? null}
                 privacyHidden={privacyHidden}
-                onOpenQr={() => setQrOpen(true)}
+                onOpenQr={(accId) => openQrFor(accId || 'primary')}
                 onNavigateRoutes={() => setTab('routes')}
                 onReload={() => void loadAll()}
                 onNotify={notify}
@@ -704,7 +751,9 @@ export function App() {
 
             {tab === 'settings' && (
               <SettingsTab
+                key={workspaceId}
                 whatsappStatus={wa ?? null}
+                waAccounts={waAccounts}
                 theme={theme}
                 privacyHidden={privacyHidden}
                 autoPrivacy={autoPrivacy}
@@ -715,7 +764,7 @@ export function App() {
                 onToggleAutoPrivacy={() => setAutoPrivacy((v) => !v)}
                 onChangeDensity={setDensity}
                 onChangeAccent={setAccent}
-                onOpenQr={() => setQrOpen(true)}
+                onOpenQr={(accId) => openQrFor(accId || 'primary')}
                 onSaved={() => void loadAll()}
                 onNotify={notify}
               />
@@ -750,10 +799,12 @@ export function App() {
         )}
 
       <QrModal
-        open={qrOpen}
-        onClose={() => setQrOpen(false)}
+        open={qrTarget.open}
+        accountId={qrTarget.accountId}
+        accountLabel={qrTarget.label}
+        onClose={() => setQrTarget((prev) => ({ ...prev, open: false }))}
         onConnected={() => {
-          notify('WhatsApp terhubung sebagai Relayhub mocasus.');
+          notify(`${qrTarget.label} terhubung sebagai Relayhub mocasus.`);
           void loadAll();
         }}
       />

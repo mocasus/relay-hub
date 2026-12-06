@@ -2,6 +2,30 @@
 
 Catatan lengkap setiap pembaruan, perbaikan, dan fungsi pada RelayHub.
 
+## v2.0.0 — 2026-12-07
+
+### Pilar 1: Multi-Workspace & Pool Multi-Account WhatsApp (Auto-Migrasi 100% Aman)
+- **Multi-Workspace (`workspaces`, `X-Workspace-Id`)**: Pisahkan Sources, Destinations, Routes, Queue, Compose, Analytics, Mode Operasi (`Autopilot`/`Kurasi`/`Standby`), dan Watermark default per brand lewat **Workspace Switcher** di sidebar — sementara Cookie X tetap dipakai bersama secara global agar hemat setup.
+- **Pool Multi-Account WhatsApp (`wa_accounts`, `LocalBaileysPool`)**: Tautkan beberapa nomor WhatsApp sekaligus, masing-masing dengan sesi & QR scan sendiri (`data/baileys-auth-<accountId>`), lalu pilih akun pengirimnya pada tiap Saluran atau Grup WA.
+- **Auto-Migrasi Nol Kehilangan Data**: Database v1.x dan sesi `data/baileys-auth` lama otomatis dimigrasikan ke `Default Workspace` dan `WhatsApp Utama` tanpa perlu scan QR ulang atau membuat ulang route.
+
+### Pilar 2: Media Studio, Upload Lokal & Watermark Logo PNG
+- **Drag-and-Drop Upload Lokal & Pustaka Media (`data/uploads/`, `/api/uploads`)**: Unggah langsung foto (JPG/PNG/WebP/GIF maks 15 MB) atau video MP4 (maks 50 MB) dari komputer di tab Compose tanpa butuh URL hosting eksternal, lengkap dengan Pustaka Media untuk memakai ulang atau menghapus file. File lokal otomatis dikirim langsung sebagai Buffer ke Baileys, WAHA, Telegram, dan Discord.
+- **Watermark Logo PNG + Logo & Teks (`src/server/engine/watermark.ts`)**: Studio Watermark kini mendukung 3 mode (`Teks`, `Logo PNG`, dan `Logo + Teks`), galeri logo PNG transparan, pengatur skala logo, dan render uji server-side Sharp.
+- **Override Watermark per Tujuan (`watermarkMode`: `inherit` / `custom` / `off`)**: Setiap tujuan di halaman Destinations bisa mengikuti default workspace, memakai teks/logo watermark kustom sendiri, atau mematikan watermark khusus untuk saluran tersebut.
+
+### Pilar 3: Ekspansi 6 Platform Baru (10 Sumber × 5 Tujuan)
+- **4 Sumber Baru**:
+  - **Instagram** (`instagram` — profil publik + opsi Bridge RSSHub / cookie `sessionid`)
+  - **TikTok** (`tiktok` — profil publik + opsi Bridge RSSHub)
+  - **Threads** (`threads` — profil publik / Bridge RSSHub)
+  - **GitHub Releases** (`github-releases` — pantau rilis versi & changelog repo `owner/repo` gratis via GitHub API)
+- **2 Tujuan Baru**:
+  - **Grup WhatsApp (`whatsapp-group`, `@g.us`)** lengkap dengan tombol 1-klik **Pindai Grup** auto-discovery dari akun WA yang terhubung.
+  - **Custom Outbound Webhook (`webhook-out`)**: Kirim payload JSON terstruktur + header secret opsional ke n8n, Make, Zapier, WordPress, atau bot kustom.
+
+---
+
 ## v1.5.2 — 2026-12-07
 
 ### Polish Compose, Polish Destinations, & Tombol GitHub Stars

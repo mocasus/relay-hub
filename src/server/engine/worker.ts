@@ -39,7 +39,6 @@ export class DeliveryWorker {
 
   async processNext(opts?: { skipDelay?: boolean }): Promise<boolean> {
     if (this.processing) return false;
-    if (this.repo.getSettings().relayMode === 'paused') return false;
     this.processing = true;
 
     try {
@@ -54,9 +53,10 @@ export class DeliveryWorker {
         return true;
       }
 
-      const settings = this.repo.getSettings();
+      const settings = this.repo.getSettings(dest.workspaceId);
+      const effectiveWatermark = this.repo.getEffectiveWatermark(dest);
 
-      if (!opts?.skipDelay && dest.type === 'whatsapp-channel') {
+      if (!opts?.skipDelay && (dest.type === 'whatsapp-channel' || dest.type === 'whatsapp-group')) {
         const lastSent = this.lastSentByDest.get(dest.id) ?? 0;
         const minGap = Math.max(0, settings.minSendDelayMs);
         const maxJitter = Math.max(0, settings.maxSendJitterMs);
@@ -69,7 +69,11 @@ export class DeliveryWorker {
 
       try {
         const adapter = this.resolveAdapter(dest.type);
-        const preparedMedia = await prepareMediaWithWatermark(item.media, settings.watermark);
+        const preparedMedia = await prepareMediaWithWatermark(
+          item.media,
+          effectiveWatermark,
+          this.dataDir
+        );
         const result = await adapter.publish(
           dest,
           {

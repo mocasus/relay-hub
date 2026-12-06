@@ -32,12 +32,12 @@ export class BroadcastScheduler {
 
   async tick(): Promise<void> {
     if (this.running) return;
-    if (this.repo.getSettings().relayMode === 'paused') return;
     this.running = true;
 
     try {
       const due = this.repo.listDueScheduledPosts();
       for (const post of due) {
+        if (this.repo.getWorkspaceRelayMode(post.workspaceId) === 'paused') continue;
         await this.runBroadcast(post.id).catch(() => {});
       }
     } finally {
@@ -49,12 +49,11 @@ export class BroadcastScheduler {
     const post = this.repo.getScheduledPost(id);
     if (!post) throw new Error('Broadcast tidak ditemukan');
 
-    const settings = this.repo.getSettings();
+    const settings = this.repo.getSettings(post.workspaceId);
     const rawMedia: MediaAttachment[] =
       post.mediaUrl && post.mediaType
         ? [{ type: post.mediaType, url: post.mediaUrl }]
         : [];
-    const media = await prepareMediaWithWatermark(rawMedia, settings.watermark);
 
     let sentCount = 0;
     const errors: string[] = [];
@@ -68,6 +67,8 @@ export class BroadcastScheduler {
 
       try {
         const adapter = this.resolveAdapter(dest.type);
+        const wm = this.repo.getEffectiveWatermark(dest);
+        const media = await prepareMediaWithWatermark(rawMedia, wm, this.dataDir);
         await adapter.publish(dest, { text: post.text, media }, { settings, dataDir: this.dataDir });
         sentCount += 1;
       } catch (err) {

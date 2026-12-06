@@ -4,7 +4,7 @@
 
 # RelayHub
 
-Self-hosted multi-platform auto-post hub that monitors **X (Twitter)**, **YouTube Channels**, **Telegram Public Channels**, **Bluesky**, **RSS/Atom & Instagram/TikTok RSS bridges**, and **Custom Inbound Webhooks**, filters and combines threads, and publishes text, photos, and MP4 videos to WhatsApp Channels (`@newsletter`), Telegram Channels, and Discord Webhooks.
+Self-hosted multi-platform auto-post hub (**v2.0**) with **Multi-Workspace** isolation, **Multi-Account WhatsApp Pool**, **Local Media Uploads & PNG Logo Watermarking**, monitoring **10 native source platforms** (**X**, **YouTube**, **Telegram Public**, **Bluesky**, **Instagram**, **TikTok**, **Threads**, **GitHub Releases**, **RSS/Bridge**, **Custom Inbound Webhooks**) and publishing to **5 native destinations** (**WhatsApp Channels**, **WhatsApp Groups**, **Telegram**, **Discord**, and **Custom Outbound Webhooks**).
 
 Runs on Node.js 24's built-in SQLite (`node:sqlite`), Express, and React—zero PostgreSQL or Redis infrastructure required.
 
@@ -20,17 +20,16 @@ Runs on Node.js 24's built-in SQLite (`node:sqlite`), Express, and React—zero 
 ## Architecture
 
 ```text
-  Sources (X · YouTube · Telegram Publik · Bluesky · RSS/IG/TikTok Bridge · Custom Webhook)
-         │  poll + baseline seed (or instant push via /api/webhooks/in/:id)
+  Sources (X · YouTube · Telegram · Bluesky · IG · TikTok · Threads · GitHub · RSS · Webhook)
+         │  workspace-scoped polling + baseline seed (or instant push via /api/webhooks/in/:id)
          ▼
    Route Engine   ──▶  Multi-Source × Multi-Destination Fan-Out + Auto-Thread X combiner
-         │              Cross-Source Auto-Dedup (text & canonical URL fingerprinting)
-         │              Filters (replies, reposts, quotes, media, length, regex, Quiet Hours)
+         │              Cross-Source Auto-Dedup + Clean RT-prefix stripping + Quiet Hours
          ▼
-   SQLite Queue   ──▶  Global Relay Mode: Autopilot · Review (Draft) · Standby (Paused)
-         │              Compose Scheduled/Recurring Broadcasts + Batch Approve/Retry + Error Alerts
+   Media & Queue  ──▶  Per-Workspace Relay Mode (Autopilot · Kurasi · Standby)
+         │              Local Upload Library + Sharp Watermark (Text / PNG Logo / Per-Dest Override)
          ▼
-  Destinations    ──▶  WhatsApp Channel (Baileys / WAHA) · Telegram · Discord
+  Destinations    ──▶  Multi-Account WhatsApp (Channels & Groups) · Telegram · Discord · Webhook Out
 ```
 
 ---
@@ -42,10 +41,11 @@ Runs on Node.js 24's built-in SQLite (`node:sqlite`), Express, and React—zero 
 - **Dual WhatsApp Drivers + Channel Auto-Discovery**:
   - **Baileys Embedded (`@whiskeysockets/baileys`)** — zero-Docker local driver with live WA Web version negotiation, automatic owned/admin `@newsletter` discovery (`xwa2_newsletter_subscribed`), invite link resolution, and custom linked-device label (`Relayhub mocasus`).
   - **WAHA (`devlikeapro/waha`)** — HTTP driver bundled in `docker-compose.yml` for production VPS stability.
-- **6 Native Source Platforms (Zero-API-Key Options Included)**: Monitor **X** (single/bulk + Auto-Thread), **YouTube Channels** (`@handle` or `UC...`), **Telegram Public Channels** (`t.me/s/...`, no Bot Token needed), **Bluesky** (`*.bsky.social`, free public API), **RSS / Instagram-TikTok Bridges** (RSSHub/RSS-Bridge), or push JSON directly via **Custom Inbound Webhooks** (`POST /api/webhooks/in/:sourceId?token=...`).
-- **X Auto-Thread Combiner**: Automatically stitches sequential self-replies from the same X author into a single clean caption with combined media instead of fragmenting threads across separate messages.
-- **Multi-Route Fan-Out, Clean RT Stripping & Polished Custom Pickers**: Route **1 or many Sources to 1 or many Destinations** in one step (`POST /api/routes/batch`) using searchable, platform-icon dropdown pickers, a structured template editor with 1-click **Hapus semua** clear action, and automatic `RT @username:` prefix stripping (`stripRtPrefix`) so **Teks Bersih** stays completely clean.
-- **Auto Photo Watermark Studio (`sharp`)**: Automatically composite customizable text watermarks onto outgoing photos across WhatsApp (Baileys & WAHA), Telegram, Discord, and Compose broadcasts—featuring **6 font families** (`Modern Sans`, `Tech Mono`, `Editorial Serif`, `Bold Display`, `Soft Rounded`, `Signature Italic`), 4 quick style presets, local test-photo upload, 6 positions (corners, center, diagonal tile), opacity (`10–100%`), font scale (`1–10`), padding, rotation (`-45°` to `+45°`), color, optional semi-transparent pill backdrop, instant preview, and server-side Sharp test render (`POST /api/watermark/preview`).
+- **Multi-Workspace & Multi-Account WhatsApp Pool (v2.0)**: Create isolated workspaces per brand/project via the sidebar **Workspace Switcher** (each with its own Sources, Destinations, Routes, Queue, Compose, Analytics, Relay Mode, and default Watermark, while sharing global X cookies). Link multiple WhatsApp numbers in the **WhatsApp Account Pool** (`baileys-auth-<id>`) and assign any WA account to any Channel or Group—with 100% zero-data-loss auto-migration from v1.x.
+- **10 Native Sources × 5 Native Destinations**:
+  - **Sources**: **X** (single/bulk + Auto-Thread), **YouTube Channels**, **Telegram Public Channels** (`t.me/s/...`), **Bluesky**, **Instagram** (public/bridge/session), **TikTok** (public/bridge), **Threads** (public/bridge), **GitHub Releases** (`owner/repo`), **RSS/Atom Bridges**, and **Custom Inbound Webhooks**.
+  - **Destinations**: **WhatsApp Channels (`@newsletter`)**, **WhatsApp Groups (`@g.us`)** with 1-click group auto-discovery, **Telegram Channels**, **Discord Webhooks**, and **Custom Outbound Webhooks** (`POST` JSON + optional secret header for n8n/Make/Zapier).
+- **Local Media Upload Library & PNG Logo Watermark Studio (`sharp`)**: Drag-and-drop local photos (up to 15 MB) and MP4 videos (up to 50 MB) directly in Compose (`data/uploads/`)—delivered as native buffers with zero external hosting needed. Composite **Text**, **Transparent PNG Logo**, or **Logo + Text** watermarks with 6 font families, 4 quick style presets, 6 positions, live Sharp preview, and **per-destination watermark overrides** (`Ikuti Default` / `Custom Khusus` / `Nonaktif`).
 - **Cross-Source Auto-Detect Anti-Double-Post (`dedupEnabled`)**: Automatically fingerprints normalized caption text (SHA-256) and canonical URLs (stripping tracking parameters) across a configurable window (`1–168h`, default `48h`) so identical or mirrored posts from multiple accounts never double-post to the same channel.
 - **Rich Media Preview Curator (`Sources → Pratinjau`)**: Inspect up to 12 latest posts with live proxied photos (lightbox zoom) and `<video>` playback, automatic `Sudah dipost` / `Belum dipost` status detection, inline caption editing, and 1-click single or multi-select batch publishing directly to any channel.
 - **Compose Studio & Recurring Broadcast Scheduler (`Compose`)**: Start from 5 built-in broadcast templates or save your own reusable custom templates, format captions with a 1-click toolbar (`*Bold*`, `_Italic_`, `~Strike~`, `` `Mono` ``, bullets), attach photo/video media, switch live preview tabs across selected destinations with per-platform character limit gauges, reuse past broadcasts, or schedule recurring runs (every 4h / 6h / 12h / daily) persisted in SQLite.

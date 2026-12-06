@@ -8,8 +8,10 @@ import type {
   DestinationConfig,
   DestinationRecord,
   DestinationType,
+  DestinationWatermarkMode,
   ItemRecord,
   MediaAttachment,
+  MediaUploadRecord,
   NormalizedPost,
   RelayMode,
   RouteFilters,
@@ -20,6 +22,7 @@ import type {
   SourceType,
   WatermarkConfig,
   WhatsAppDriver,
+  WorkspaceRecord,
 } from '../../shared/types.js';
 import { envConfig } from '../config.js';
 import { computeContentFingerprint } from '../engine/dedup.js';
@@ -55,9 +58,38 @@ function parseJson<T>(raw: unknown, fallback: T): T {
   }
 }
 
+function mapWorkspace(row: Record<string, unknown>): WorkspaceRecord {
+  const modeRaw = String(row.relay_mode ?? 'autopilot');
+  const relayMode: RelayMode =
+    modeRaw === 'review' || modeRaw === 'paused' ? modeRaw : 'autopilot';
+  return {
+    id: String(row.id),
+    name: String(row.name),
+    relayMode,
+    watermark: sanitizeWatermarkConfig(parseJson(row.watermark_json, DEFAULT_WATERMARK_CONFIG)),
+    createdAt: String(row.created_at),
+  };
+}
+
+function mapMediaUpload(row: Record<string, unknown>): MediaUploadRecord {
+  const filename = String(row.filename);
+  return {
+    id: String(row.id),
+    workspaceId: String(row.workspace_id ?? 'default'),
+    kind: row.kind === 'logo' ? 'logo' : 'media',
+    filename,
+    originalName: String(row.original_name),
+    mimeType: String(row.mime_type),
+    sizeBytes: Number(row.size_bytes ?? 0),
+    url: `/api/uploads/file/${encodeURIComponent(filename)}`,
+    createdAt: String(row.created_at),
+  };
+}
+
 function mapSource(row: Record<string, unknown>): SourceRecord {
   return {
     id: String(row.id),
+    workspaceId: String(row.workspace_id ?? 'default'),
     type: row.type as SourceType,
     name: String(row.name),
     config: parseJson<SourceConfig>(row.config_json, {}),
@@ -71,11 +103,19 @@ function mapSource(row: Record<string, unknown>): SourceRecord {
 }
 
 function mapDestination(row: Record<string, unknown>): DestinationRecord {
+  const wmModeRaw = String(row.watermark_mode ?? 'inherit');
+  const watermarkMode: DestinationWatermarkMode =
+    wmModeRaw === 'custom' || wmModeRaw === 'off' ? wmModeRaw : 'inherit';
+  const rawWm = row.watermark_json ? parseJson<Partial<WatermarkConfig> | null>(row.watermark_json, null) : null;
   return {
     id: String(row.id),
+    workspaceId: String(row.workspace_id ?? 'default'),
+    waAccountId: String(row.wa_account_id ?? 'primary'),
     type: row.type as DestinationType,
     name: String(row.name),
     config: parseJson<DestinationConfig>(row.config_json, {}),
+    watermarkMode,
+    watermarkConfig: rawWm ? sanitizeWatermarkConfig(rawWm) : null,
     enabled: Boolean(row.enabled),
     createdAt: String(row.created_at),
   };
@@ -85,6 +125,7 @@ function mapRoute(row: Record<string, unknown>): RouteRecord {
   const parsed = parseJson<Partial<RouteFilters>>(row.filters_json, {});
   return {
     id: String(row.id),
+    workspaceId: String(row.workspace_id ?? 'default'),
     sourceId: String(row.source_id),
     destinationId: String(row.destination_id),
     enabled: Boolean(row.enabled),
@@ -154,6 +195,7 @@ function mapScheduledPost(row: Record<string, unknown>): ScheduledPostRecord {
   const mediaTypeRaw = row.media_type ? String(row.media_type) : null;
   return {
     id: String(row.id),
+    workspaceId: String(row.workspace_id ?? 'default'),
     title: String(row.title),
     text: String(row.text),
     mediaUrl: row.media_url ? String(row.media_url) : null,
@@ -172,16 +214,17 @@ function mapScheduledPost(row: Record<string, unknown>): ScheduledPostRecord {
 export class RelayRepository {
   constructor(private readonly db: DatabaseSync) {}
 
-  getSettings(): AppSettings {
+  getSettings(workspaceId = 'default'): AppSettings {
     const rows = this.db.prepare('SELECT key, value FROM settings').all() as Array<{
       key: string;
       value: string;
     }>;
     const map = new Map(rows.map((r) => [r.key, r.value]));
+    const ws = this.getWorkspace(workspaceId) ?? this.getWorkspace('default');
 
     const driverRaw = map.get('waDriver') ?? envConfig.waDriver;
     const waDriver: WhatsAppDriver = driverRaw === 'baileys' ? 'baileys' : 'waha';
-    const modeRaw = map.get('relayMode');
+    const modeRaw = ws?.relayMode ?? map.get('relayMode');
     const relayMode: RelayMode =
       modeRaw === 'review' || modeRaw === 'paused' ? modeRaw : 'autopilot';
 
@@ -201,12 +244,15 @@ export class RelayRepository {
       alertWebhookUrl: map.get('alertWebhookUrl') ?? '',
       dedupEnabled: map.get('dedupEnabled') !== 'false',
       dedupWindowHours: Math.max(1, Math.min(168, Number(map.get('dedupWindowHours') ?? 48))),
-      watermark: sanitizeWatermarkConfig(parseJson(map.get('watermark'), DEFAULT_WATERMARK_CONFIG)),
+      watermark:
+        ws?.watermark ??
+        sanitizeWatermarkConfig(parseJson(map.get('watermark'), DEFAULT_WATERMARK_CONFIG)),
     };
   }
 
   updateSettings(
-    patch: Partial<Omit<AppSettings, 'watermark'>> & { watermark?: Partial<WatermarkConfig> }
+    patch: Partial<Omit<AppSettings, 'watermark'>> & { watermark?: Partial<WatermarkConfig> },
+    workspaceId = 'default'
   ): AppSettings {
     const stmt = this.db.prepare(`
       INSERT INTO settings (key, value, updated_at)
@@ -216,22 +262,216 @@ export class RelayRepository {
 
     for (const [key, value] of Object.entries(patch)) {
       if (value === undefined) continue;
+      if (key === 'relayMode') {
+        const mode: RelayMode =
+          value === 'review' || value === 'paused' ? value : 'autopilot';
+        this.updateWorkspace(workspaceId, { relayMode: mode });
+        if (workspaceId === 'default') stmt.run('relayMode', mode);
+        continue;
+      }
       if (key === 'watermark' && typeof value === 'object' && value !== null) {
-        const current = this.getSettings().watermark;
-        const merged = sanitizeWatermarkConfig({ ...current, ...(value as Partial<AppSettings['watermark']>) });
-        stmt.run('watermark', JSON.stringify(merged));
+        const current = this.getSettings(workspaceId).watermark;
+        const merged = sanitizeWatermarkConfig({
+          ...current,
+          ...(value as Partial<AppSettings['watermark']>),
+        });
+        this.updateWorkspace(workspaceId, { watermark: merged });
+        if (workspaceId === 'default') stmt.run('watermark', JSON.stringify(merged));
         continue;
       }
       stmt.run(key, String(value));
     }
 
-    return this.getSettings();
+    return this.getSettings(workspaceId);
   }
 
-  listSources(): SourceRecord[] {
+  // Workspaces
+  listWorkspaces(): WorkspaceRecord[] {
     const rows = this.db
-      .prepare('SELECT * FROM sources ORDER BY created_at DESC')
+      .prepare("SELECT * FROM workspaces ORDER BY CASE WHEN id = 'default' THEN 0 ELSE 1 END, created_at ASC")
       .all() as Record<string, unknown>[];
+    return rows.map(mapWorkspace);
+  }
+
+  getWorkspace(id: string): WorkspaceRecord | null {
+    const row = this.db.prepare('SELECT * FROM workspaces WHERE id = ?').get(id) as
+      | Record<string, unknown>
+      | undefined;
+    return row ? mapWorkspace(row) : null;
+  }
+
+  getWorkspaceRelayMode(workspaceId = 'default'): RelayMode {
+    return this.getWorkspace(workspaceId)?.relayMode ?? 'autopilot';
+  }
+
+  createWorkspace(name: string): WorkspaceRecord {
+    const id = `ws-${crypto.randomUUID().slice(0, 8)}`;
+    this.db
+      .prepare(
+        `INSERT INTO workspaces (id, name, relay_mode, watermark_json)
+         VALUES (?, ?, 'autopilot', ?)`
+      )
+      .run(id, name.trim(), JSON.stringify(DEFAULT_WATERMARK_CONFIG));
+    return this.getWorkspace(id)!;
+  }
+
+  updateWorkspace(
+    id: string,
+    patch: Partial<{ name: string; relayMode: RelayMode; watermark: Partial<WatermarkConfig> }>
+  ): WorkspaceRecord | null {
+    const current = this.getWorkspace(id);
+    if (!current) return null;
+    const mergedWm = patch.watermark
+      ? sanitizeWatermarkConfig({ ...current.watermark, ...patch.watermark })
+      : current.watermark;
+    this.db
+      .prepare('UPDATE workspaces SET name = ?, relay_mode = ?, watermark_json = ? WHERE id = ?')
+      .run(
+        patch.name?.trim() || current.name,
+        patch.relayMode ?? current.relayMode,
+        JSON.stringify(mergedWm),
+        id
+      );
+    return this.getWorkspace(id);
+  }
+
+  deleteWorkspace(id: string): boolean {
+    if (id === 'default') throw new Error('Default Workspace tidak dapat dihapus');
+    this.db.prepare('DELETE FROM routes WHERE workspace_id = ?').run(id);
+    this.db.prepare('DELETE FROM sources WHERE workspace_id = ?').run(id);
+    this.db.prepare('DELETE FROM destinations WHERE workspace_id = ?').run(id);
+    this.db.prepare('DELETE FROM scheduled_posts WHERE workspace_id = ?').run(id);
+    this.db.prepare('DELETE FROM media_uploads WHERE workspace_id = ?').run(id);
+    const res = this.db.prepare('DELETE FROM workspaces WHERE id = ?').run(id);
+    return Number(res.changes ?? 0) > 0;
+  }
+
+  // Multi-Account WhatsApp Pool
+  listWaAccounts(): Array<{
+    id: string;
+    label: string;
+    driver: WhatsAppDriver;
+    wahaSession: string;
+    createdAt: string;
+  }> {
+    const rows = this.db
+      .prepare("SELECT * FROM wa_accounts ORDER BY CASE WHEN id = 'primary' THEN 0 ELSE 1 END, created_at ASC")
+      .all() as Record<string, unknown>[];
+    return rows.map((r) => ({
+      id: String(r.id),
+      label: String(r.label),
+      driver: r.driver === 'waha' ? 'waha' : 'baileys',
+      wahaSession: String(r.waha_session ?? 'default'),
+      createdAt: String(r.created_at),
+    }));
+  }
+
+  getWaAccount(id: string) {
+    const row = this.db.prepare('SELECT * FROM wa_accounts WHERE id = ?').get(id) as
+      | Record<string, unknown>
+      | undefined;
+    if (!row) return null;
+    return {
+      id: String(row.id),
+      label: String(row.label),
+      driver: (row.driver === 'waha' ? 'waha' : 'baileys') as WhatsAppDriver,
+      wahaSession: String(row.waha_session ?? 'default'),
+      createdAt: String(row.created_at),
+    };
+  }
+
+  createWaAccount(input: { label: string; driver?: WhatsAppDriver; wahaSession?: string }) {
+    const id = `wa-${crypto.randomUUID().slice(0, 8)}`;
+    const driver = input.driver === 'waha' ? 'waha' : 'baileys';
+    const wahaSession = input.wahaSession?.trim() || id;
+    this.db
+      .prepare('INSERT INTO wa_accounts (id, label, driver, waha_session) VALUES (?, ?, ?, ?)')
+      .run(id, input.label.trim(), driver, wahaSession);
+    return this.getWaAccount(id)!;
+  }
+
+  deleteWaAccount(id: string): boolean {
+    if (id === 'primary') throw new Error('Akun WhatsApp Utama tidak dapat dihapus');
+    this.db
+      .prepare("UPDATE destinations SET wa_account_id = 'primary' WHERE wa_account_id = ?")
+      .run(id);
+    const res = this.db.prepare('DELETE FROM wa_accounts WHERE id = ?').run(id);
+    return Number(res.changes ?? 0) > 0;
+  }
+
+  // Local Media Upload Library
+  listMediaUploads(workspaceId = 'default', kind?: 'media' | 'logo'): MediaUploadRecord[] {
+    const rows = (kind
+      ? this.db
+          .prepare(
+            'SELECT * FROM media_uploads WHERE workspace_id = ? AND kind = ? ORDER BY created_at DESC LIMIT 60'
+          )
+          .all(workspaceId, kind)
+      : this.db
+          .prepare('SELECT * FROM media_uploads WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 60')
+          .all(workspaceId)) as Record<string, unknown>[];
+    return rows.map(mapMediaUpload);
+  }
+
+  getMediaUpload(id: string): MediaUploadRecord | null {
+    const row = this.db.prepare('SELECT * FROM media_uploads WHERE id = ?').get(id) as
+      | Record<string, unknown>
+      | undefined;
+    return row ? mapMediaUpload(row) : null;
+  }
+
+  createMediaUpload(input: {
+    workspaceId?: string;
+    kind: 'media' | 'logo';
+    filename: string;
+    originalName: string;
+    mimeType: string;
+    sizeBytes: number;
+  }): MediaUploadRecord {
+    const id = crypto.randomUUID();
+    this.db
+      .prepare(
+        `INSERT INTO media_uploads (id, workspace_id, kind, filename, original_name, mime_type, size_bytes)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        id,
+        input.workspaceId ?? 'default',
+        input.kind,
+        input.filename,
+        input.originalName,
+        input.mimeType,
+        input.sizeBytes
+      );
+    return this.getMediaUpload(id)!;
+  }
+
+  deleteMediaUpload(id: string): MediaUploadRecord | null {
+    const existing = this.getMediaUpload(id);
+    if (!existing) return null;
+    this.db.prepare('DELETE FROM media_uploads WHERE id = ?').run(id);
+    return existing;
+  }
+
+  getEffectiveWatermark(destination: DestinationRecord): WatermarkConfig {
+    if (destination.watermarkMode === 'off') {
+      return { ...DEFAULT_WATERMARK_CONFIG, enabled: false };
+    }
+    if (destination.watermarkMode === 'custom' && destination.watermarkConfig) {
+      return sanitizeWatermarkConfig({ ...destination.watermarkConfig, enabled: true });
+    }
+    return this.getSettings(destination.workspaceId).watermark;
+  }
+
+  listSources(workspaceId?: string): SourceRecord[] {
+    const rows = (workspaceId
+      ? this.db
+          .prepare('SELECT * FROM sources WHERE workspace_id = ? ORDER BY created_at DESC')
+          .all(workspaceId)
+      : this.db.prepare('SELECT * FROM sources ORDER BY created_at DESC').all()) as Record<
+      string,
+      unknown
+    >[];
     return rows.map(mapSource);
   }
 
@@ -243,6 +483,7 @@ export class RelayRepository {
   }
 
   createSource(input: {
+    workspaceId?: string;
     type: SourceType;
     name: string;
     config: SourceConfig;
@@ -252,11 +493,12 @@ export class RelayRepository {
     const id = crypto.randomUUID();
     this.db
       .prepare(
-        `INSERT INTO sources (id, type, name, config_json, poll_interval_sec, enabled)
-         VALUES (?, ?, ?, ?, ?, ?)`
+        `INSERT INTO sources (id, workspace_id, type, name, config_json, poll_interval_sec, enabled)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         id,
+        input.workspaceId ?? 'default',
         input.type,
         input.name,
         JSON.stringify(input.config),
@@ -306,10 +548,15 @@ export class RelayRepository {
     return Number(res.changes) > 0;
   }
 
-  listDestinations(): DestinationRecord[] {
-    const rows = this.db
-      .prepare('SELECT * FROM destinations ORDER BY created_at DESC')
-      .all() as Record<string, unknown>[];
+  listDestinations(workspaceId?: string): DestinationRecord[] {
+    const rows = (workspaceId
+      ? this.db
+          .prepare('SELECT * FROM destinations WHERE workspace_id = ? ORDER BY created_at DESC')
+          .all(workspaceId)
+      : this.db.prepare('SELECT * FROM destinations ORDER BY created_at DESC').all()) as Record<
+      string,
+      unknown
+    >[];
     return rows.map(mapDestination);
   }
 
@@ -321,22 +568,39 @@ export class RelayRepository {
   }
 
   createDestination(input: {
+    workspaceId?: string;
+    waAccountId?: string;
     type: DestinationType;
     name: string;
     config: DestinationConfig;
+    watermarkMode?: DestinationWatermarkMode;
+    watermarkConfig?: Partial<WatermarkConfig> | null;
     enabled?: boolean;
   }): DestinationRecord {
     const id = crypto.randomUUID();
+    const wmMode: DestinationWatermarkMode =
+      input.watermarkMode === 'custom' || input.watermarkMode === 'off'
+        ? input.watermarkMode
+        : 'inherit';
+    const wmJson =
+      wmMode === 'custom' && input.watermarkConfig
+        ? JSON.stringify(sanitizeWatermarkConfig({ ...input.watermarkConfig, enabled: true }))
+        : null;
     this.db
       .prepare(
-        `INSERT INTO destinations (id, type, name, config_json, enabled)
-         VALUES (?, ?, ?, ?, ?)`
+        `INSERT INTO destinations (
+           id, workspace_id, wa_account_id, type, name, config_json, watermark_mode, watermark_json, enabled
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         id,
+        input.workspaceId ?? 'default',
+        input.waAccountId?.trim() || 'primary',
         input.type,
         input.name,
         JSON.stringify(input.config),
+        wmMode,
+        wmJson,
         input.enabled === false ? 0 : 1
       );
     return this.getDestination(id)!;
@@ -344,16 +608,46 @@ export class RelayRepository {
 
   updateDestination(
     id: string,
-    patch: Partial<{ name: string; config: DestinationConfig; enabled: boolean }>
+    patch: Partial<{
+      name: string;
+      config: DestinationConfig;
+      waAccountId: string;
+      watermarkMode: DestinationWatermarkMode;
+      watermarkConfig: Partial<WatermarkConfig> | null;
+      enabled: boolean;
+    }>
   ): DestinationRecord | null {
     const current = this.getDestination(id);
     if (!current) return null;
 
+    const nextWmMode = patch.watermarkMode ?? current.watermarkMode;
+    let nextWmJson: string | null = current.watermarkConfig
+      ? JSON.stringify(current.watermarkConfig)
+      : null;
+    if (patch.watermarkConfig !== undefined) {
+      nextWmJson = patch.watermarkConfig
+        ? JSON.stringify(
+            sanitizeWatermarkConfig({
+              ...(current.watermarkConfig ?? DEFAULT_WATERMARK_CONFIG),
+              ...patch.watermarkConfig,
+              enabled: true,
+            })
+          )
+        : null;
+    }
+
     this.db
-      .prepare('UPDATE destinations SET name = ?, config_json = ?, enabled = ? WHERE id = ?')
+      .prepare(
+        `UPDATE destinations
+         SET name = ?, config_json = ?, wa_account_id = ?, watermark_mode = ?, watermark_json = ?, enabled = ?
+         WHERE id = ?`
+      )
       .run(
         patch.name ?? current.name,
         JSON.stringify(patch.config ?? current.config),
+        patch.waAccountId?.trim() || current.waAccountId,
+        nextWmMode,
+        nextWmJson,
         (patch.enabled ?? current.enabled) ? 1 : 0,
         id
       );
@@ -365,10 +659,15 @@ export class RelayRepository {
     return Number(res.changes) > 0;
   }
 
-  listRoutes(): RouteRecord[] {
-    const rows = this.db
-      .prepare('SELECT * FROM routes ORDER BY created_at DESC')
-      .all() as Record<string, unknown>[];
+  listRoutes(workspaceId?: string): RouteRecord[] {
+    const rows = (workspaceId
+      ? this.db
+          .prepare('SELECT * FROM routes WHERE workspace_id = ? ORDER BY created_at DESC')
+          .all(workspaceId)
+      : this.db.prepare('SELECT * FROM routes ORDER BY created_at DESC').all()) as Record<
+      string,
+      unknown
+    >[];
     return rows.map(mapRoute);
   }
 
@@ -394,6 +693,7 @@ export class RelayRepository {
   }
 
   createRoute(input: {
+    workspaceId?: string;
     sourceId: string;
     destinationId: string;
     enabled?: boolean;
@@ -403,13 +703,19 @@ export class RelayRepository {
   }): RouteRecord {
     const id = crypto.randomUUID();
     const filters: RouteFilters = { ...DEFAULT_FILTERS, ...(input.filters ?? {}) };
+    const wsId =
+      input.workspaceId ??
+      this.getSource(input.sourceId)?.workspaceId ??
+      this.getDestination(input.destinationId)?.workspaceId ??
+      'default';
     this.db
       .prepare(
-        `INSERT INTO routes (id, source_id, destination_id, enabled, auto_publish, template, filters_json)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO routes (id, workspace_id, source_id, destination_id, enabled, auto_publish, template, filters_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         id,
+        wsId,
         input.sourceId,
         input.destinationId,
         input.enabled === false ? 0 : 1,
@@ -670,8 +976,18 @@ export class RelayRepository {
     return row ? mapDelivery(row) : null;
   }
 
-  listDeliveries(limit = 50, status?: DeliveryStatus): DeliveryRecord[] {
-    const whereClause = status ? 'WHERE d.status = ?' : '';
+  listDeliveries(limit = 50, status?: DeliveryStatus, workspaceId?: string): DeliveryRecord[] {
+    const clauses: string[] = [];
+    const params: Array<string | number> = [];
+    if (status) {
+      clauses.push('d.status = ?');
+      params.push(status);
+    }
+    if (workspaceId) {
+      clauses.push('dest.workspace_id = ?');
+      params.push(workspaceId);
+    }
+    const whereClause = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
     const sql = `
       SELECT d.*,
              i.source_id AS item_source_id,
@@ -696,18 +1012,21 @@ export class RelayRepository {
       LIMIT ?
     `;
 
-    const rows = (status
-      ? this.db.prepare(sql).all(status, limit)
-      : this.db.prepare(sql).all(limit)) as Record<string, unknown>[];
+    params.push(limit);
+    const rows = this.db.prepare(sql).all(...params) as Record<string, unknown>[];
     return rows.map(mapDelivery);
   }
 
   claimNextPendingDelivery(): DeliveryRecord | null {
     const row = this.db
       .prepare(
-        `SELECT id FROM deliveries
-         WHERE status = 'PENDING' AND datetime(next_attempt_at) <= datetime('now')
-         ORDER BY created_at ASC
+        `SELECT d.id FROM deliveries d
+         LEFT JOIN destinations dest ON dest.id = d.destination_id
+         LEFT JOIN workspaces w ON w.id = dest.workspace_id
+         WHERE d.status = 'PENDING'
+           AND datetime(d.next_attempt_at) <= datetime('now')
+           AND COALESCE(w.relay_mode, 'autopilot') != 'paused'
+         ORDER BY d.created_at ASC
          LIMIT 1`
       )
       .get() as { id: string } | undefined;
@@ -794,30 +1113,54 @@ export class RelayRepository {
     return this.getDelivery(id);
   }
 
-  getOverviewCounts() {
-    const sourcesRow = this.db
-      .prepare(
-        `SELECT COUNT(*) AS total, SUM(CASE WHEN enabled = 1 THEN 1 ELSE 0 END) AS active FROM sources`
-      )
-      .get() as { total: number; active: number | null };
+  getOverviewCounts(workspaceId?: string) {
+    const sourcesRow = (workspaceId
+      ? this.db
+          .prepare(
+            `SELECT COUNT(*) AS total, SUM(CASE WHEN enabled = 1 THEN 1 ELSE 0 END) AS active
+             FROM sources WHERE workspace_id = ?`
+          )
+          .get(workspaceId)
+      : this.db
+          .prepare(
+            `SELECT COUNT(*) AS total, SUM(CASE WHEN enabled = 1 THEN 1 ELSE 0 END) AS active FROM sources`
+          )
+          .get()) as { total: number; active: number | null };
 
-    const destRow = this.db.prepare('SELECT COUNT(*) AS total FROM destinations').get() as {
+    const destRow = (workspaceId
+      ? this.db.prepare('SELECT COUNT(*) AS total FROM destinations WHERE workspace_id = ?').get(workspaceId)
+      : this.db.prepare('SELECT COUNT(*) AS total FROM destinations').get()) as { total: number };
+    const routesRow = (workspaceId
+      ? this.db
+          .prepare('SELECT COUNT(*) AS total FROM routes WHERE enabled = 1 AND workspace_id = ?')
+          .get(workspaceId)
+      : this.db.prepare('SELECT COUNT(*) AS total FROM routes WHERE enabled = 1').get()) as {
       total: number;
     };
-    const routesRow = this.db
-      .prepare('SELECT COUNT(*) AS total FROM routes WHERE enabled = 1')
-      .get() as { total: number };
 
-    const delivRow = this.db
-      .prepare(
-        `SELECT
-           SUM(CASE WHEN status = 'DELIVERED' AND datetime(updated_at) >= datetime('now', '-24 hours') THEN 1 ELSE 0 END) AS delivered24h,
-           SUM(CASE WHEN status IN ('PENDING', 'SENDING') THEN 1 ELSE 0 END) AS pending,
-           SUM(CASE WHEN status = 'FAILED' THEN 1 ELSE 0 END) AS failed,
-           SUM(CASE WHEN status = 'DRAFT' THEN 1 ELSE 0 END) AS drafts
-         FROM deliveries`
-      )
-      .get() as {
+    const delivRow = (workspaceId
+      ? this.db
+          .prepare(
+            `SELECT
+               SUM(CASE WHEN d.status = 'DELIVERED' AND datetime(d.updated_at) >= datetime('now', '-24 hours') THEN 1 ELSE 0 END) AS delivered24h,
+               SUM(CASE WHEN d.status IN ('PENDING', 'SENDING') THEN 1 ELSE 0 END) AS pending,
+               SUM(CASE WHEN d.status = 'FAILED' THEN 1 ELSE 0 END) AS failed,
+               SUM(CASE WHEN d.status = 'DRAFT' THEN 1 ELSE 0 END) AS drafts
+             FROM deliveries d
+             JOIN destinations dest ON dest.id = d.destination_id
+             WHERE dest.workspace_id = ?`
+          )
+          .get(workspaceId)
+      : this.db
+          .prepare(
+            `SELECT
+               SUM(CASE WHEN status = 'DELIVERED' AND datetime(updated_at) >= datetime('now', '-24 hours') THEN 1 ELSE 0 END) AS delivered24h,
+               SUM(CASE WHEN status IN ('PENDING', 'SENDING') THEN 1 ELSE 0 END) AS pending,
+               SUM(CASE WHEN status = 'FAILED' THEN 1 ELSE 0 END) AS failed,
+               SUM(CASE WHEN status = 'DRAFT' THEN 1 ELSE 0 END) AS drafts
+             FROM deliveries`
+          )
+          .get()) as {
       delivered24h: number | null;
       pending: number | null;
       failed: number | null;
@@ -889,33 +1232,56 @@ export class RelayRepository {
     };
   }
 
-  approveAllDrafts(): number {
-    const res = this.db
-      .prepare(
-        `UPDATE deliveries
-         SET status = 'PENDING', next_attempt_at = datetime('now'), updated_at = datetime('now')
-         WHERE status = 'DRAFT'`
-      )
-      .run();
+  approveAllDrafts(workspaceId?: string): number {
+    const res = workspaceId
+      ? this.db
+          .prepare(
+            `UPDATE deliveries
+             SET status = 'PENDING', next_attempt_at = datetime('now'), updated_at = datetime('now')
+             WHERE status = 'DRAFT'
+               AND destination_id IN (SELECT id FROM destinations WHERE workspace_id = ?)`
+          )
+          .run(workspaceId)
+      : this.db
+          .prepare(
+            `UPDATE deliveries
+             SET status = 'PENDING', next_attempt_at = datetime('now'), updated_at = datetime('now')
+             WHERE status = 'DRAFT'`
+          )
+          .run();
     return Number(res.changes ?? 0);
   }
 
-  retryAllFailed(): number {
-    const res = this.db
-      .prepare(
-        `UPDATE deliveries
-         SET status = 'PENDING', attempts = 0, last_error = NULL,
-             next_attempt_at = datetime('now'), updated_at = datetime('now')
-         WHERE status = 'FAILED'`
-      )
-      .run();
+  retryAllFailed(workspaceId?: string): number {
+    const res = workspaceId
+      ? this.db
+          .prepare(
+            `UPDATE deliveries
+             SET status = 'PENDING', attempts = 0, last_error = NULL,
+                 next_attempt_at = datetime('now'), updated_at = datetime('now')
+             WHERE status = 'FAILED'
+               AND destination_id IN (SELECT id FROM destinations WHERE workspace_id = ?)`
+          )
+          .run(workspaceId)
+      : this.db
+          .prepare(
+            `UPDATE deliveries
+             SET status = 'PENDING', attempts = 0, last_error = NULL,
+                 next_attempt_at = datetime('now'), updated_at = datetime('now')
+             WHERE status = 'FAILED'`
+          )
+          .run();
     return Number(res.changes ?? 0);
   }
 
-  listScheduledPosts(): ScheduledPostRecord[] {
-    const rows = this.db
-      .prepare('SELECT * FROM scheduled_posts ORDER BY created_at DESC')
-      .all() as Record<string, unknown>[];
+  listScheduledPosts(workspaceId?: string): ScheduledPostRecord[] {
+    const rows = (workspaceId
+      ? this.db
+          .prepare('SELECT * FROM scheduled_posts WHERE workspace_id = ? ORDER BY created_at DESC')
+          .all(workspaceId)
+      : this.db
+          .prepare('SELECT * FROM scheduled_posts ORDER BY created_at DESC')
+          .all()) as Record<string, unknown>[];
     return rows.map(mapScheduledPost);
   }
 
@@ -927,6 +1293,7 @@ export class RelayRepository {
   }
 
   createScheduledPost(input: {
+    workspaceId?: string;
     title: string;
     text: string;
     mediaUrl?: string | null;
@@ -940,12 +1307,13 @@ export class RelayRepository {
     this.db
       .prepare(
         `INSERT INTO scheduled_posts (
-           id, title, text, media_url, media_type, destination_ids_json,
+           id, workspace_id, title, text, media_url, media_type, destination_ids_json,
            repeat_every_hours, next_run_at, enabled
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         id,
+        input.workspaceId ?? 'default',
         input.title,
         input.text,
         input.mediaUrl ?? null,
@@ -1019,17 +1387,30 @@ export class RelayRepository {
     return rows.map(mapScheduledPost);
   }
 
-  getAnalytics(): AnalyticsResponse {
-    const totals = this.db
-      .prepare(
-        `SELECT
-           SUM(CASE WHEN status = 'DELIVERED' THEN 1 ELSE 0 END) AS delivered,
-           SUM(CASE WHEN status = 'FAILED' THEN 1 ELSE 0 END) AS failed,
-           SUM(CASE WHEN status = 'DRAFT' THEN 1 ELSE 0 END) AS drafts,
-           SUM(CASE WHEN status IN ('PENDING', 'SENDING') THEN 1 ELSE 0 END) AS pending
-         FROM deliveries`
-      )
-      .get() as {
+  getAnalytics(workspaceId?: string): AnalyticsResponse {
+    const totals = (workspaceId
+      ? this.db
+          .prepare(
+            `SELECT
+               SUM(CASE WHEN d.status = 'DELIVERED' THEN 1 ELSE 0 END) AS delivered,
+               SUM(CASE WHEN d.status = 'FAILED' THEN 1 ELSE 0 END) AS failed,
+               SUM(CASE WHEN d.status = 'DRAFT' THEN 1 ELSE 0 END) AS drafts,
+               SUM(CASE WHEN d.status IN ('PENDING', 'SENDING') THEN 1 ELSE 0 END) AS pending
+             FROM deliveries d
+             JOIN destinations dest ON dest.id = d.destination_id
+             WHERE dest.workspace_id = ?`
+          )
+          .get(workspaceId)
+      : this.db
+          .prepare(
+            `SELECT
+               SUM(CASE WHEN status = 'DELIVERED' THEN 1 ELSE 0 END) AS delivered,
+               SUM(CASE WHEN status = 'FAILED' THEN 1 ELSE 0 END) AS failed,
+               SUM(CASE WHEN status = 'DRAFT' THEN 1 ELSE 0 END) AS drafts,
+               SUM(CASE WHEN status IN ('PENDING', 'SENDING') THEN 1 ELSE 0 END) AS pending
+             FROM deliveries`
+          )
+          .get()) as {
       delivered: number | null;
       failed: number | null;
       drafts: number | null;
@@ -1043,21 +1424,39 @@ export class RelayRepository {
     const completed = totalDelivered + totalFailed;
     const successRate = completed > 0 ? Math.round((totalDelivered / completed) * 100) : 100;
 
-    const activeBroadcastsRow = this.db
-      .prepare('SELECT COUNT(*) AS total FROM scheduled_posts WHERE enabled = 1')
-      .get() as { total: number };
+    const activeBroadcastsRow = (workspaceId
+      ? this.db
+          .prepare('SELECT COUNT(*) AS total FROM scheduled_posts WHERE enabled = 1 AND workspace_id = ?')
+          .get(workspaceId)
+      : this.db.prepare('SELECT COUNT(*) AS total FROM scheduled_posts WHERE enabled = 1').get()) as {
+      total: number;
+    };
 
-    const dailyRows = this.db
-      .prepare(
-        `SELECT
-           substr(updated_at, 1, 10) AS day,
-           SUM(CASE WHEN status = 'DELIVERED' THEN 1 ELSE 0 END) AS delivered,
-           SUM(CASE WHEN status = 'FAILED' THEN 1 ELSE 0 END) AS failed
-         FROM deliveries
-         WHERE datetime(updated_at) >= datetime('now', '-6 days', 'start of day')
-         GROUP BY day`
-      )
-      .all() as Array<{ day: string; delivered: number | null; failed: number | null }>;
+    const dailyRows = (workspaceId
+      ? this.db
+          .prepare(
+            `SELECT
+               substr(d.updated_at, 1, 10) AS day,
+               SUM(CASE WHEN d.status = 'DELIVERED' THEN 1 ELSE 0 END) AS delivered,
+               SUM(CASE WHEN d.status = 'FAILED' THEN 1 ELSE 0 END) AS failed
+             FROM deliveries d
+             JOIN destinations dest ON dest.id = d.destination_id
+             WHERE dest.workspace_id = ?
+               AND datetime(d.updated_at) >= datetime('now', '-6 days', 'start of day')
+             GROUP BY day`
+          )
+          .all(workspaceId)
+      : this.db
+          .prepare(
+            `SELECT
+               substr(updated_at, 1, 10) AS day,
+               SUM(CASE WHEN status = 'DELIVERED' THEN 1 ELSE 0 END) AS delivered,
+               SUM(CASE WHEN status = 'FAILED' THEN 1 ELSE 0 END) AS failed
+             FROM deliveries
+             WHERE datetime(updated_at) >= datetime('now', '-6 days', 'start of day')
+             GROUP BY day`
+          )
+          .all()) as Array<{ day: string; delivered: number | null; failed: number | null }>;
 
     const dayMap = new Map(
       dailyRows.map((r) => [
@@ -1082,30 +1481,55 @@ export class RelayRepository {
       });
     }
 
-    const topSourceRows = this.db
-      .prepare(
-        `SELECT s.name AS name, s.type AS type, COUNT(*) AS count
-         FROM deliveries d
-         JOIN items i ON i.id = d.item_id
-         JOIN sources s ON s.id = i.source_id
-         WHERE d.status = 'DELIVERED'
-         GROUP BY s.id
-         ORDER BY count DESC
-         LIMIT 5`
-      )
-      .all() as Array<{ name: string; type: SourceType; count: number }>;
+    const topSourceRows = (workspaceId
+      ? this.db
+          .prepare(
+            `SELECT s.name AS name, s.type AS type, COUNT(*) AS count
+             FROM deliveries d
+             JOIN items i ON i.id = d.item_id
+             JOIN sources s ON s.id = i.source_id
+             WHERE d.status = 'DELIVERED' AND s.workspace_id = ?
+             GROUP BY s.id
+             ORDER BY count DESC
+             LIMIT 5`
+          )
+          .all(workspaceId)
+      : this.db
+          .prepare(
+            `SELECT s.name AS name, s.type AS type, COUNT(*) AS count
+             FROM deliveries d
+             JOIN items i ON i.id = d.item_id
+             JOIN sources s ON s.id = i.source_id
+             WHERE d.status = 'DELIVERED'
+             GROUP BY s.id
+             ORDER BY count DESC
+             LIMIT 5`
+          )
+          .all()) as Array<{ name: string; type: SourceType; count: number }>;
 
-    const topDestRows = this.db
-      .prepare(
-        `SELECT dest.name AS name, dest.type AS type, COUNT(*) AS count
-         FROM deliveries d
-         JOIN destinations dest ON dest.id = d.destination_id
-         WHERE d.status = 'DELIVERED'
-         GROUP BY dest.id
-         ORDER BY count DESC
-         LIMIT 5`
-      )
-      .all() as Array<{ name: string; type: DestinationType; count: number }>;
+    const topDestRows = (workspaceId
+      ? this.db
+          .prepare(
+            `SELECT dest.name AS name, dest.type AS type, COUNT(*) AS count
+             FROM deliveries d
+             JOIN destinations dest ON dest.id = d.destination_id
+             WHERE d.status = 'DELIVERED' AND dest.workspace_id = ?
+             GROUP BY dest.id
+             ORDER BY count DESC
+             LIMIT 5`
+          )
+          .all(workspaceId)
+      : this.db
+          .prepare(
+            `SELECT dest.name AS name, dest.type AS type, COUNT(*) AS count
+             FROM deliveries d
+             JOIN destinations dest ON dest.id = d.destination_id
+             WHERE d.status = 'DELIVERED'
+             GROUP BY dest.id
+             ORDER BY count DESC
+             LIMIT 5`
+          )
+          .all()) as Array<{ name: string; type: DestinationType; count: number }>;
 
     return {
       summary: {

@@ -19,15 +19,54 @@ import { buildRettiwtApiKey, cleanUsername } from '../adapters/sources/x-rettiwt
 import { normalizeYoutubeInput } from '../adapters/sources/youtube.js';
 import { cleanTelegramChannelUsername } from '../adapters/sources/telegram-public.js';
 import { cleanBlueskyHandle } from '../adapters/sources/bluesky.js';
+import { cleanInstagramUsername } from '../adapters/sources/instagram.js';
+import { cleanTikTokUsername } from '../adapters/sources/tiktok.js';
+import { cleanThreadsUsername } from '../adapters/sources/threads.js';
+import { cleanGitHubRepo } from '../adapters/sources/github-releases.js';
 import { getDestinationAdapter, listDestinationAdapters } from '../adapters/destinations/registry.js';
 import { WahaClient } from '../adapters/destinations/whatsapp-waha.js';
 import { localBaileys } from '../adapters/destinations/whatsapp-baileys.js';
 import { hubEvents, type HubEvent } from '../engine/events.js';
 import { renderTemplate } from '../engine/template.js';
-import { renderWatermarkPreviewBuffer, sanitizeWatermarkConfig } from '../engine/watermark.js';
+import {
+  renderWatermarkPreviewBuffer,
+  sanitizeFilename,
+  sanitizeWatermarkConfig,
+} from '../engine/watermark.js';
+
+const ALLOWED_UPLOAD_MIME_EXT: Record<string, string> = {
+  'image/jpeg': '.jpg',
+  'image/jpg': '.jpg',
+  'image/png': '.png',
+  'image/webp': '.webp',
+  'image/gif': '.gif',
+  'video/mp4': '.mp4',
+  'video/webm': '.webm',
+};
+
+const EXT_TO_MIME: Record<string, string> = {
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+};
 
 const createSourceSchema = z.object({
-  type: z.enum(['x', 'rss', 'youtube', 'webhook', 'telegram-public', 'bluesky']),
+  type: z.enum([
+    'x',
+    'rss',
+    'youtube',
+    'webhook',
+    'telegram-public',
+    'bluesky',
+    'instagram',
+    'tiktok',
+    'threads',
+    'github-releases',
+  ]),
   name: z.string().trim().min(1).max(120).optional(),
   config: z.record(z.unknown()),
   pollIntervalSec: z.number().int().min(30).max(86400).optional(),
@@ -41,16 +80,40 @@ const updateSourceSchema = z.object({
   enabled: z.boolean().optional(),
 });
 
+const watermarkSchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    mode: z.enum(['text', 'logo', 'logo-text']).optional(),
+    text: z.string().max(80).optional(),
+    logoFilename: z.string().max(120).optional(),
+    logoScale: z.number().int().min(1).max(10).optional(),
+    fontFamily: z.enum(['sans', 'mono', 'serif', 'display', 'rounded', 'signature']).optional(),
+    position: z.enum(['top-left', 'top-right', 'bottom-left', 'bottom-right', 'center', 'tile']).optional(),
+    opacity: z.number().min(0.1).max(1).optional(),
+    size: z.number().int().min(1).max(10).optional(),
+    color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+    bgEnabled: z.boolean().optional(),
+    padding: z.number().int().min(6).max(80).optional(),
+    rotation: z.number().int().min(-45).max(45).optional(),
+  })
+  .optional();
+
 const createDestinationSchema = z.object({
-  type: z.enum(['whatsapp-channel', 'telegram', 'discord']),
+  type: z.enum(['whatsapp-channel', 'whatsapp-group', 'telegram', 'discord', 'webhook-out']),
   name: z.string().trim().min(1).max(120),
   config: z.record(z.unknown()),
+  waAccountId: z.string().trim().max(60).optional(),
+  watermarkMode: z.enum(['inherit', 'custom', 'off']).optional(),
+  watermarkConfig: watermarkSchema.nullable().optional(),
   enabled: z.boolean().optional(),
 });
 
 const updateDestinationSchema = z.object({
   name: z.string().trim().min(1).max(120).optional(),
   config: z.record(z.unknown()).optional(),
+  waAccountId: z.string().trim().max(60).optional(),
+  watermarkMode: z.enum(['inherit', 'custom', 'off']).optional(),
+  watermarkConfig: watermarkSchema.nullable().optional(),
   enabled: z.boolean().optional(),
 });
 
@@ -115,21 +178,6 @@ const updateRouteSchema = z.object({
   filters: filtersSchema,
 });
 
-const watermarkSchema = z
-  .object({
-    enabled: z.boolean().optional(),
-    text: z.string().max(80).optional(),
-    fontFamily: z.enum(['sans', 'mono', 'serif', 'display', 'rounded', 'signature']).optional(),
-    position: z.enum(['top-left', 'top-right', 'bottom-left', 'bottom-right', 'center', 'tile']).optional(),
-    opacity: z.number().min(0.1).max(1).optional(),
-    size: z.number().int().min(1).max(10).optional(),
-    color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
-    bgEnabled: z.boolean().optional(),
-    padding: z.number().int().min(6).max(80).optional(),
-    rotation: z.number().int().min(-45).max(45).optional(),
-  })
-  .optional();
-
 const updateSettingsSchema = z.object({
   waDriver: z.enum(['waha', 'baileys']).optional(),
   relayMode: z.enum(['autopilot', 'review', 'paused']).optional(),
@@ -167,13 +215,297 @@ export function createApiRouter(deps: {
   const { repo, poller, scheduler, dataDir, autoSeedOnCreate = true } = deps;
   const router = express.Router();
 
-  async function getWhatsAppStatus() {
-    const settings = repo.getSettings();
-    if (settings.waDriver === 'baileys') {
-      return localBaileys.getStatus();
-    }
-    return WahaClient.fromSettings(settings).getSessionStatus();
+  function getWorkspaceId(req: Request): string {
+    const raw = String(req.headers['x-workspace-id'] ?? req.query.workspaceId ?? 'default').trim();
+    if (!raw || raw === 'default') return 'default';
+    return repo.getWorkspace(raw) ? raw : 'default';
   }
+
+  function getWaAccountId(req: Request): string {
+    const raw = String(req.params.accountId ?? req.query.accountId ?? req.body?.accountId ?? 'primary').trim();
+    return raw || 'primary';
+  }
+
+  async function getWhatsAppStatus(accountId = 'primary') {
+    const settings = repo.getSettings();
+    const acc = repo.getWaAccount(accountId);
+    const driver = acc?.driver ?? settings.waDriver;
+    if (driver === 'baileys') {
+      return localBaileys.getStatus(accountId);
+    }
+    return WahaClient.fromSettings({
+      ...settings,
+      wahaSession: acc?.wahaSession || settings.wahaSession,
+    }).getSessionStatus();
+  }
+
+  // Workspaces CRUD
+  router.get('/workspaces', (_req, res) => {
+    res.json({ workspaces: repo.listWorkspaces() });
+  });
+
+  router.post('/workspaces', (req, res) => {
+    try {
+      const { name } = z.object({ name: z.string().trim().min(1).max(60) }).parse(req.body);
+      const workspace = repo.createWorkspace(name);
+      res.status(201).json({ workspace });
+    } catch (err) {
+      res.status(400).json({ error: errorMessage(err) });
+    }
+  });
+
+  router.patch('/workspaces/:id', (req, res) => {
+    try {
+      const body = z
+        .object({
+          name: z.string().trim().min(1).max(60).optional(),
+          relayMode: z.enum(['autopilot', 'review', 'paused']).optional(),
+          watermark: watermarkSchema,
+        })
+        .parse(req.body);
+      const updated = repo.updateWorkspace(req.params.id, body);
+      if (!updated) return res.status(404).json({ error: 'Workspace tidak ditemukan' });
+      hubEvents.publish('settings.updated', { workspaceId: updated.id, relayMode: updated.relayMode });
+      res.json({ workspace: updated });
+    } catch (err) {
+      res.status(400).json({ error: errorMessage(err) });
+    }
+  });
+
+  router.delete('/workspaces/:id', (req, res) => {
+    try {
+      const ok = repo.deleteWorkspace(req.params.id);
+      if (!ok) return res.status(404).json({ error: 'Workspace tidak ditemukan' });
+      res.json({ deleted: true });
+    } catch (err) {
+      res.status(400).json({ error: errorMessage(err) });
+    }
+  });
+
+  // Multi-Account WhatsApp Pool CRUD & Session Controls
+  router.get('/wa-accounts', async (_req, res) => {
+    const rows = repo.listWaAccounts();
+    const accounts = await Promise.all(
+      rows.map(async (acc) => {
+        const st = await getWhatsAppStatus(acc.id);
+        return {
+          ...acc,
+          status: st.status,
+          phone: st.phone,
+          detail: st.detail,
+        };
+      })
+    );
+    res.json({ accounts });
+  });
+
+  router.post('/wa-accounts', (req, res) => {
+    try {
+      const body = z
+        .object({
+          label: z.string().trim().min(1).max(60),
+          driver: z.enum(['baileys', 'waha']).optional(),
+          wahaSession: z.string().trim().max(60).optional(),
+        })
+        .parse(req.body);
+      const created = repo.createWaAccount(body);
+      const st = localBaileys.getStatus(created.id);
+      res.status(201).json({
+        account: { ...created, status: st.status, phone: st.phone, detail: st.detail },
+      });
+    } catch (err) {
+      res.status(400).json({ error: errorMessage(err) });
+    }
+  });
+
+  router.delete('/wa-accounts/:accountId', async (req, res) => {
+    try {
+      const accId = req.params.accountId;
+      if (accId === 'primary') {
+        return res.status(400).json({ error: 'Akun WhatsApp Utama tidak dapat dihapus' });
+      }
+      await localBaileys.disconnect(dataDir, true, accId).catch(() => {});
+      const ok = repo.deleteWaAccount(accId);
+      if (!ok) return res.status(404).json({ error: 'Akun WhatsApp tidak ditemukan' });
+      res.json({ deleted: true });
+    } catch (err) {
+      res.status(400).json({ error: errorMessage(err) });
+    }
+  });
+
+  router.post('/wa-accounts/:accountId/connect', async (req, res) => {
+    try {
+      const accId = getWaAccountId(req);
+      const acc = repo.getWaAccount(accId);
+      const settings = repo.getSettings();
+      const driver = acc?.driver ?? settings.waDriver;
+      if (driver === 'baileys') {
+        await localBaileys.connect(dataDir, accId);
+      } else {
+        await WahaClient.fromSettings({
+          ...settings,
+          wahaSession: acc?.wahaSession || settings.wahaSession,
+        }).startSession();
+      }
+      hubEvents.publish('whatsapp.updated', { accountId: accId, driver });
+      res.json(await getWhatsAppStatus(accId));
+    } catch (err) {
+      res.status(400).json({ error: errorMessage(err) });
+    }
+  });
+
+  router.post('/wa-accounts/:accountId/disconnect', async (req, res) => {
+    try {
+      const accId = getWaAccountId(req);
+      const wipeAuth = Boolean(req.body?.wipeAuth);
+      const acc = repo.getWaAccount(accId);
+      const settings = repo.getSettings();
+      const driver = acc?.driver ?? settings.waDriver;
+      if (driver === 'baileys') {
+        await localBaileys.disconnect(dataDir, wipeAuth, accId);
+      } else {
+        await WahaClient.fromSettings({
+          ...settings,
+          wahaSession: acc?.wahaSession || settings.wahaSession,
+        }).disconnect(wipeAuth);
+      }
+      res.json(await getWhatsAppStatus(accId));
+    } catch (err) {
+      res.status(400).json({ error: errorMessage(err) });
+    }
+  });
+
+  router.get('/wa-accounts/:accountId/qr', async (req, res) => {
+    try {
+      const accId = getWaAccountId(req);
+      const acc = repo.getWaAccount(accId);
+      const settings = repo.getSettings();
+      const driver = acc?.driver ?? settings.waDriver;
+      const qrDataUrl =
+        driver === 'baileys'
+          ? localBaileys.getQrDataUrl(accId)
+          : await WahaClient.fromSettings({
+              ...settings,
+              wahaSession: acc?.wahaSession || settings.wahaSession,
+            }).getQrDataUrl();
+      res.json({ qrDataUrl });
+    } catch (err) {
+      res.status(400).json({ error: errorMessage(err) });
+    }
+  });
+
+  router.get('/wa-accounts/:accountId/channels', async (req, res) => {
+    try {
+      const accId = getWaAccountId(req);
+      const acc = repo.getWaAccount(accId);
+      const settings = repo.getSettings();
+      const driver = acc?.driver ?? settings.waDriver;
+      const channels =
+        driver === 'baileys'
+          ? await localBaileys.listOwnedChannels(accId)
+          : await WahaClient.fromSettings({
+              ...settings,
+              wahaSession: acc?.wahaSession || settings.wahaSession,
+            }).listOwnedChannels();
+      res.json({ channels });
+    } catch (err) {
+      res.status(400).json({ error: errorMessage(err) });
+    }
+  });
+
+  router.get('/wa-accounts/:accountId/groups', async (req, res) => {
+    try {
+      const accId = getWaAccountId(req);
+      const groups = await localBaileys.listJoinedGroups(accId);
+      res.json({ groups });
+    } catch (err) {
+      res.status(400).json({ error: errorMessage(err) });
+    }
+  });
+
+  // Local Media & Logo Upload Library
+  router.get('/uploads', (req, res) => {
+    const wsId = getWorkspaceId(req);
+    const kind = req.query.kind === 'logo' ? 'logo' : req.query.kind === 'media' ? 'media' : undefined;
+    res.json({ uploads: repo.listMediaUploads(wsId, kind) });
+  });
+
+  router.post(
+    '/uploads',
+    express.raw({
+      limit: '55mb',
+      type: ['image/*', 'video/mp4', 'video/webm', 'application/octet-stream'],
+    }),
+    (req, res) => {
+      try {
+        const wsId = getWorkspaceId(req);
+        const kind = req.query.kind === 'logo' ? 'logo' : 'media';
+        const rawMime = String(req.headers['content-type'] ?? '')
+          .split(';')[0]
+          .trim()
+          .toLowerCase();
+        const ext = ALLOWED_UPLOAD_MIME_EXT[rawMime];
+        if (!ext) {
+          return res.status(400).json({
+            error: 'Format file tidak didukung. Gunakan foto (JPG/PNG/WebP/GIF) atau video MP4.',
+          });
+        }
+        if (kind === 'logo' && !rawMime.startsWith('image/')) {
+          return res.status(400).json({ error: 'Logo watermark harus berupa file gambar (PNG/WebP/JPG).' });
+        }
+        const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+        if (buf.length === 0) {
+          return res.status(400).json({ error: 'File kosong.' });
+        }
+        const maxBytes = rawMime.startsWith('video/') ? 50 * 1024 * 1024 : 15 * 1024 * 1024;
+        if (buf.length > maxBytes) {
+          return res.status(400).json({
+            error: `Ukuran file terlalu besar (maks ${Math.round(maxBytes / (1024 * 1024))} MB).`,
+          });
+        }
+
+        const uploadsDir = path.join(dataDir, 'uploads');
+        fs.mkdirSync(uploadsDir, { recursive: true });
+        const filename = `${kind}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}${ext}`;
+        fs.writeFileSync(path.join(uploadsDir, filename), buf);
+
+        const rawOrig = decodeURIComponent(String(req.query.filename ?? filename)).slice(0, 120);
+        const upload = repo.createMediaUpload({
+          workspaceId: wsId,
+          kind,
+          filename,
+          originalName: path.basename(rawOrig) || filename,
+          mimeType: rawMime,
+          sizeBytes: buf.length,
+        });
+
+        res.status(201).json({ upload });
+      } catch (err) {
+        res.status(400).json({ error: errorMessage(err) });
+      }
+    }
+  );
+
+  router.delete('/uploads/:id', (req, res) => {
+    const deleted = repo.deleteMediaUpload(req.params.id);
+    if (!deleted) return res.status(404).json({ error: 'File tidak ditemukan' });
+    const fullPath = path.join(dataDir, 'uploads', sanitizeFilename(deleted.filename));
+    if (fullPath && fs.existsSync(fullPath)) {
+      fs.rmSync(fullPath, { force: true });
+    }
+    res.json({ deleted: true });
+  });
+
+  router.get('/uploads/file/:filename', (req, res) => {
+    const safeName = sanitizeFilename(req.params.filename);
+    if (!safeName) return res.status(400).end();
+    const fullPath = path.join(dataDir, 'uploads', safeName);
+    if (!fs.existsSync(fullPath)) return res.status(404).end();
+    const ext = path.extname(safeName).toLowerCase();
+    res.setHeader('Content-Type', EXT_TO_MIME[ext] ?? 'application/octet-stream');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.sendFile(path.resolve(fullPath));
+  });
 
   router.get('/health', (_req, res) => {
     res.json({ ok: true, time: new Date().toISOString() });
@@ -235,21 +567,22 @@ export function createApiRouter(deps: {
     });
   });
 
-  router.get('/analytics', (_req, res) => {
-    res.json(repo.getAnalytics());
+  router.get('/analytics', (req, res) => {
+    res.json(repo.getAnalytics(getWorkspaceId(req)));
   });
 
   router.post('/watermark/preview', async (req, res) => {
     try {
+      const wsId = getWorkspaceId(req);
       const body = z
         .object({
           watermark: watermarkSchema,
           tone: z.enum(['dark', 'light']).optional(),
         })
         .parse(req.body ?? {});
-      const current = repo.getSettings().watermark;
+      const current = repo.getSettings(wsId).watermark;
       const merged = sanitizeWatermarkConfig({ ...current, ...(body.watermark ?? {}) });
-      const buf = await renderWatermarkPreviewBuffer(merged, body.tone ?? 'dark');
+      const buf = await renderWatermarkPreviewBuffer(merged, body.tone ?? 'dark', dataDir);
       res.json({ dataUrl: `data:image/jpeg;base64,${buf.toString('base64')}` });
     } catch (err) {
       res.status(400).json({ error: errorMessage(err) });
@@ -257,17 +590,25 @@ export function createApiRouter(deps: {
   });
 
   // Manual Compose & Recurring Broadcast Scheduler
-  router.get('/broadcasts', (_req, res) => {
-    res.json({ broadcasts: repo.listScheduledPosts() });
+  router.get('/broadcasts', (req, res) => {
+    res.json({ broadcasts: repo.listScheduledPosts(getWorkspaceId(req)) });
   });
 
   router.post('/broadcasts', async (req, res) => {
     try {
+      const wsId = getWorkspaceId(req);
       const body = z
         .object({
           title: z.string().trim().min(1).max(120).optional(),
           text: z.string().trim().min(1).max(4000),
-          mediaUrl: z.string().trim().url().optional().or(z.literal('')),
+          mediaUrl: z
+            .string()
+            .trim()
+            .refine(
+              (v) => v === '' || v.startsWith('/api/uploads/file/') || /^https?:\/\//i.test(v),
+              'URL media tidak valid'
+            )
+            .optional(),
           mediaType: z.enum(['image', 'video']).optional(),
           destinationIds: z.array(z.string().min(1)).min(1),
           repeatEveryHours: z.number().int().min(0).max(720).optional(),
@@ -283,6 +624,7 @@ export function createApiRouter(deps: {
           : new Date().toISOString();
 
       const created = repo.createScheduledPost({
+        workspaceId: wsId,
         title: body.title || body.text.slice(0, 48),
         text: body.text,
         mediaUrl: body.mediaUrl ? body.mediaUrl : null,
@@ -399,12 +741,13 @@ export function createApiRouter(deps: {
     });
   });
 
-  router.get('/overview', async (_req, res) => {
-    const whatsapp = await getWhatsAppStatus();
-    const settings = repo.getSettings();
+  router.get('/overview', async (req, res) => {
+    const wsId = getWorkspaceId(req);
+    const whatsapp = await getWhatsAppStatus('primary');
+    const settings = repo.getSettings(wsId);
     const xConfigured = Boolean(settings.xAuthToken.trim() && settings.xCt0.trim());
-    const counts = repo.getOverviewCounts();
-    const recentDeliveries = repo.listDeliveries(15);
+    const counts = repo.getOverviewCounts(wsId);
+    const recentDeliveries = repo.listDeliveries(15, undefined, wsId);
     res.json({
       whatsapp,
       relayMode: settings.relayMode,
@@ -439,31 +782,33 @@ export function createApiRouter(deps: {
   });
 
   // WhatsApp connection & channel discovery
-  router.get('/whatsapp/status', async (_req, res) => {
-    res.json(await getWhatsAppStatus());
+  router.get('/whatsapp/status', async (req, res) => {
+    res.json(await getWhatsAppStatus(getWaAccountId(req)));
   });
 
-  router.post('/whatsapp/connect', async (_req, res) => {
+  router.post('/whatsapp/connect', async (req, res) => {
     try {
+      const accId = getWaAccountId(req);
       const settings = repo.getSettings();
       if (settings.waDriver === 'baileys') {
-        await localBaileys.connect(dataDir);
+        await localBaileys.connect(dataDir, accId);
       } else {
         await WahaClient.fromSettings(settings).startSession();
       }
-      hubEvents.publish('whatsapp.updated', { driver: settings.waDriver });
-      res.json(await getWhatsAppStatus());
+      hubEvents.publish('whatsapp.updated', { accountId: accId, driver: settings.waDriver });
+      res.json(await getWhatsAppStatus(accId));
     } catch (err) {
       res.status(400).json({ error: errorMessage(err) });
     }
   });
 
-  router.get('/whatsapp/qr', async (_req, res) => {
+  router.get('/whatsapp/qr', async (req, res) => {
     try {
+      const accId = getWaAccountId(req);
       const settings = repo.getSettings();
       const qrDataUrl =
         settings.waDriver === 'baileys'
-          ? localBaileys.getQrDataUrl()
+          ? localBaileys.getQrDataUrl(accId)
           : await WahaClient.fromSettings(settings).getQrDataUrl();
       res.json({ qrDataUrl });
     } catch (err) {
@@ -471,12 +816,13 @@ export function createApiRouter(deps: {
     }
   });
 
-  router.get('/whatsapp/channels', async (_req, res) => {
+  router.get('/whatsapp/channels', async (req, res) => {
     try {
+      const accId = getWaAccountId(req);
       const settings = repo.getSettings();
       const channels =
         settings.waDriver === 'baileys'
-          ? await localBaileys.listOwnedChannels()
+          ? await localBaileys.listOwnedChannels(accId)
           : await WahaClient.fromSettings(settings).listOwnedChannels();
       res.json({ channels });
     } catch (err) {
@@ -484,16 +830,27 @@ export function createApiRouter(deps: {
     }
   });
 
+  router.get('/whatsapp/groups', async (req, res) => {
+    try {
+      const accId = getWaAccountId(req);
+      const groups = await localBaileys.listJoinedGroups(accId);
+      res.json({ groups });
+    } catch (err) {
+      res.status(400).json({ error: errorMessage(err) });
+    }
+  });
+
   router.post('/whatsapp/disconnect', async (req, res) => {
     try {
+      const accId = getWaAccountId(req);
       const wipeAuth = Boolean(req.body?.wipeAuth);
       const settings = repo.getSettings();
       if (settings.waDriver === 'baileys') {
-        await localBaileys.disconnect(dataDir, wipeAuth);
+        await localBaileys.disconnect(dataDir, wipeAuth, accId);
       } else {
         await WahaClient.fromSettings(settings).disconnect(wipeAuth);
       }
-      res.json(await getWhatsAppStatus());
+      res.json(await getWhatsAppStatus(accId));
     } catch (err) {
       res.status(400).json({ error: errorMessage(err) });
     }
@@ -512,11 +869,12 @@ export function createApiRouter(deps: {
 
   router.post('/whatsapp/resolve-channel', async (req, res) => {
     try {
+      const accId = getWaAccountId(req);
       const ref = z.string().trim().min(1).parse(req.body?.ref);
       const settings = repo.getSettings();
       const channel =
         settings.waDriver === 'baileys'
-          ? await localBaileys.resolveChannel(ref)
+          ? await localBaileys.resolveChannel(ref, accId)
           : await WahaClient.fromSettings(settings).resolveChannelInfo(ref);
       res.json({ channel });
     } catch (err) {
@@ -525,12 +883,13 @@ export function createApiRouter(deps: {
   });
 
   // Sources CRUD & manual triggers
-  router.get('/sources', (_req, res) => {
-    res.json({ sources: repo.listSources() });
+  router.get('/sources', (req, res) => {
+    res.json({ sources: repo.listSources(getWorkspaceId(req)) });
   });
 
   router.post('/sources', (req, res) => {
     try {
+      const wsId = getWorkspaceId(req);
       const body = createSourceSchema.parse(req.body);
       const adapter = getSourceAdapter(body.type as SourceType);
 
@@ -554,6 +913,22 @@ export function createApiRouter(deps: {
         const handle = cleanBlueskyHandle(String(normalizedConfig.handle ?? ''));
         normalizedConfig.handle = handle;
         defaultName = defaultName || `@${handle}`;
+      } else if (body.type === 'instagram') {
+        const handle = cleanInstagramUsername(String(normalizedConfig.username ?? ''));
+        normalizedConfig.username = handle;
+        defaultName = defaultName || `IG @${handle}`;
+      } else if (body.type === 'tiktok') {
+        const handle = cleanTikTokUsername(String(normalizedConfig.username ?? ''));
+        normalizedConfig.username = handle;
+        defaultName = defaultName || `TikTok @${handle}`;
+      } else if (body.type === 'threads') {
+        const handle = cleanThreadsUsername(String(normalizedConfig.username ?? ''));
+        normalizedConfig.username = handle;
+        defaultName = defaultName || `Threads @${handle}`;
+      } else if (body.type === 'github-releases') {
+        const repoSlug = cleanGitHubRepo(String(normalizedConfig.repo ?? ''));
+        normalizedConfig.repo = repoSlug;
+        defaultName = defaultName || `GitHub ${repoSlug}`;
       } else if (body.type === 'webhook') {
         const secret = String(normalizedConfig.secret ?? '').trim() || crypto.randomBytes(16).toString('hex');
         normalizedConfig.secret = secret;
@@ -561,8 +936,9 @@ export function createApiRouter(deps: {
       }
 
       adapter.validateConfig(normalizedConfig);
-      const settings = repo.getSettings();
+      const settings = repo.getSettings(wsId);
       const created = repo.createSource({
+        workspaceId: wsId,
         type: body.type,
         name: defaultName || body.type,
         config: normalizedConfig,
@@ -585,11 +961,12 @@ export function createApiRouter(deps: {
 
   router.post('/sources/bulk', (req, res) => {
     try {
+      const wsId = getWorkspaceId(req);
       const body = bulkSourcesSchema.parse(req.body);
       const adapter = getSourceAdapter('x');
       const existingHandles = new Set(
         repo
-          .listSources()
+          .listSources(wsId)
           .filter((s) => s.type === 'x')
           .map((s) => cleanUsername(String((s.config as { username?: string }).username ?? '')).toLowerCase())
       );
@@ -624,6 +1001,7 @@ export function createApiRouter(deps: {
 
         existingHandles.add(key);
         const src = repo.createSource({
+          workspaceId: wsId,
           type: 'x',
           name: `@${handle}`,
           config: { username: handle },
@@ -633,6 +1011,7 @@ export function createApiRouter(deps: {
 
         if (destination) {
           repo.createRoute({
+            workspaceId: wsId,
             sourceId: src.id,
             destinationId: destination.id,
             autoPublish: body.autoPublish ?? true,
@@ -923,16 +1302,17 @@ export function createApiRouter(deps: {
   });
 
   // Destinations CRUD & test send
-  router.get('/destinations', (_req, res) => {
-    res.json({ destinations: repo.listDestinations() });
+  router.get('/destinations', (req, res) => {
+    res.json({ destinations: repo.listDestinations(getWorkspaceId(req)) });
   });
 
   router.post('/destinations', (req, res) => {
     try {
+      const wsId = getWorkspaceId(req);
       const body = createDestinationSchema.parse(req.body);
       const adapter = getDestinationAdapter(body.type as DestinationType);
       adapter.validateConfig(body.config);
-      const created = repo.createDestination(body);
+      const created = repo.createDestination({ ...body, workspaceId: wsId });
       res.status(201).json({ destination: created });
     } catch (err) {
       res.status(400).json({ error: errorMessage(err) });
@@ -970,7 +1350,7 @@ export function createApiRouter(deps: {
       const result = await adapter.publish(
         dest,
         { text, media: [] },
-        { settings: repo.getSettings(), dataDir }
+        { settings: repo.getSettings(dest.workspaceId), dataDir }
       );
       res.json({ ok: true, externalMessageId: result.externalMessageId });
     } catch (err) {
@@ -979,12 +1359,13 @@ export function createApiRouter(deps: {
   });
 
   // Routes CRUD
-  router.get('/routes', (_req, res) => {
-    res.json({ routes: repo.listRoutes() });
+  router.get('/routes', (req, res) => {
+    res.json({ routes: repo.listRoutes(getWorkspaceId(req)) });
   });
 
   router.post('/routes', (req, res) => {
     try {
+      const wsId = getWorkspaceId(req);
       const body = createRouteSchema.parse(req.body);
       if (!repo.getSource(body.sourceId)) {
         return res.status(400).json({ error: 'Source tidak ditemukan' });
@@ -992,7 +1373,7 @@ export function createApiRouter(deps: {
       if (!repo.getDestination(body.destinationId)) {
         return res.status(400).json({ error: 'Destination tidak ditemukan' });
       }
-      const created = repo.createRoute(body);
+      const created = repo.createRoute({ ...body, workspaceId: wsId });
       res.status(201).json({ route: created });
     } catch (err) {
       res.status(400).json({ error: errorMessage(err) });
@@ -1001,6 +1382,7 @@ export function createApiRouter(deps: {
 
   router.post('/routes/batch', (req, res) => {
     try {
+      const wsId = getWorkspaceId(req);
       const body = batchRoutesSchema.parse(req.body);
       const uniqueSources = Array.from(new Set(body.sourceIds));
       const uniqueDests = Array.from(new Set(body.destinationIds));
@@ -1023,6 +1405,7 @@ export function createApiRouter(deps: {
           }
           created.push(
             repo.createRoute({
+              workspaceId: wsId,
               sourceId,
               destinationId,
               enabled: body.enabled,
@@ -1062,11 +1445,12 @@ export function createApiRouter(deps: {
 
   // Deliveries & Queue
   router.get('/deliveries', (req, res) => {
+    const wsId = getWorkspaceId(req);
     const limit = Math.min(200, Math.max(1, Number(req.query.limit ?? 50)));
     const status = typeof req.query.status === 'string' && req.query.status
       ? (req.query.status as DeliveryStatus)
       : undefined;
-    res.json({ deliveries: repo.listDeliveries(limit, status) });
+    res.json({ deliveries: repo.listDeliveries(limit, status, wsId) });
   });
 
   router.post('/deliveries/:id/retry', (req, res) => {
@@ -1085,25 +1469,26 @@ export function createApiRouter(deps: {
     res.json({ delivery: updated });
   });
 
-  router.post('/deliveries/approve-all', (_req, res) => {
-    const count = repo.approveAllDrafts();
+  router.post('/deliveries/approve-all', (req, res) => {
+    const count = repo.approveAllDrafts(getWorkspaceId(req));
     hubEvents.publish('delivery.updated', { approvedAll: count });
     res.json({ ok: true, count });
   });
 
-  router.post('/deliveries/retry-failed', (_req, res) => {
-    const count = repo.retryAllFailed();
+  router.post('/deliveries/retry-failed', (req, res) => {
+    const count = repo.retryAllFailed(getWorkspaceId(req));
     hubEvents.publish('delivery.updated', { retriedFailed: count });
     res.json({ ok: true, count });
   });
 
   // Settings & Live Connectivity Tests
-  router.get('/settings', (_req, res) => {
-    res.json({ settings: repo.getSettings() });
+  router.get('/settings', (req, res) => {
+    res.json({ settings: repo.getSettings(getWorkspaceId(req)) });
   });
 
   router.put('/settings', (req, res) => {
     try {
+      const wsId = getWorkspaceId(req);
       const { xRawCookie, ...rest } = updateSettingsSchema.parse(req.body);
       const patch = { ...rest };
       if (xRawCookie && xRawCookie.trim()) {
@@ -1117,9 +1502,9 @@ export function createApiRouter(deps: {
         patch.xAuthToken = parsed.authToken;
         patch.xCt0 = parsed.ct0;
       }
-      const updated = repo.updateSettings(patch);
+      const updated = repo.updateSettings(patch, wsId);
       if (patch.relayMode) {
-        hubEvents.publish('settings.updated', { relayMode: updated.relayMode });
+        hubEvents.publish('settings.updated', { workspaceId: wsId, relayMode: updated.relayMode });
       }
       res.json({ settings: updated });
     } catch (err) {

@@ -1,5 +1,20 @@
-export type SourceType = 'x' | 'rss' | 'youtube' | 'webhook' | 'telegram-public' | 'bluesky';
-export type DestinationType = 'whatsapp-channel' | 'telegram' | 'discord';
+export type SourceType =
+  | 'x'
+  | 'rss'
+  | 'youtube'
+  | 'webhook'
+  | 'telegram-public'
+  | 'bluesky'
+  | 'instagram'
+  | 'tiktok'
+  | 'threads'
+  | 'github-releases';
+export type DestinationType =
+  | 'whatsapp-channel'
+  | 'whatsapp-group'
+  | 'telegram'
+  | 'discord'
+  | 'webhook-out';
 export type WhatsAppDriver = 'waha' | 'baileys';
 export type RelayMode = 'autopilot' | 'review' | 'paused';
 export type DeliveryStatus =
@@ -68,6 +83,27 @@ export interface BlueskySourceConfig {
   handle: string;
 }
 
+export interface InstagramSourceConfig {
+  username: string;
+  bridgeUrl?: string;
+  sessionId?: string;
+}
+
+export interface TikTokSourceConfig {
+  username: string;
+  bridgeUrl?: string;
+}
+
+export interface ThreadsSourceConfig {
+  username: string;
+  bridgeUrl?: string;
+}
+
+export interface GitHubReleasesSourceConfig {
+  repo: string;
+  includePrereleases?: boolean;
+}
+
 export type SourceConfig =
   | XSourceConfig
   | RssSourceConfig
@@ -75,11 +111,20 @@ export type SourceConfig =
   | WebhookSourceConfig
   | TelegramPublicSourceConfig
   | BlueskySourceConfig
+  | InstagramSourceConfig
+  | TikTokSourceConfig
+  | ThreadsSourceConfig
+  | GitHubReleasesSourceConfig
   | Record<string, unknown>;
 
 export interface WhatsAppChannelConfig {
   channelJid: string;
   channelName?: string;
+}
+
+export interface WhatsAppGroupConfig {
+  groupJid: string;
+  groupName?: string;
 }
 
 export interface TelegramConfig {
@@ -91,10 +136,18 @@ export interface DiscordConfig {
   webhookUrl: string;
 }
 
+export interface OutboundWebhookConfig {
+  url: string;
+  secretHeader?: string;
+  secretValue?: string;
+}
+
 export type DestinationConfig =
   | WhatsAppChannelConfig
+  | WhatsAppGroupConfig
   | TelegramConfig
   | DiscordConfig
+  | OutboundWebhookConfig
   | Record<string, unknown>;
 
 export interface TextReplaceRule {
@@ -144,8 +197,48 @@ export interface DiagnosticsResponse {
   sourceErrors: Array<{ id: string; name: string; lastError: string }>;
 }
 
+export type DestinationWatermarkMode = 'inherit' | 'custom' | 'off';
+
+export interface WorkspaceRecord {
+  id: string;
+  name: string;
+  relayMode: RelayMode;
+  watermark: WatermarkConfig;
+  createdAt: string;
+}
+
+export interface WhatsAppAccountRecord {
+  id: string;
+  label: string;
+  driver: WhatsAppDriver;
+  wahaSession: string;
+  status: WhatsAppSessionStatus['status'];
+  phone?: string;
+  detail?: string;
+  createdAt: string;
+}
+
+export interface WhatsAppGroupInfo {
+  id: string;
+  name: string;
+  participantsCount?: number;
+}
+
+export interface MediaUploadRecord {
+  id: string;
+  workspaceId: string;
+  kind: 'media' | 'logo';
+  filename: string;
+  originalName: string;
+  mimeType: string;
+  sizeBytes: number;
+  url: string;
+  createdAt: string;
+}
+
 export interface SourceRecord {
   id: string;
+  workspaceId: string;
   type: SourceType;
   name: string;
   config: SourceConfig;
@@ -159,15 +252,20 @@ export interface SourceRecord {
 
 export interface DestinationRecord {
   id: string;
+  workspaceId: string;
+  waAccountId: string;
   type: DestinationType;
   name: string;
   config: DestinationConfig;
+  watermarkMode: DestinationWatermarkMode;
+  watermarkConfig?: WatermarkConfig | null;
   enabled: boolean;
   createdAt: string;
 }
 
 export interface RouteRecord {
   id: string;
+  workspaceId: string;
   sourceId: string;
   destinationId: string;
   enabled: boolean;
@@ -227,9 +325,14 @@ export type WatermarkFontFamily =
   | 'rounded'
   | 'signature';
 
+export type WatermarkMode = 'text' | 'logo' | 'logo-text';
+
 export interface WatermarkConfig {
   enabled: boolean;
+  mode: WatermarkMode;
   text: string;
+  logoFilename?: string;
+  logoScale?: number;
   fontFamily: WatermarkFontFamily;
   position: WatermarkPosition;
   opacity: number;
@@ -295,6 +398,7 @@ export interface OverviewResponse {
 
 export interface ScheduledPostRecord {
   id: string;
+  workspaceId: string;
   title: string;
   text: string;
   mediaUrl: string | null;

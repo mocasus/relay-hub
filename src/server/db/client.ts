@@ -9,8 +9,36 @@ CREATE TABLE IF NOT EXISTS settings (
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+CREATE TABLE IF NOT EXISTS workspaces (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  relay_mode TEXT NOT NULL DEFAULT 'autopilot',
+  watermark_json TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS wa_accounts (
+  id TEXT PRIMARY KEY,
+  label TEXT NOT NULL,
+  driver TEXT NOT NULL DEFAULT 'baileys',
+  waha_session TEXT NOT NULL DEFAULT 'default',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS media_uploads (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL DEFAULT 'default',
+  kind TEXT NOT NULL DEFAULT 'media',
+  filename TEXT NOT NULL UNIQUE,
+  original_name TEXT NOT NULL,
+  mime_type TEXT NOT NULL,
+  size_bytes INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE TABLE IF NOT EXISTS sources (
   id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL DEFAULT 'default',
   type TEXT NOT NULL,
   name TEXT NOT NULL,
   config_json TEXT NOT NULL,
@@ -24,15 +52,20 @@ CREATE TABLE IF NOT EXISTS sources (
 
 CREATE TABLE IF NOT EXISTS destinations (
   id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL DEFAULT 'default',
+  wa_account_id TEXT NOT NULL DEFAULT 'primary',
   type TEXT NOT NULL,
   name TEXT NOT NULL,
   config_json TEXT NOT NULL,
+  watermark_mode TEXT NOT NULL DEFAULT 'inherit',
+  watermark_json TEXT,
   enabled INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
 CREATE TABLE IF NOT EXISTS routes (
   id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL DEFAULT 'default',
   source_id TEXT NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
   destination_id TEXT NOT NULL REFERENCES destinations(id) ON DELETE CASCADE,
   enabled INTEGER NOT NULL DEFAULT 1,
@@ -82,6 +115,7 @@ CREATE INDEX IF NOT EXISTS idx_items_source_published
 
 CREATE TABLE IF NOT EXISTS scheduled_posts (
   id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL DEFAULT 'default',
   title TEXT NOT NULL,
   text TEXT NOT NULL,
   media_url TEXT,
@@ -97,6 +131,68 @@ CREATE TABLE IF NOT EXISTS scheduled_posts (
 );
 `;
 
+function ensureColumn(db: DatabaseSync, table: string, column: string, definition: string): void {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+  if (!cols.some((c) => c.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition};`);
+  }
+}
+
+function runV2Migrations(db: DatabaseSync): void {
+  ensureColumn(db, 'sources', 'workspace_id', "TEXT NOT NULL DEFAULT 'default'");
+  ensureColumn(db, 'destinations', 'workspace_id', "TEXT NOT NULL DEFAULT 'default'");
+  ensureColumn(db, 'destinations', 'wa_account_id', "TEXT NOT NULL DEFAULT 'primary'");
+  ensureColumn(db, 'destinations', 'watermark_mode', "TEXT NOT NULL DEFAULT 'inherit'");
+  ensureColumn(db, 'destinations', 'watermark_json', 'TEXT');
+  ensureColumn(db, 'routes', 'workspace_id', "TEXT NOT NULL DEFAULT 'default'");
+  ensureColumn(db, 'scheduled_posts', 'workspace_id', "TEXT NOT NULL DEFAULT 'default'");
+
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_sources_workspace ON sources(workspace_id);
+    CREATE INDEX IF NOT EXISTS idx_destinations_workspace ON destinations(workspace_id);
+    CREATE INDEX IF NOT EXISTS idx_routes_workspace ON routes(workspace_id);
+    CREATE INDEX IF NOT EXISTS idx_uploads_workspace ON media_uploads(workspace_id, kind);
+  `);
+
+  // Auto-seed Default Workspace inheriting legacy global relayMode & watermark
+  const existingDefaultWs = db
+    .prepare("SELECT id FROM workspaces WHERE id = 'default'")
+    .get() as { id: string } | undefined;
+  if (!existingDefaultWs) {
+    const modeRow = db.prepare("SELECT value FROM settings WHERE key = 'relayMode'").get() as
+      | { value: string }
+      | undefined;
+    const wmRow = db.prepare("SELECT value FROM settings WHERE key = 'watermark'").get() as
+      | { value: string }
+      | undefined;
+    const initialMode =
+      modeRow?.value === 'review' || modeRow?.value === 'paused' ? modeRow.value : 'autopilot';
+    db.prepare(
+      `INSERT INTO workspaces (id, name, relay_mode, watermark_json)
+       VALUES ('default', 'Default Workspace', ?, ?)`
+    ).run(initialMode, wmRow?.value ?? null);
+  }
+
+  // Auto-seed Primary WhatsApp Account preserving legacy data/baileys-auth session
+  const existingPrimaryWa = db
+    .prepare("SELECT id FROM wa_accounts WHERE id = 'primary'")
+    .get() as { id: string } | undefined;
+  if (!existingPrimaryWa) {
+    const driverRow = db.prepare("SELECT value FROM settings WHERE key = 'waDriver'").get() as
+      | { value: string }
+      | undefined;
+    const sessionRow = db.prepare("SELECT value FROM settings WHERE key = 'wahaSession'").get() as
+      | { value: string }
+      | undefined;
+    const driver = driverRow?.value === 'waha' ? 'waha' : 'baileys';
+    const wahaSession = sessionRow?.value || 'default';
+    db.prepare(
+      `INSERT INTO wa_accounts (id, label, driver, waha_session)
+       VALUES ('primary', 'WhatsApp Utama', ?, ?)`
+    ).run(driver, wahaSession);
+  }
+}
+
 export function createDatabase(dbPath: string): DatabaseSync {
   if (dbPath !== ':memory:') {
     fs.mkdirSync(path.dirname(dbPath), { recursive: true });
@@ -108,6 +204,7 @@ export function createDatabase(dbPath: string): DatabaseSync {
   }
   db.exec('PRAGMA foreign_keys = ON;');
   db.exec(SCHEMA_SQL);
+  runV2Migrations(db);
 
   // Reset jobs left mid-flight if the previous process crashed unexpectedly
   db.exec(`

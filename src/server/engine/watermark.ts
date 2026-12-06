@@ -1,8 +1,11 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import sharp from 'sharp';
 import type {
   MediaAttachment,
   WatermarkConfig,
   WatermarkFontFamily,
+  WatermarkMode,
   WatermarkPosition,
 } from '../../shared/types.js';
 import type { PreparedMediaAttachment } from '../adapters/destinations/types.js';
@@ -25,6 +28,8 @@ const VALID_FONTS: ReadonlySet<WatermarkFontFamily> = new Set([
   'rounded',
   'signature',
 ]);
+
+const VALID_MODES: ReadonlySet<WatermarkMode> = new Set(['text', 'logo', 'logo-text']);
 
 const FONT_SPECS: Record<
   WatermarkFontFamily,
@@ -76,7 +81,10 @@ const FONT_SPECS: Record<
 
 export const DEFAULT_WATERMARK_CONFIG: WatermarkConfig = {
   enabled: false,
+  mode: 'text',
   text: '@relayhub',
+  logoFilename: '',
+  logoScale: 4,
   fontFamily: 'sans',
   position: 'bottom-right',
   opacity: 0.72,
@@ -111,42 +119,126 @@ function isDarkHexColor(hex: string): boolean {
   return lum < 0.45;
 }
 
+export function sanitizeFilename(name?: string): string {
+  if (!name || typeof name !== 'string') return '';
+  const base = path.basename(name.trim());
+  if (!/^[a-zA-Z0-9._-]{1,120}$/.test(base)) return '';
+  return base;
+}
+
 export function sanitizeWatermarkConfig(input?: Partial<WatermarkConfig> | null): WatermarkConfig {
-  const pos = input?.position && VALID_POSITIONS.has(input.position) ? input.position : DEFAULT_WATERMARK_CONFIG.position;
+  const pos =
+    input?.position && VALID_POSITIONS.has(input.position)
+      ? input.position
+      : DEFAULT_WATERMARK_CONFIG.position;
   const fontFamily =
     input?.fontFamily && VALID_FONTS.has(input.fontFamily)
       ? input.fontFamily
       : DEFAULT_WATERMARK_CONFIG.fontFamily;
+  const mode =
+    input?.mode && VALID_MODES.has(input.mode) ? input.mode : DEFAULT_WATERMARK_CONFIG.mode;
   const rawColor = typeof input?.color === 'string' ? input.color.trim() : '';
-  const color = /^#[0-9a-fA-F]{6}$/.test(rawColor) ? rawColor.toUpperCase() : DEFAULT_WATERMARK_CONFIG.color;
+  const color = /^#[0-9a-fA-F]{6}$/.test(rawColor)
+    ? rawColor.toUpperCase()
+    : DEFAULT_WATERMARK_CONFIG.color;
 
   return {
     enabled: Boolean(input?.enabled),
+    mode,
     text: typeof input?.text === 'string' ? input.text.slice(0, 80) : DEFAULT_WATERMARK_CONFIG.text,
+    logoFilename: sanitizeFilename(input?.logoFilename),
+    logoScale: Math.round(clamp(typeof input?.logoScale === 'number' ? input.logoScale : 4, 1, 10)),
     fontFamily,
     position: pos,
-    opacity: clamp(typeof input?.opacity === 'number' ? input.opacity : DEFAULT_WATERMARK_CONFIG.opacity, 0.1, 1),
-    size: Math.round(clamp(typeof input?.size === 'number' ? input.size : DEFAULT_WATERMARK_CONFIG.size, 1, 10)),
+    opacity: clamp(
+      typeof input?.opacity === 'number' ? input.opacity : DEFAULT_WATERMARK_CONFIG.opacity,
+      0.1,
+      1
+    ),
+    size: Math.round(
+      clamp(typeof input?.size === 'number' ? input.size : DEFAULT_WATERMARK_CONFIG.size, 1, 10)
+    ),
     color,
-    bgEnabled: input?.bgEnabled !== undefined ? Boolean(input.bgEnabled) : DEFAULT_WATERMARK_CONFIG.bgEnabled,
-    padding: Math.round(clamp(typeof input?.padding === 'number' ? input.padding : DEFAULT_WATERMARK_CONFIG.padding, 6, 80)),
-    rotation: Math.round(clamp(typeof input?.rotation === 'number' ? input.rotation : DEFAULT_WATERMARK_CONFIG.rotation, -45, 45)),
+    bgEnabled:
+      input?.bgEnabled !== undefined
+        ? Boolean(input.bgEnabled)
+        : DEFAULT_WATERMARK_CONFIG.bgEnabled,
+    padding: Math.round(
+      clamp(
+        typeof input?.padding === 'number' ? input.padding : DEFAULT_WATERMARK_CONFIG.padding,
+        6,
+        80
+      )
+    ),
+    rotation: Math.round(
+      clamp(
+        typeof input?.rotation === 'number' ? input.rotation : DEFAULT_WATERMARK_CONFIG.rotation,
+        -45,
+        45
+      )
+    ),
   };
 }
 
-export function buildWatermarkSvg(width: number, height: number, rawConfig: WatermarkConfig): Buffer {
+function loadLogoDataUri(dataDir: string | undefined, logoFilename?: string): string | null {
+  const safeName = sanitizeFilename(logoFilename);
+  if (!dataDir || !safeName) return null;
+  const fullPath = path.join(dataDir, 'uploads', safeName);
+  if (!fs.existsSync(fullPath)) return null;
+  try {
+    const buf = fs.readFileSync(fullPath);
+    const ext = path.extname(safeName).toLowerCase();
+    const mime =
+      ext === '.png'
+        ? 'image/png'
+        : ext === '.webp'
+          ? 'image/webp'
+          : ext === '.svg'
+            ? 'image/svg+xml'
+            : 'image/jpeg';
+    return `data:${mime};base64,${buf.toString('base64')}`;
+  } catch {
+    return null;
+  }
+}
+
+export function buildWatermarkSvg(
+  width: number,
+  height: number,
+  rawConfig: WatermarkConfig,
+  logoDataUri?: string | null
+): Buffer {
   const cfg = sanitizeWatermarkConfig(rawConfig);
   const font = FONT_SPECS[cfg.fontFamily] ?? FONT_SPECS.sans;
   const text = cfg.text.trim();
   const safeText = escapeXml(text);
+  const hasLogo = Boolean(logoDataUri) && (cfg.mode === 'logo' || cfg.mode === 'logo-text');
+  const hasText = Boolean(text) && (cfg.mode === 'text' || cfg.mode === 'logo-text' || !hasLogo);
+
   const minDim = Math.min(width, height);
   const fontSize = Math.max(12, Math.round((minDim * (2.2 + cfg.size * 0.72)) / 100));
+  const logoSize = Math.max(
+    24,
+    Math.round((minDim * (5 + (cfg.logoScale ?? 4) * 2.1)) / 100)
+  );
+  const gap = hasLogo && hasText ? Math.round(fontSize * 0.45) : 0;
   const padX = Math.round(fontSize * 0.65);
   const padY = Math.round(fontSize * 0.36);
-  const estTextWidth = Math.max(fontSize * 2, Math.round(text.length * fontSize * font.charWidthFactor));
-  const boxWidth = estTextWidth + padX * 2;
-  const boxHeight = fontSize + padY * 2;
-  const margin = Math.min(Math.round((cfg.padding / 720) * Math.max(width, 480)), Math.floor(minDim * 0.25));
+
+  const estTextWidth = hasText
+    ? Math.max(fontSize * 2, Math.round(text.length * fontSize * font.charWidthFactor))
+    : 0;
+  const innerLogoWidth = hasLogo ? (cfg.mode === 'logo-text' ? Math.round(fontSize * 1.45) : logoSize) : 0;
+  const innerLogoHeight = innerLogoWidth;
+  const contentWidth = innerLogoWidth + gap + estTextWidth;
+  const contentHeight = Math.max(hasText ? fontSize : 0, innerLogoHeight);
+
+  const boxWidth = contentWidth + (cfg.bgEnabled ? padX * 2 : 0);
+  const boxHeight = contentHeight + (cfg.bgEnabled ? padY * 2 : 0);
+  const margin = Math.min(
+    Math.round((cfg.padding / 720) * Math.max(width, 480)),
+    Math.floor(minDim * 0.25)
+  );
   const pillFill = isDarkHexColor(cfg.color) ? '#FFFFFF' : '#09090B';
   const pillOpacity = isDarkHexColor(cfg.color) ? 0.76 : 0.56;
   const shadowColor = isDarkHexColor(cfg.color) ? '#FFFFFF' : '#000000';
@@ -159,10 +251,44 @@ export function buildWatermarkSvg(width: number, height: number, rawConfig: Wate
     </defs>
   `;
 
+  function renderStampInner(): string {
+    const startX = -contentWidth / 2;
+    const parts: string[] = [];
+    if (cfg.bgEnabled && (hasText || cfg.mode === 'logo-text')) {
+      parts.push(
+        `<rect x="${Math.round(-boxWidth / 2)}" y="${Math.round(-boxHeight / 2)}" width="${Math.round(boxWidth)}" height="${Math.round(boxHeight)}" rx="${Math.round(boxHeight * 0.28)}" fill="${pillFill}" fill-opacity="${pillOpacity}" />`
+      );
+    }
+    if (hasLogo && logoDataUri) {
+      parts.push(
+        `<image href="${logoDataUri}" x="${Math.round(startX)}" y="${Math.round(-innerLogoHeight / 2)}" width="${innerLogoWidth}" height="${innerLogoHeight}" preserveAspectRatio="xMidYMid meet" />`
+      );
+    }
+    if (hasText) {
+      const textCenterX = startX + innerLogoWidth + gap + estTextWidth / 2;
+      const textFilter = cfg.bgEnabled ? '' : ' filter="url(#wm-shadow)"';
+      parts.push(`
+        <text
+          x="${Math.round(textCenterX)}"
+          y="0"
+          text-anchor="middle"
+          dominant-baseline="central"
+          font-family="${font.family}"
+          font-size="${fontSize}"
+          font-weight="${font.weight}"
+          font-style="${font.style}"
+          letter-spacing="${font.letterSpacing}"
+          fill="${cfg.color}"${textFilter}
+        >${safeText}</text>
+      `);
+    }
+    return parts.join('');
+  }
+
   if (cfg.position === 'tile') {
     const angle = cfg.rotation === 0 ? -24 : cfg.rotation;
-    const stepX = Math.max(boxWidth + Math.round(fontSize * 2.2), Math.round(width / 3));
-    const stepY = Math.max(boxHeight + Math.round(fontSize * 2.4), Math.round(height / 3));
+    const stepX = Math.max(contentWidth + Math.round(fontSize * 2.2), Math.round(width / 3));
+    const stepY = Math.max(contentHeight + Math.round(fontSize * 2.4), Math.round(height / 3));
     const items: string[] = [];
 
     for (let y = -stepY; y < height + stepY; y += stepY) {
@@ -172,19 +298,7 @@ export function buildWatermarkSvg(width: number, height: number, rawConfig: Wate
         const cy = y;
         items.push(`
           <g transform="translate(${cx}, ${cy}) rotate(${angle})">
-            <text
-              x="0"
-              y="0"
-              text-anchor="middle"
-              dominant-baseline="central"
-              font-family="${font.family}"
-              font-size="${fontSize}"
-              font-weight="${font.weight}"
-              font-style="${font.style}"
-              letter-spacing="${font.letterSpacing}"
-              fill="${cfg.color}"
-              filter="url(#wm-shadow)"
-            >${safeText}</text>
+            ${renderStampInner()}
           </g>
         `);
       }
@@ -224,28 +338,10 @@ export function buildWatermarkSvg(width: number, height: number, rawConfig: Wate
       break;
   }
 
-  const pillRect = cfg.bgEnabled
-    ? `<rect x="${-boxWidth / 2}" y="${-boxHeight / 2}" width="${boxWidth}" height="${boxHeight}" rx="${Math.round(boxHeight * 0.28)}" fill="${pillFill}" fill-opacity="${pillOpacity}" />`
-    : '';
-
-  const textFilter = cfg.bgEnabled ? '' : ' filter="url(#wm-shadow)"';
-
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
     ${defs}
     <g opacity="${cfg.opacity.toFixed(2)}" transform="translate(${Math.round(cx)}, ${Math.round(cy)}) rotate(${cfg.rotation})">
-      ${pillRect}
-      <text
-        x="0"
-        y="0"
-        text-anchor="middle"
-        dominant-baseline="central"
-        font-family="${font.family}"
-        font-size="${fontSize}"
-        font-weight="${font.weight}"
-        font-style="${font.style}"
-        letter-spacing="${font.letterSpacing}"
-        fill="${cfg.color}"${textFilter}
-      >${safeText}</text>
+      ${renderStampInner()}
     </g>
   </svg>`;
 
@@ -254,10 +350,17 @@ export function buildWatermarkSvg(width: number, height: number, rawConfig: Wate
 
 export async function applyWatermarkToImageBuffer(
   inputBuffer: Buffer,
-  rawConfig: WatermarkConfig
+  rawConfig: WatermarkConfig,
+  dataDir?: string
 ): Promise<{ buffer: Buffer; mimeType: string }> {
   const cfg = sanitizeWatermarkConfig(rawConfig);
-  if (!cfg.enabled || !cfg.text.trim()) {
+  const logoDataUri = loadLogoDataUri(dataDir, cfg.logoFilename);
+  const hasVisibleContent =
+    (cfg.mode === 'logo' && Boolean(logoDataUri)) ||
+    (cfg.mode === 'logo-text' && (Boolean(logoDataUri) || Boolean(cfg.text.trim()))) ||
+    Boolean(cfg.text.trim());
+
+  if (!cfg.enabled || !hasVisibleContent) {
     return { buffer: inputBuffer, mimeType: 'image/jpeg' };
   }
 
@@ -266,7 +369,7 @@ export async function applyWatermarkToImageBuffer(
   const width = meta.width ?? 1080;
   const height = meta.height ?? 720;
 
-  const overlaySvg = buildWatermarkSvg(width, height, cfg);
+  const overlaySvg = buildWatermarkSvg(width, height, cfg, logoDataUri);
   const composited = image.composite([{ input: overlaySvg, top: 0, left: 0 }]);
 
   if (meta.format === 'png' && meta.hasAlpha) {
@@ -280,7 +383,8 @@ export async function applyWatermarkToImageBuffer(
 
 export async function renderWatermarkPreviewBuffer(
   rawConfig: WatermarkConfig,
-  tone: 'dark' | 'light' = 'dark'
+  tone: 'dark' | 'light' = 'dark',
+  dataDir?: string
 ): Promise<Buffer> {
   const width = 720;
   const height = 420;
@@ -316,33 +420,75 @@ export async function renderWatermarkPreviewBuffer(
 
   const baseBuf = await sharp(Buffer.from(bgSvg, 'utf8')).jpeg({ quality: 90 }).toBuffer();
   const forcedCfg = sanitizeWatermarkConfig({ ...rawConfig, enabled: true });
-  if (!forcedCfg.text.trim()) return baseBuf;
-  const result = await applyWatermarkToImageBuffer(baseBuf, forcedCfg);
+  const result = await applyWatermarkToImageBuffer(baseBuf, forcedCfg, dataDir);
   return result.buffer;
 }
 
 const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
+const MAX_LOCAL_MEDIA_BYTES = 55 * 1024 * 1024;
+
+function readLocalUploadBuffer(url: string, dataDir?: string): { buffer: Buffer; filename: string } | null {
+  if (!dataDir) return null;
+  const match = url.match(/\/api\/uploads\/file\/([a-zA-Z0-9._-]+)$/);
+  if (!match) return null;
+  const safeName = sanitizeFilename(match[1]);
+  if (!safeName) return null;
+  const fullPath = path.join(dataDir, 'uploads', safeName);
+  if (!fs.existsSync(fullPath)) return null;
+  const stat = fs.statSync(fullPath);
+  if (stat.size <= 0 || stat.size > MAX_LOCAL_MEDIA_BYTES) return null;
+  return { buffer: fs.readFileSync(fullPath), filename: safeName };
+}
 
 export async function prepareMediaWithWatermark(
   media: MediaAttachment[],
-  rawConfig?: WatermarkConfig
+  rawConfig?: WatermarkConfig,
+  dataDir?: string
 ): Promise<PreparedMediaAttachment[]> {
-  if (!media.length || !rawConfig?.enabled || !rawConfig.text.trim()) {
-    return media;
-  }
+  if (!media.length) return media;
 
-  const cfg = sanitizeWatermarkConfig(rawConfig);
+  const cfg = rawConfig ? sanitizeWatermarkConfig(rawConfig) : DEFAULT_WATERMARK_CONFIG;
+  const shouldWatermark =
+    cfg.enabled &&
+    (Boolean(cfg.text.trim()) ||
+      ((cfg.mode === 'logo' || cfg.mode === 'logo-text') && Boolean(cfg.logoFilename)));
+
   const output: PreparedMediaAttachment[] = [];
 
   for (const item of media) {
-    if (item.type !== 'image' || !/^https?:\/\//i.test(item.url)) {
+    // Load local uploaded files straight into Buffer so Baileys/Telegram/Discord/WAHA can publish them without public HTTPS
+    const localFile = readLocalUploadBuffer(item.url, dataDir);
+    if (localFile) {
+      if (item.type === 'image' && shouldWatermark) {
+        try {
+          const watermarked = await applyWatermarkToImageBuffer(localFile.buffer, cfg, dataDir);
+          output.push({
+            ...item,
+            buffer: watermarked.buffer,
+            mimeType: watermarked.mimeType,
+            filename: watermarked.mimeType === 'image/png' ? 'watermarked.png' : 'watermarked.jpg',
+          });
+          continue;
+        } catch (err) {
+          logger.warn({ err, filename: localFile.filename }, 'Watermark failed on local upload, sending raw file');
+        }
+      }
+      output.push({
+        ...item,
+        buffer: localFile.buffer,
+        filename: item.filename || localFile.filename,
+      });
+      continue;
+    }
+
+    if (!shouldWatermark || item.type !== 'image' || !/^https?:\/\//i.test(item.url)) {
       output.push(item);
       continue;
     }
 
     try {
       const res = await fetch(item.url, {
-        headers: { 'User-Agent': 'RelayHub/1.5' },
+        headers: { 'User-Agent': 'RelayHub/2.0' },
         signal: AbortSignal.timeout(15_000),
       });
       if (!res.ok) {
@@ -353,7 +499,7 @@ export async function prepareMediaWithWatermark(
         throw new Error(`Ukuran gambar tidak valid (${arr.byteLength} byte)`);
       }
 
-      const watermarked = await applyWatermarkToImageBuffer(Buffer.from(arr), cfg);
+      const watermarked = await applyWatermarkToImageBuffer(Buffer.from(arr), cfg, dataDir);
       output.push({
         ...item,
         buffer: watermarked.buffer,

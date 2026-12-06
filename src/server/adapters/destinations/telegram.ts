@@ -23,7 +23,21 @@ export const telegramAdapter: DestinationAdapter = {
     const image = payload.media.find((m) => m.type === 'image');
 
     let res: Response;
-    if (!video && image?.buffer) {
+    if (video?.buffer) {
+      const form = new FormData();
+      form.append('chat_id', cfg.chatId);
+      form.append('caption', payload.text.slice(0, 1024));
+      form.append(
+        'video',
+        new Blob([new Uint8Array(video.buffer)], { type: video.mimeType || 'video/mp4' }),
+        video.filename || 'video.mp4'
+      );
+      res = await fetch(`${base}/sendVideo`, {
+        method: 'POST',
+        body: form,
+        signal: AbortSignal.timeout(45_000),
+      });
+    } else if (!video && image?.buffer) {
       const form = new FormData();
       form.append('chat_id', cfg.chatId);
       form.append('caption', payload.text.slice(0, 1024));

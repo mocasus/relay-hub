@@ -276,5 +276,109 @@ describe('HTTP API smoke tests', () => {
     const wmPreview = (await wmPreviewRes.json()) as { dataUrl: string };
     expect(wmPreview.dataUrl.startsWith('data:image/jpeg;base64,')).toBe(true);
     expect(wmPreview.dataUrl.length).toBeGreaterThan(2000);
+
+    // v2.0: Multi-Workspace isolation & independent relayMode
+    const wsCreateRes = await fetch(`${baseUrl}/api/workspaces`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Brand Kedua' }),
+    });
+    expect(wsCreateRes.status).toBe(201);
+    const { workspace: ws2 } = (await wsCreateRes.json()) as { workspace: { id: string; name: string } };
+
+    const ws2SrcRes = await fetch(`${baseUrl}/api/sources`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Workspace-Id': ws2.id },
+      body: JSON.stringify({ type: 'github-releases', config: { repo: 'mocasus/relay-hub' } }),
+    });
+    expect(ws2SrcRes.status).toBe(201);
+
+    const ws2ListRes = await fetch(`${baseUrl}/api/sources`, {
+      headers: { 'X-Workspace-Id': ws2.id },
+    });
+    const ws2List = (await ws2ListRes.json()) as { sources: Array<{ type: string }> };
+    expect(ws2List.sources).toHaveLength(1);
+    expect(ws2List.sources[0].type).toBe('github-releases');
+
+    const defaultListRes = await fetch(`${baseUrl}/api/sources`);
+    const defaultList = (await defaultListRes.json()) as { sources: Array<{ type: string }> };
+    expect(defaultList.sources.some((s) => s.type === 'github-releases')).toBe(false);
+
+    // v2.0: Multi-Account WhatsApp Pool CRUD
+    const waAccRes = await fetch(`${baseUrl}/api/wa-accounts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ label: 'WA Promo' }),
+    });
+    expect(waAccRes.status).toBe(201);
+    const { account: wa2 } = (await waAccRes.json()) as { account: { id: string; label: string } };
+    expect(wa2.label).toBe('WA Promo');
+
+    // v2.0: Local PNG Logo Upload + Logo-Text Sharp Watermark Preview
+    const tinyPngBase64 =
+      'iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAFElEQVR42mP8z8BQz0AEYBxVSF+FABJADveWkH6oAAAAAElFTkSuQmCC';
+    const uploadRes = await fetch(`${baseUrl}/api/uploads?kind=logo&filename=brand-logo.png`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'image/png' },
+      body: Buffer.from(tinyPngBase64, 'base64'),
+    });
+    expect(uploadRes.status).toBe(201);
+    const { upload } = (await uploadRes.json()) as { upload: { id: string; filename: string; url: string } };
+    expect(upload.url.startsWith('/api/uploads/file/')).toBe(true);
+
+    const logoWmRes = await fetch(`${baseUrl}/api/watermark/preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        watermark: {
+          mode: 'logo-text',
+          logoFilename: upload.filename,
+          text: '@brand_v2',
+          position: 'bottom-right',
+        },
+        tone: 'dark',
+      }),
+    });
+    expect(logoWmRes.status).toBe(200);
+    const logoWm = (await logoWmRes.json()) as { dataUrl: string };
+    expect(logoWm.dataUrl.startsWith('data:image/jpeg;base64,')).toBe(true);
+
+    // v2.0: Outbound Webhook & WhatsApp Group destinations with per-destination watermark override
+    const outWhRes = await fetch(`${baseUrl}/api/destinations`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: 'webhook-out',
+        name: 'n8n Outbound',
+        config: { url: 'https://example.com/hook', secretValue: 'topsecret' },
+        watermarkMode: 'off',
+      }),
+    });
+    expect(outWhRes.status).toBe(201);
+    const { destination: outWh } = (await outWhRes.json()) as {
+      destination: { watermarkMode: string; type: string };
+    };
+    expect(outWh.type).toBe('webhook-out');
+    expect(outWh.watermarkMode).toBe('off');
+
+    const waGroupRes = await fetch(`${baseUrl}/api/destinations`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: 'whatsapp-group',
+        name: 'Grup Komunitas',
+        waAccountId: wa2.id,
+        config: { groupJid: '120363000000000123@g.us' },
+        watermarkMode: 'custom',
+        watermarkConfig: { mode: 'text', text: '@grup_khusus', position: 'top-right' },
+      }),
+    });
+    expect(waGroupRes.status).toBe(201);
+    const { destination: waGroup } = (await waGroupRes.json()) as {
+      destination: { waAccountId: string; watermarkMode: string; watermarkConfig: { text: string } };
+    };
+    expect(waGroup.waAccountId).toBe(wa2.id);
+    expect(waGroup.watermarkMode).toBe('custom');
+    expect(waGroup.watermarkConfig.text).toBe('@grup_khusus');
   });
 });

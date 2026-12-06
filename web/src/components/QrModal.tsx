@@ -6,13 +6,21 @@ import { api } from '../api';
 
 interface QrModalProps {
   open: boolean;
+  accountId?: string;
+  accountLabel?: string;
   onClose: () => void;
   onConnected: () => void;
 }
 
 const DEVICE_NAME = 'Relayhub mocasus';
 
-export function QrModal({ open, onClose, onConnected }: QrModalProps) {
+export function QrModal({
+  open,
+  accountId = 'primary',
+  accountLabel = 'WhatsApp Utama',
+  onClose,
+  onConnected,
+}: QrModalProps) {
   const [qrUrl, setQrUrl] = useState<string | null>(null);
   const [status, setStatus] = useState<WhatsAppSessionStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -31,7 +39,7 @@ export function QrModal({ open, onClose, onConnected }: QrModalProps) {
 
     async function pollQr() {
       try {
-        const st = await api.getWhatsAppStatus();
+        const st = await api.getWhatsAppStatus(accountId);
         if (!active) return;
         setStatus(st);
         if (st.status === 'CONNECTED') {
@@ -39,7 +47,7 @@ export function QrModal({ open, onClose, onConnected }: QrModalProps) {
           onCloseRef.current();
           return;
         }
-        const qr = await api.getWhatsAppQr();
+        const qr = await api.getWhatsAppQr(accountId);
         if (active && qr.qrDataUrl) {
           setQrUrl(qr.qrDataUrl);
           setError(null);
@@ -52,8 +60,9 @@ export function QrModal({ open, onClose, onConnected }: QrModalProps) {
     async function initAndPoll() {
       setLoading(true);
       setError(null);
+      setQrUrl(null);
       try {
-        const st = await api.connectWhatsApp();
+        const st = await api.connectWhatsApp(accountId);
         if (!active) return;
         setStatus(st);
         if (st.status === 'CONNECTED') {
@@ -79,7 +88,7 @@ export function QrModal({ open, onClose, onConnected }: QrModalProps) {
       active = false;
       clearInterval(timer);
     };
-  }, [open]);
+  }, [open, accountId]);
 
   if (!open) return null;
 
@@ -97,7 +106,7 @@ export function QrModal({ open, onClose, onConnected }: QrModalProps) {
         <div className="flex items-start justify-between gap-4 border-b border-[var(--border-hairline)] pb-4">
           <div>
             <h2 id="qr-modal-title" className="text-base font-semibold text-[var(--fg-primary)]">
-              Tautkan WhatsApp
+              Tautkan {accountLabel}
             </h2>
             <p className="mt-1 text-xs text-[var(--fg-secondary)]">
               WhatsApp di HP → Perangkat Tertaut → Tautkan Perangkat.

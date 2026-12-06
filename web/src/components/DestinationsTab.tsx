@@ -5,6 +5,7 @@ import {
   Copy,
   Edit3,
   GitBranch,
+  Image as ImageIcon,
   Link2,
   Plus,
   QrCode,
@@ -17,8 +18,15 @@ import {
 import type {
   DestinationRecord,
   DestinationType,
+  DestinationWatermarkMode,
+  MediaUploadRecord,
   RouteRecord,
+  WatermarkConfig,
+  WatermarkMode,
+  WatermarkPosition,
+  WhatsAppAccountRecord,
   WhatsAppChannelInfo,
+  WhatsAppGroupInfo,
   WhatsAppSessionStatus,
 } from '../../../src/shared/types';
 import { api } from '../api';
@@ -30,13 +38,30 @@ import { RefreshButton } from './RefreshButton';
 interface DestinationsTabProps {
   destinations: DestinationRecord[];
   routes: RouteRecord[];
+  waAccounts: WhatsAppAccountRecord[];
   whatsappStatus: WhatsAppSessionStatus | null;
   privacyHidden: boolean;
-  onOpenQr: () => void;
+  onOpenQr: (accountId?: string) => void;
   onNavigateRoutes: () => void;
   onReload: () => void;
   onNotify: (msg: string, isError?: boolean) => void;
 }
+
+const DEFAULT_CUSTOM_WM: WatermarkConfig = {
+  enabled: true,
+  mode: 'text',
+  text: '@saluran_khusus',
+  logoFilename: '',
+  logoScale: 4,
+  fontFamily: 'sans',
+  position: 'bottom-right',
+  opacity: 0.8,
+  size: 4,
+  color: '#FFFFFF',
+  bgEnabled: true,
+  padding: 20,
+  rotation: 0,
+};
 
 const PLATFORM_META: Record<
   DestinationType,
@@ -51,11 +76,19 @@ const PLATFORM_META: Record<
 > = {
   'whatsapp-channel': {
     label: 'Saluran WhatsApp',
-    shortLabel: 'WhatsApp',
+    shortLabel: 'Saluran WA',
     accent: '#25D366',
     tintBg: 'rgba(37, 211, 102, 0.1)',
     tintBorder: 'rgba(37, 211, 102, 0.24)',
     idLabel: 'JID',
+  },
+  'whatsapp-group': {
+    label: 'Grup WhatsApp',
+    shortLabel: 'Grup WA',
+    accent: '#10B981',
+    tintBg: 'rgba(16, 185, 129, 0.1)',
+    tintBorder: 'rgba(16, 185, 129, 0.24)',
+    idLabel: 'GRUP',
   },
   telegram: {
     label: 'Telegram Channel',
@@ -73,11 +106,20 @@ const PLATFORM_META: Record<
     tintBorder: 'rgba(88, 101, 242, 0.26)',
     idLabel: 'Hook',
   },
+  'webhook-out': {
+    label: 'Outbound Webhook',
+    shortLabel: 'Webhook',
+    accent: '#38BDF8',
+    tintBg: 'rgba(56, 189, 248, 0.1)',
+    tintBorder: 'rgba(56, 189, 248, 0.25)',
+    idLabel: 'URL',
+  },
 };
 
 export function DestinationsTab({
   destinations,
   routes,
+  waAccounts,
   whatsappStatus,
   privacyHidden,
   onOpenQr,
@@ -89,25 +131,51 @@ export function DestinationsTab({
   const [editingDestId, setEditingDestId] = useState<string | null>(null);
   const [type, setType] = useState<DestinationType>('whatsapp-channel');
   const [name, setName] = useState('');
+  const [waAccountId, setWaAccountId] = useState('primary');
   const [channelJid, setChannelJid] = useState('');
+  const [groupJid, setGroupJid] = useState('');
   const [botToken, setBotToken] = useState('');
   const [chatId, setChatId] = useState('');
   const [webhookUrl, setWebhookUrl] = useState('');
+  const [outWebhookUrl, setOutWebhookUrl] = useState('');
+  const [outSecretHeader, setOutSecretHeader] = useState('X-RelayHub-Secret');
+  const [outSecretValue, setOutSecretValue] = useState('');
+  const [watermarkMode, setWatermarkMode] = useState<DestinationWatermarkMode>('inherit');
+  const [customWm, setCustomWm] = useState<WatermarkConfig>(DEFAULT_CUSTOM_WM);
 
   const [filterType, setFilterType] = useState<'' | DestinationType>('');
   const [searchQuery, setSearchQuery] = useState('');
   const [showSavedDiscovered, setShowSavedDiscovered] = useState(false);
+  const [scanAccountId, setScanAccountId] = useState('primary');
 
   const [discoveredChannels, setDiscoveredChannels] = useState<WhatsAppChannelInfo[]>([]);
+  const [discoveredGroups, setDiscoveredGroups] = useState<WhatsAppGroupInfo[]>([]);
   const [hasDiscovered, setHasDiscovered] = useState(false);
   const [discovering, setDiscovering] = useState(false);
+  const [discoveringGroups, setDiscoveringGroups] = useState(false);
   const [addingAllWa, setAddingAllWa] = useState(false);
   const [resolving, setResolving] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [logos, setLogos] = useState<MediaUploadRecord[]>([]);
 
-  const isWaConnected = whatsappStatus?.status === 'CONNECTED';
+  const activeScanAcc = waAccounts.find((a) => a.id === scanAccountId);
+  const isWaConnected = activeScanAcc
+    ? activeScanAcc.status === 'CONNECTED'
+    : whatsappStatus?.status === 'CONNECTED';
+
+  useEffect(() => {
+    void api
+      .listUploads('logo')
+      .then((res) => setLogos(res.uploads))
+      .catch(() => {});
+  }, [drawerOpen]);
+
+  const waAccountMap = useMemo(
+    () => new Map(waAccounts.map((a) => [a.id, a])),
+    [waAccounts]
+  );
 
   const savedChannelJids = useMemo(
     () =>
@@ -115,6 +183,16 @@ export function DestinationsTab({
         destinations
           .filter((d) => d.type === 'whatsapp-channel')
           .map((d) => String((d.config as { channelJid?: string }).channelJid ?? '').trim())
+      ),
+    [destinations]
+  );
+
+  const savedGroupJids = useMemo(
+    () =>
+      new Set(
+        destinations
+          .filter((d) => d.type === 'whatsapp-group')
+          .map((d) => String((d.config as { groupJid?: string }).groupJid ?? '').trim())
       ),
     [destinations]
   );
@@ -132,8 +210,10 @@ export function DestinationsTab({
       total: destinations.length,
       active: destinations.filter((d) => d.enabled).length,
       wa: destinations.filter((d) => d.type === 'whatsapp-channel').length,
+      waGroup: destinations.filter((d) => d.type === 'whatsapp-group').length,
       tg: destinations.filter((d) => d.type === 'telegram').length,
       dc: destinations.filter((d) => d.type === 'discord').length,
+      wh: destinations.filter((d) => d.type === 'webhook-out').length,
     }),
     [destinations]
   );
@@ -141,6 +221,11 @@ export function DestinationsTab({
   const unsavedDiscovered = useMemo(
     () => discoveredChannels.filter((ch) => !savedChannelJids.has(ch.id)),
     [discoveredChannels, savedChannelJids]
+  );
+
+  const unsavedGroups = useMemo(
+    () => discoveredGroups.filter((g) => !savedGroupJids.has(g.id)),
+    [discoveredGroups, savedGroupJids]
   );
 
   const visibleDiscovered = showSavedDiscovered ? discoveredChannels : unsavedDiscovered;
@@ -153,9 +238,13 @@ export function DestinationsTab({
       const summary =
         d.type === 'whatsapp-channel'
           ? String((d.config as { channelJid?: string }).channelJid ?? '')
-          : d.type === 'telegram'
-            ? String((d.config as { chatId?: string }).chatId ?? '')
-            : 'discord webhook';
+          : d.type === 'whatsapp-group'
+            ? String((d.config as { groupJid?: string }).groupJid ?? '')
+            : d.type === 'telegram'
+              ? String((d.config as { chatId?: string }).chatId ?? '')
+              : d.type === 'webhook-out'
+                ? String((d.config as { url?: string }).url ?? '')
+                : 'discord webhook';
       return d.name.toLowerCase().includes(q) || summary.toLowerCase().includes(q);
     });
   }, [destinations, filterType, searchQuery]);
@@ -165,14 +254,14 @@ export function DestinationsTab({
       if (!isWaConnected) {
         if (!silentIfEmpty) {
           onNotify('Hubungkan WhatsApp lewat Scan QR terlebih dahulu.', true);
-          onOpenQr();
+          onOpenQr(scanAccountId);
         }
         return;
       }
 
       setDiscovering(true);
       try {
-        const res = await api.listWhatsAppChannels();
+        const res = await api.listWaAccountChannels(scanAccountId);
         const list = Array.isArray(res.channels) ? res.channels : [];
         setDiscoveredChannels(list);
         setHasDiscovered(true);
@@ -194,8 +283,32 @@ export function DestinationsTab({
         setDiscovering(false);
       }
     },
-    [isWaConnected, onNotify, onOpenQr]
+    [isWaConnected, onNotify, onOpenQr, scanAccountId]
   );
+
+  const discoverGroups = useCallback(async () => {
+    if (!isWaConnected) {
+      onNotify('Hubungkan WhatsApp lewat Scan QR terlebih dahulu.', true);
+      onOpenQr(scanAccountId);
+      return;
+    }
+
+    setDiscoveringGroups(true);
+    try {
+      const res = await api.listWaAccountGroups(scanAccountId);
+      const list = Array.isArray(res.groups) ? res.groups : [];
+      setDiscoveredGroups(list);
+      if (list.length === 0) {
+        onNotify('Belum ada Grup WhatsApp terdeteksi pada akun ini.', true);
+      } else {
+        onNotify(`Ditemukan ${list.length} Grup WhatsApp.`);
+      }
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setDiscoveringGroups(false);
+    }
+  }, [isWaConnected, onNotify, onOpenQr, scanAccountId]);
 
   useEffect(() => {
     if (isWaConnected && !hasDiscovered) {
@@ -207,10 +320,17 @@ export function DestinationsTab({
     setEditingDestId(null);
     setType(defaultType);
     setName('');
+    setWaAccountId(scanAccountId || 'primary');
     setChannelJid('');
+    setGroupJid('');
     setBotToken('');
     setChatId('');
     setWebhookUrl('');
+    setOutWebhookUrl('');
+    setOutSecretHeader('X-RelayHub-Secret');
+    setOutSecretValue('');
+    setWatermarkMode('inherit');
+    setCustomWm(DEFAULT_CUSTOM_WM);
     setDrawerOpen(true);
   }
 
@@ -218,22 +338,17 @@ export function DestinationsTab({
     setEditingDestId(dest.id);
     setType(dest.type);
     setName(dest.name);
-    if (dest.type === 'whatsapp-channel') {
-      setChannelJid(String((dest.config as { channelJid?: string }).channelJid ?? ''));
-      setBotToken('');
-      setChatId('');
-      setWebhookUrl('');
-    } else if (dest.type === 'telegram') {
-      setBotToken(String((dest.config as { botToken?: string }).botToken ?? ''));
-      setChatId(String((dest.config as { chatId?: string }).chatId ?? ''));
-      setChannelJid('');
-      setWebhookUrl('');
-    } else {
-      setWebhookUrl(String((dest.config as { webhookUrl?: string }).webhookUrl ?? ''));
-      setChannelJid('');
-      setBotToken('');
-      setChatId('');
-    }
+    setWaAccountId(dest.waAccountId || 'primary');
+    setWatermarkMode(dest.watermarkMode || 'inherit');
+    setCustomWm(dest.watermarkConfig ?? DEFAULT_CUSTOM_WM);
+    setChannelJid(String((dest.config as { channelJid?: string }).channelJid ?? ''));
+    setGroupJid(String((dest.config as { groupJid?: string }).groupJid ?? ''));
+    setBotToken(String((dest.config as { botToken?: string }).botToken ?? ''));
+    setChatId(String((dest.config as { chatId?: string }).chatId ?? ''));
+    setWebhookUrl(String((dest.config as { webhookUrl?: string }).webhookUrl ?? ''));
+    setOutWebhookUrl(String((dest.config as { url?: string }).url ?? ''));
+    setOutSecretHeader(String((dest.config as { secretHeader?: string }).secretHeader ?? 'X-RelayHub-Secret'));
+    setOutSecretValue(String((dest.config as { secretValue?: string }).secretValue ?? ''));
     setDrawerOpen(true);
   }
 
@@ -243,9 +358,28 @@ export function DestinationsTab({
       await api.createDestination({
         type: 'whatsapp-channel',
         name: ch.name,
+        waAccountId: scanAccountId,
         config: { channelJid: ch.id, channelName: ch.name },
       });
       onNotify(`Saluran "${ch.name}" ditambahkan.`);
+      onReload();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleQuickAddGroup(g: WhatsAppGroupInfo) {
+    setBusyId(g.id);
+    try {
+      await api.createDestination({
+        type: 'whatsapp-group',
+        name: g.name,
+        waAccountId: scanAccountId,
+        config: { groupJid: g.id, groupName: g.name },
+      });
+      onNotify(`Grup WA "${g.name}" ditambahkan.`);
       onReload();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
@@ -263,6 +397,7 @@ export function DestinationsTab({
         await api.createDestination({
           type: 'whatsapp-channel',
           name: ch.name,
+          waAccountId: scanAccountId,
           config: { channelJid: ch.id, channelName: ch.name },
         });
         added += 1;
@@ -287,7 +422,7 @@ export function DestinationsTab({
     }
     setResolving(true);
     try {
-      const { channel } = await api.resolveWhatsAppChannel(channelJid.trim());
+      const { channel } = await api.resolveWhatsAppChannel(channelJid.trim(), waAccountId);
       setChannelJid(channel.id);
       if (!name.trim()) setName(channel.name);
       onNotify(`Saluran ditemukan: "${channel.name}" (${channel.id}).`);
@@ -305,23 +440,42 @@ export function DestinationsTab({
       const config =
         type === 'whatsapp-channel'
           ? { channelJid: channelJid.trim() }
-          : type === 'telegram'
-            ? { botToken: botToken.trim(), chatId: chatId.trim() }
-            : { webhookUrl: webhookUrl.trim() };
+          : type === 'whatsapp-group'
+            ? { groupJid: groupJid.trim() }
+            : type === 'telegram'
+              ? { botToken: botToken.trim(), chatId: chatId.trim() }
+              : type === 'webhook-out'
+                ? {
+                    url: outWebhookUrl.trim(),
+                    secretHeader: outSecretHeader.trim() || undefined,
+                    secretValue: outSecretValue.trim() || undefined,
+                  }
+                : { webhookUrl: webhookUrl.trim() };
+
+      const wmPayload =
+        watermarkMode === 'custom' ? { ...customWm, enabled: true } : null;
 
       if (editingDestId) {
-        await api.updateDestination(editingDestId, { name: name.trim(), config });
+        await api.updateDestination(editingDestId, {
+          name: name.trim(),
+          config,
+          waAccountId,
+          watermarkMode,
+          watermarkConfig: wmPayload,
+        });
         onNotify(`Tujuan "${name.trim()}" diperbarui.`);
       } else {
-        await api.createDestination({ type, name: name.trim(), config });
+        await api.createDestination({
+          type,
+          name: name.trim(),
+          config,
+          waAccountId,
+          watermarkMode,
+          watermarkConfig: wmPayload,
+        });
         onNotify('Tujuan disimpan.');
       }
 
-      setName('');
-      setChannelJid('');
-      setBotToken('');
-      setChatId('');
-      setWebhookUrl('');
       setEditingDestId(null);
       setDrawerOpen(false);
       onReload();
@@ -391,8 +545,10 @@ export function DestinationsTab({
   }> = [
     { value: '', label: 'Semua', count: counts.total },
     { value: 'whatsapp-channel', label: 'Saluran WA', count: counts.wa, platform: 'whatsapp-channel' },
+    { value: 'whatsapp-group', label: 'Grup WA', count: counts.waGroup, platform: 'whatsapp-group' },
     { value: 'telegram', label: 'Telegram', count: counts.tg, platform: 'telegram' },
     { value: 'discord', label: 'Discord', count: counts.dc, platform: 'discord' },
+    { value: 'webhook-out', label: 'Webhook', count: counts.wh, platform: 'webhook-out' },
   ];
 
   return (
@@ -411,15 +567,39 @@ export function DestinationsTab({
             )}
           </div>
           <p className="mt-1 text-sm text-[var(--fg-secondary)]">
-            Kelola Saluran WhatsApp, Telegram Channel, dan Discord Webhook yang menerima kiriman dari RelayHub.
+            Kelola Saluran WA, Grup WA, Telegram, Discord, dan Outbound Webhook (dengan override watermark per tujuan).
           </p>
         </div>
 
-        <div className="grid shrink-0 grid-cols-2 gap-2 sm:flex sm:items-center">
+        <div className="flex flex-wrap items-center gap-2">
+          {waAccounts.length > 1 && (
+            <select
+              value={scanAccountId}
+              onChange={(e) => {
+                setScanAccountId(e.target.value);
+                setHasDiscovered(false);
+              }}
+              aria-label="Pilih akun WhatsApp untuk pemindaian"
+              className="field-input !min-h-9 w-auto !py-1 text-xs"
+            >
+              {waAccounts.map((acc) => (
+                <option key={acc.id} value={acc.id}>
+                  {acc.label}
+                </option>
+              ))}
+            </select>
+          )}
           <RefreshButton
             onClick={() => discoverChannels(false)}
             loading={discovering}
-            label={discovering ? 'Memindai...' : 'Pindai WA'}
+            label={discovering ? 'Pindai...' : 'Pindai Saluran'}
+            doneLabel="Terpindai"
+            className="btn-secondary whitespace-nowrap"
+          />
+          <RefreshButton
+            onClick={discoverGroups}
+            loading={discoveringGroups}
+            label={discoveringGroups ? 'Pindai...' : 'Pindai Grup'}
             doneLabel="Terpindai"
             className="btn-secondary whitespace-nowrap"
           />
@@ -449,21 +629,25 @@ export function DestinationsTab({
             </div>
             <div>
               <p className="text-xs font-medium text-[var(--fg-primary)]">
-                WhatsApp belum terhubung ({whatsappStatus.status})
+                WhatsApp belum terhubung ({activeScanAcc?.status ?? whatsappStatus.status})
               </p>
               <p className="text-xs text-[var(--fg-secondary)]">
-                Tautkan perangkat dulu untuk memindai daftar Saluran WA secara otomatis.
+                Tautkan perangkat dulu untuk memindai daftar Saluran & Grup WA secara otomatis.
               </p>
             </div>
           </div>
-          <button type="button" onClick={onOpenQr} className="btn-primary !min-h-8 shrink-0 !text-xs">
+          <button
+            type="button"
+            onClick={() => onOpenQr(scanAccountId)}
+            className="btn-primary !min-h-8 shrink-0 !text-xs"
+          >
             <QrCode className="h-3.5 w-3.5" />
             Scan QR
           </button>
         </div>
       )}
 
-      {/* Compact Auto-Discovery Shelf (focuses on unsaved channels, never duplicates saved cards) */}
+      {/* Compact Auto-Discovery Shelf: Saluran WA */}
       {discoveredChannels.length > 0 && (unsavedDiscovered.length > 0 || showSavedDiscovered) && (
         <section className="surface-panel stagger-1 space-y-3.5 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -555,10 +739,65 @@ export function DestinationsTab({
         </section>
       )}
 
+      {/* Auto-Discovery Shelf: Grup WA (@g.us) */}
+      {unsavedGroups.length > 0 && (
+        <section className="surface-panel space-y-3.5 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <Users className="h-3.5 w-3.5 text-[var(--signal-live)]" />
+              <h2 className="text-xs font-semibold text-[var(--fg-primary)]">
+                {unsavedGroups.length} Grup WhatsApp Terdeteksi
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => setDiscoveredGroups([])}
+              className="font-mono text-[11px] text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]"
+            >
+              Tutup
+            </button>
+          </div>
+
+          <div className="grid max-h-60 gap-2.5 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3">
+            {unsavedGroups.map((g) => (
+              <div
+                key={g.id}
+                className="flex items-center justify-between gap-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2.5 transition-colors hover:border-[var(--border-strong)]"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <PlatformIcon platform="whatsapp-group" size={13} branded />
+                    <span className="truncate text-xs font-medium text-[var(--fg-primary)]">
+                      {g.name}
+                    </span>
+                  </div>
+                  {typeof g.participantsCount === 'number' && (
+                    <p className="mt-1 font-mono text-[10px] tabular-nums text-[var(--fg-secondary)]">
+                      {g.participantsCount} anggota
+                    </p>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  disabled={busyId === g.id}
+                  onClick={() => void handleQuickAddGroup(g)}
+                  className="btn-secondary !min-h-7 shrink-0 !px-2.5 !text-[11px]"
+                >
+                  <Plus className="h-3 w-3" />
+                  {busyId === g.id ? '...' : 'Tambah'}
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* Interactive Platform Filter Tabs + Search */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-wrap items-center gap-1.5">
           {filterTabs.map((tabItem) => {
+            if (tabItem.value && tabItem.count === 0 && filterType !== tabItem.value) return null;
             const active = filterType === tabItem.value;
             return (
               <button
@@ -615,7 +854,7 @@ export function DestinationsTab({
           </p>
           <p className="mt-1 text-xs text-[var(--fg-secondary)]">
             {destinations.length === 0
-              ? 'Tambahkan Saluran WhatsApp, Channel Telegram, atau Discord Webhook untuk mulai menerima auto-post.'
+              ? 'Tambahkan Saluran WA, Grup WA, Channel Telegram, Discord, atau Outbound Webhook.'
               : 'Coba ubah filter platform atau kata kunci pencarian.'}
           </p>
           {destinations.length === 0 && (
@@ -630,6 +869,14 @@ export function DestinationsTab({
               </button>
               <button
                 type="button"
+                onClick={() => openCreateDrawer('whatsapp-group')}
+                className="btn-secondary !min-h-8 !text-xs"
+              >
+                <PlatformIcon platform="whatsapp-group" size={13} branded />
+                Grup WA
+              </button>
+              <button
+                type="button"
                 onClick={() => openCreateDrawer('telegram')}
                 className="btn-secondary !min-h-8 !text-xs"
               >
@@ -638,11 +885,11 @@ export function DestinationsTab({
               </button>
               <button
                 type="button"
-                onClick={() => openCreateDrawer('discord')}
+                onClick={() => openCreateDrawer('webhook-out')}
                 className="btn-secondary !min-h-8 !text-xs"
               >
-                <PlatformIcon platform="discord" size={13} branded />
-                Discord
+                <PlatformIcon platform="webhook-out" size={13} branded />
+                Webhook Out
               </button>
             </div>
           )}
@@ -650,21 +897,30 @@ export function DestinationsTab({
       ) : (
         <div className="grid gap-4 md:grid-cols-2">
           {filteredDestinations.map((d) => {
-            const meta = PLATFORM_META[d.type];
+            const meta = PLATFORM_META[d.type] ?? PLATFORM_META.discord;
             const routeCount = routeCountByDest.get(d.id) ?? 0;
+            const waAcc = waAccountMap.get(d.waAccountId);
             const targetSummary =
               d.type === 'whatsapp-channel'
                 ? String((d.config as { channelJid?: string }).channelJid ?? '')
-                : d.type === 'telegram'
-                  ? String((d.config as { chatId?: string }).chatId ?? '')
-                  : 'Discord Webhook (Terenkripsi)';
+                : d.type === 'whatsapp-group'
+                  ? String((d.config as { groupJid?: string }).groupJid ?? '')
+                  : d.type === 'telegram'
+                    ? String((d.config as { chatId?: string }).chatId ?? '')
+                    : d.type === 'webhook-out'
+                      ? String((d.config as { url?: string }).url ?? '')
+                      : 'Discord Webhook (Terenkripsi)';
 
             const copyableValue =
               d.type === 'whatsapp-channel'
                 ? String((d.config as { channelJid?: string }).channelJid ?? '')
-                : d.type === 'telegram'
-                  ? String((d.config as { chatId?: string }).chatId ?? '')
-                  : '';
+                : d.type === 'whatsapp-group'
+                  ? String((d.config as { groupJid?: string }).groupJid ?? '')
+                  : d.type === 'telegram'
+                    ? String((d.config as { chatId?: string }).chatId ?? '')
+                    : d.type === 'webhook-out'
+                      ? String((d.config as { url?: string }).url ?? '')
+                      : '';
 
             return (
               <article
@@ -673,7 +929,6 @@ export function DestinationsTab({
                   d.enabled ? '' : 'opacity-65'
                 }`}
               >
-                {/* Subtle 2px Platform Identity Top Rail */}
                 <div
                   aria-hidden="true"
                   className="h-[2px] w-full"
@@ -684,7 +939,6 @@ export function DestinationsTab({
                 />
 
                 <div className="space-y-3.5 p-4">
-                  {/* Card Top: Emblem + Title + Toggle */}
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex min-w-0 items-center gap-3">
                       <div
@@ -697,7 +951,7 @@ export function DestinationsTab({
                         <h3 className="truncate text-sm font-semibold text-[var(--fg-primary)]">
                           {d.name}
                         </h3>
-                        <div className="mt-0.5 flex flex-wrap items-center gap-2">
+                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
                           <span className="font-mono text-[11px] text-[var(--fg-secondary)]">
                             {meta.label}
                           </span>
@@ -714,6 +968,24 @@ export function DestinationsTab({
                             />
                             {d.enabled ? 'Aktif' : 'Dijeda'}
                           </span>
+                          {d.watermarkMode === 'custom' && (
+                            <span className="inline-flex items-center gap-1 rounded border border-[var(--signal-live-border)] bg-[var(--signal-live-bg)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--signal-live)]">
+                              <ImageIcon className="h-2.5 w-2.5" />
+                              WM Custom
+                            </span>
+                          )}
+                          {d.watermarkMode === 'off' && (
+                            <span className="rounded border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--fg-secondary)]">
+                              Tanpa WM
+                            </span>
+                          )}
+                          {(d.type === 'whatsapp-channel' || d.type === 'whatsapp-group') &&
+                            waAccounts.length > 1 &&
+                            waAcc && (
+                              <span className="rounded border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--fg-secondary)]">
+                                {waAcc.label}
+                              </span>
+                            )}
                         </div>
                       </div>
                     </div>
@@ -761,7 +1033,7 @@ export function DestinationsTab({
                   </div>
                 </div>
 
-                {/* Card Footer: Route Usage + Actions */}
+                {/* Card Footer */}
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-hairline)] bg-[var(--bg-canvas)]/45 px-4 py-2.5">
                   <button
                     type="button"
@@ -811,45 +1083,59 @@ export function DestinationsTab({
         </div>
       )}
 
+      {/* Add / Edit Destination Drawer */}
       <Drawer
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
         title={editingDestId ? 'Edit Tujuan Pengiriman' : 'Tambah Tujuan'}
-        subtitle="Saluran WhatsApp, Telegram Channel, atau Discord Webhook."
+        subtitle="Saluran WA, Grup WA, Telegram, Discord, atau Outbound Webhook."
       >
         <form onSubmit={handleSubmit} className="space-y-5">
           {!editingDestId && (
             <div>
               <p className="mb-2 text-xs font-medium text-[var(--fg-secondary)]">Platform</p>
-              <div className="segmented-track w-full">
-                <button
-                  type="button"
-                  data-active={type === 'whatsapp-channel'}
-                  onClick={() => setType('whatsapp-channel')}
-                  className="segmented-item flex-1 justify-center"
-                >
-                  <PlatformIcon platform="whatsapp-channel" size={14} branded />
-                  Saluran WA
-                </button>
-                <button
-                  type="button"
-                  data-active={type === 'telegram'}
-                  onClick={() => setType('telegram')}
-                  className="segmented-item flex-1 justify-center"
-                >
-                  <PlatformIcon platform="telegram" size={14} branded />
-                  Telegram
-                </button>
-                <button
-                  type="button"
-                  data-active={type === 'discord'}
-                  onClick={() => setType('discord')}
-                  className="segmented-item flex-1 justify-center"
-                >
-                  <PlatformIcon platform="discord" size={14} branded />
-                  Discord
-                </button>
+              <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-1.5 sm:grid-cols-3">
+                {(
+                  [
+                    { id: 'whatsapp-channel', label: 'Saluran WA' },
+                    { id: 'whatsapp-group', label: 'Grup WA' },
+                    { id: 'telegram', label: 'Telegram' },
+                    { id: 'discord', label: 'Discord' },
+                    { id: 'webhook-out', label: 'Webhook Out' },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    data-active={type === item.id}
+                    onClick={() => setType(item.id)}
+                    className="segmented-item justify-center !px-2 !text-xs"
+                  >
+                    <PlatformIcon platform={item.id} size={13} branded />
+                    {item.label}
+                  </button>
+                ))}
               </div>
+            </div>
+          )}
+
+          {(type === 'whatsapp-channel' || type === 'whatsapp-group') && waAccounts.length > 1 && (
+            <div>
+              <label htmlFor="dest-wa-acc" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
+                Akun WhatsApp Pengirim
+              </label>
+              <select
+                id="dest-wa-acc"
+                value={waAccountId}
+                onChange={(e) => setWaAccountId(e.target.value)}
+                className="field-input text-xs"
+              >
+                {waAccounts.map((acc) => (
+                  <option key={acc.id} value={acc.id}>
+                    {acc.label} ({acc.status})
+                  </option>
+                ))}
+              </select>
             </div>
           )}
 
@@ -878,8 +1164,25 @@ export function DestinationsTab({
                   {resolving ? 'Cek...' : 'Cek Link'}
                 </button>
               </div>
-              <p className="text-[11px] text-[var(--fg-secondary)]">
-                Klik &quot;Cek Link&quot; untuk mengisi JID dan nama saluran secara otomatis.
+            </div>
+          )}
+
+          {type === 'whatsapp-group' && (
+            <div>
+              <label htmlFor="dest-wa-group" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
+                ID Grup WhatsApp (<code className="font-mono">@g.us</code>)
+              </label>
+              <input
+                id="dest-wa-group"
+                type="text"
+                required
+                value={groupJid}
+                onChange={(e) => setGroupJid(e.target.value)}
+                placeholder="120363000000000000@g.us"
+                className="field-input font-mono text-xs"
+              />
+              <p className="mt-1.5 text-[11px] text-[var(--fg-secondary)]">
+                Tips: klik tombol <strong>Pindai Grup</strong> di halaman Destinations untuk menambahkan grup dalam 1 klik tanpa mengetik JID manual.
               </p>
             </div>
           )}
@@ -948,6 +1251,185 @@ export function DestinationsTab({
               />
             </div>
           )}
+
+          {type === 'webhook-out' && (
+            <div className="space-y-3">
+              <div>
+                <label htmlFor="dest-wh-url" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
+                  URL Endpoint Tujuan (POST JSON)
+                </label>
+                <input
+                  id="dest-wh-url"
+                  type="url"
+                  required
+                  value={outWebhookUrl}
+                  onChange={(e) => setOutWebhookUrl(e.target.value)}
+                  placeholder="https://n8n.domainmu.com/webhook/relayhub"
+                  className="field-input font-mono text-xs"
+                />
+              </div>
+              <div className="grid gap-2.5 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="dest-wh-hdr" className="mb-1 block text-[11px] text-[var(--fg-secondary)]">
+                    Nama Header Rahasia
+                  </label>
+                  <input
+                    id="dest-wh-hdr"
+                    type="text"
+                    value={outSecretHeader}
+                    onChange={(e) => setOutSecretHeader(e.target.value)}
+                    placeholder="X-RelayHub-Secret"
+                    className="field-input font-mono text-xs"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="dest-wh-val" className="mb-1 block text-[11px] text-[var(--fg-secondary)]">
+                    Nilai Token / Secret (Opsional)
+                  </label>
+                  <input
+                    id="dest-wh-val"
+                    type="password"
+                    value={outSecretValue}
+                    onChange={(e) => setOutSecretValue(e.target.value)}
+                    placeholder="Rahasia opsional"
+                    className="field-input font-mono text-xs"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Per-Destination Watermark Override */}
+          <div className="space-y-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5">
+            <div>
+              <p className="text-xs font-semibold text-[var(--fg-primary)]">Watermark Foto Khusus Tujuan Ini</p>
+              <p className="mt-0.5 text-[11px] text-[var(--fg-secondary)]">
+                Pilih apakah tujuan ini memakai watermark default workspace, watermark kustom berbeda, atau dimatikan.
+              </p>
+            </div>
+
+            <div className="segmented-track w-full">
+              {(
+                [
+                  { value: 'inherit', label: 'Ikuti Default' },
+                  { value: 'custom', label: 'Custom Khusus' },
+                  { value: 'off', label: 'Nonaktif' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  data-active={watermarkMode === opt.value}
+                  onClick={() => setWatermarkMode(opt.value)}
+                  className="segmented-item flex-1 justify-center !min-h-7 !text-xs"
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            {watermarkMode === 'custom' && (
+              <div className="space-y-3 border-t border-[var(--border-hairline)] pt-3">
+                <div className="segmented-track w-full">
+                  {(
+                    [
+                      { value: 'text', label: 'Teks' },
+                      { value: 'logo', label: 'Logo PNG' },
+                      { value: 'logo-text', label: 'Logo + Teks' },
+                    ] as Array<{ value: WatermarkMode; label: string }>
+                  ).map((m) => (
+                    <button
+                      key={m.value}
+                      type="button"
+                      data-active={customWm.mode === m.value}
+                      onClick={() => setCustomWm({ ...customWm, mode: m.value })}
+                      className="segmented-item flex-1 justify-center !min-h-7 !text-[11px]"
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+
+                {customWm.mode !== 'logo' && (
+                  <div>
+                    <label htmlFor="dest-wm-text" className="mb-1 block text-[11px] text-[var(--fg-secondary)]">
+                      Teks Watermark Khusus
+                    </label>
+                    <input
+                      id="dest-wm-text"
+                      type="text"
+                      maxLength={80}
+                      value={customWm.text}
+                      onChange={(e) => setCustomWm({ ...customWm, text: e.target.value })}
+                      placeholder="@namasaluran_ini"
+                      className="field-input !bg-[var(--bg-surface)] font-mono text-xs"
+                    />
+                  </div>
+                )}
+
+                {customWm.mode !== 'text' && (
+                  <div>
+                    <label htmlFor="dest-wm-logo" className="mb-1 block text-[11px] text-[var(--fg-secondary)]">
+                      Pilih Logo PNG (unggah logo di Settings → Auto Watermark Foto)
+                    </label>
+                    <select
+                      id="dest-wm-logo"
+                      value={customWm.logoFilename ?? ''}
+                      onChange={(e) => setCustomWm({ ...customWm, logoFilename: e.target.value })}
+                      className="field-input !bg-[var(--bg-surface)] text-xs"
+                    >
+                      <option value="">-- Pilih Logo Tersimpan --</option>
+                      {logos.map((l) => (
+                        <option key={l.id} value={l.filename}>
+                          {l.originalName}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label htmlFor="dest-wm-pos" className="mb-1 block text-[11px] text-[var(--fg-secondary)]">
+                      Posisi
+                    </label>
+                    <select
+                      id="dest-wm-pos"
+                      value={customWm.position}
+                      onChange={(e) =>
+                        setCustomWm({ ...customWm, position: e.target.value as WatermarkPosition })
+                      }
+                      className="field-input !bg-[var(--bg-surface)] text-xs"
+                    >
+                      <option value="bottom-right">Kanan Bawah</option>
+                      <option value="bottom-left">Kiri Bawah</option>
+                      <option value="top-right">Kanan Atas</option>
+                      <option value="top-left">Kiri Atas</option>
+                      <option value="center">Tengah</option>
+                      <option value="tile">Diagonal (Tile)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="dest-wm-op" className="mb-1 block text-[11px] text-[var(--fg-secondary)]">
+                      Opasitas ({Math.round(customWm.opacity * 100)}%)
+                    </label>
+                    <input
+                      id="dest-wm-op"
+                      type="range"
+                      min={10}
+                      max={100}
+                      step={5}
+                      value={Math.round(customWm.opacity * 100)}
+                      onChange={(e) =>
+                        setCustomWm({ ...customWm, opacity: Number(e.target.value) / 100 })
+                      }
+                      className="mt-2 w-full accent-[var(--signal-live)]"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
 
           <div className="flex justify-end gap-2 border-t border-[var(--border-hairline)] pt-4">
             <button type="button" onClick={() => setDrawerOpen(false)} className="btn-secondary">

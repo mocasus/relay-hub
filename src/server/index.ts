@@ -47,10 +47,14 @@ export function createApp(opts?: { dbPath?: string; dataDir?: string; startLoops
     worker.start();
     scheduler.start();
 
-    // Auto-resume local Baileys session if the user already scanned QR previously
+    // Auto-resume all local Baileys accounts that have saved credentials
     const settings = repo.getSettings();
-    if (settings.waDriver === 'baileys' && localBaileys.hasSavedAuth(dataDir)) {
-      void localBaileys.connect(dataDir);
+    if (settings.waDriver === 'baileys') {
+      for (const acc of repo.listWaAccounts()) {
+        if (acc.driver === 'baileys' && localBaileys.hasSavedAuth(dataDir, acc.id)) {
+          void localBaileys.connect(dataDir, acc.id);
+        }
+      }
     }
   }
 
@@ -72,6 +76,7 @@ if (isEntryPoint) {
     poller.stop();
     worker.stop();
     scheduler.stop();
+    void localBaileys.disconnectAll(envConfig.dataDir);
     server.close(() => {
       db.close();
       process.exit(0);

@@ -18,6 +18,7 @@ import {
   Moon,
   Palette,
   PlugZap,
+  Plus,
   QrCode,
   RotateCcw,
   Save,
@@ -31,6 +32,7 @@ import type {
   DeliveryRecord,
   DeliveryStatus,
   DiagnosticsResponse,
+  WhatsAppAccountRecord,
   WhatsAppDriver,
   WhatsAppSessionStatus,
 } from '../../../src/shared/types';
@@ -447,6 +449,7 @@ export function QueueTab({
 
 interface SettingsTabProps {
   whatsappStatus: WhatsAppSessionStatus | null;
+  waAccounts: WhatsAppAccountRecord[];
   theme: 'dark' | 'light';
   privacyHidden: boolean;
   autoPrivacy: boolean;
@@ -457,7 +460,7 @@ interface SettingsTabProps {
   onToggleAutoPrivacy: () => void;
   onChangeDensity: (d: 'comfortable' | 'compact') => void;
   onChangeAccent: (a: 'emerald' | 'blue' | 'amber' | 'violet' | 'mono') => void;
-  onOpenQr: () => void;
+  onOpenQr: (accountId?: string) => void;
   onSaved: () => void;
   onNotify: (msg: string, isError?: boolean) => void;
 }
@@ -476,6 +479,7 @@ const ACCENT_CHOICES: Array<{
 
 export function SettingsTab({
   whatsappStatus,
+  waAccounts,
   theme,
   privacyHidden,
   autoPrivacy,
@@ -491,6 +495,9 @@ export function SettingsTab({
   onNotify,
 }: SettingsTabProps) {
   const [form, setForm] = useState<AppSettings | null>(null);
+  const [newWaLabel, setNewWaLabel] = useState('');
+  const [addingWaAcc, setAddingWaAcc] = useState(false);
+  const [busyWaId, setBusyWaId] = useState<string | null>(null);
   const [diag, setDiag] = useState<DiagnosticsResponse | null>(null);
   const [loadingDiag, setLoadingDiag] = useState(false);
   const [rawCookiePaste, setRawCookiePaste] = useState('');
@@ -903,11 +910,150 @@ export function SettingsTab({
                 Hapus Sesi & Scan Ulang
               </button>
             ) : (
-              <button type="button" onClick={onOpenQr} className="btn-secondary !min-h-8 !px-3 !text-xs">
+              <button type="button" onClick={() => onOpenQr('primary')} className="btn-secondary !min-h-8 !px-3 !text-xs">
                 <QrCode className="h-3.5 w-3.5" />
                 Scan QR
               </button>
             )}
+          </div>
+        </div>
+
+        {/* Multi-Account WhatsApp Pool */}
+        <div className="surface-panel space-y-3 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-medium text-[var(--fg-primary)]">
+                Pool Akun WhatsApp ({waAccounts.length || 1} akun)
+              </h3>
+              <p className="text-xs text-[var(--fg-secondary)]">
+                Tautkan beberapa nomor WhatsApp berbeda dan pilih akun pengirimnya di tiap Saluran atau Grup WA.
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <input
+                type="text"
+                maxLength={50}
+                value={newWaLabel}
+                onChange={(e) => setNewWaLabel(e.target.value)}
+                placeholder="Nama akun baru (mis. WA Promo)"
+                aria-label="Nama akun WhatsApp baru"
+                className="field-input !min-h-8 w-44 !px-2.5 text-xs"
+              />
+              <button
+                type="button"
+                disabled={addingWaAcc || !newWaLabel.trim()}
+                onClick={async () => {
+                  if (!newWaLabel.trim()) return;
+                  setAddingWaAcc(true);
+                  try {
+                    const res = await api.createWaAccount({ label: newWaLabel.trim() });
+                    setNewWaLabel('');
+                    onNotify(`Akun "${res.account.label}" ditambahkan. Klik Scan QR untuk menautkan.`);
+                    onSaved();
+                    onOpenQr(res.account.id);
+                  } catch (err) {
+                    onNotify(err instanceof Error ? err.message : String(err), true);
+                  } finally {
+                    setAddingWaAcc(false);
+                  }
+                }}
+                className="btn-primary !min-h-8 shrink-0 !px-2.5 !text-xs"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Tambah WA
+              </button>
+            </div>
+          </div>
+
+          <div className="divide-y divide-[var(--border-hairline)] overflow-hidden rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)]">
+            {waAccounts.map((acc) => {
+              const connected = acc.status === 'CONNECTED';
+              return (
+                <div
+                  key={acc.id}
+                  className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 text-xs"
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span
+                      className={`h-2 w-2 shrink-0 rounded-full ${
+                        connected ? 'live-dot bg-[var(--signal-live)]' : 'bg-[var(--fg-secondary)]'
+                      }`}
+                    />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="font-medium text-[var(--fg-primary)]">{acc.label}</span>
+                        <span className="rounded border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--fg-secondary)]">
+                          {acc.status}
+                        </span>
+                      </div>
+                      {acc.phone && (
+                        <p className="font-mono text-[11px] text-[var(--fg-secondary)]">
+                          <PrivacyValue value={`+${acc.phone}`} hidden={privacyHidden} label={`nomor ${acc.label}`} />
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    {connected ? (
+                      <button
+                        type="button"
+                        disabled={busyWaId === acc.id}
+                        onClick={async () => {
+                          if (!window.confirm(`Putuskan dan hapus sesi "${acc.label}"?`)) return;
+                          setBusyWaId(acc.id);
+                          try {
+                            await api.disconnectWaAccount(acc.id, true);
+                            onNotify(`Sesi "${acc.label}" diputus.`);
+                            onSaved();
+                          } catch (err) {
+                            onNotify(err instanceof Error ? err.message : String(err), true);
+                          } finally {
+                            setBusyWaId(null);
+                          }
+                        }}
+                        className="btn-secondary !min-h-7 !px-2.5 !text-[11px]"
+                      >
+                        <LogOut className="h-3 w-3" />
+                        Putuskan
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => onOpenQr(acc.id)}
+                        className="btn-secondary !min-h-7 !px-2.5 !text-[11px]"
+                      >
+                        <QrCode className="h-3 w-3" />
+                        Scan QR
+                      </button>
+                    )}
+                    {acc.id !== 'primary' && (
+                      <button
+                        type="button"
+                        disabled={busyWaId === acc.id}
+                        onClick={async () => {
+                          if (!window.confirm(`Hapus akun "${acc.label}" dari pool?`)) return;
+                          setBusyWaId(acc.id);
+                          try {
+                            await api.deleteWaAccount(acc.id);
+                            onNotify(`Akun "${acc.label}" dihapus.`);
+                            onSaved();
+                          } catch (err) {
+                            onNotify(err instanceof Error ? err.message : String(err), true);
+                          } finally {
+                            setBusyWaId(null);
+                          }
+                        }}
+                        aria-label={`Hapus akun ${acc.label}`}
+                        className="btn-danger !min-h-7 !px-2"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
 

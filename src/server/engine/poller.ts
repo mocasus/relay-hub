@@ -40,11 +40,11 @@ export class SourcePoller {
   }
 
   async tick(): Promise<void> {
-    if (this.repo.getSettings().relayMode === 'paused') return;
     const sources = this.repo.listSources().filter((s) => s.enabled && s.type !== 'webhook');
     const now = Date.now();
 
     for (const source of sources) {
+      if (this.repo.getWorkspaceRelayMode(source.workspaceId) === 'paused') continue;
       if (this.inFlight.has(source.id)) continue;
 
       const lastMs = source.lastPolledAt ? new Date(source.lastPolledAt).getTime() : 0;
@@ -124,7 +124,8 @@ export class SourcePoller {
           }
         }
 
-        const shouldAutoPublish = settings.relayMode !== 'review' && route.autoPublish;
+        const wsMode = this.repo.getWorkspaceRelayMode(source.workspaceId);
+        const shouldAutoPublish = wsMode !== 'review' && route.autoPublish;
         const quietDelaySec = computeQuietHoursDelaySec(
           route.filters.quietHoursStart,
           route.filters.quietHoursEnd
@@ -286,7 +287,8 @@ export class SourcePoller {
             }
           }
 
-          const shouldAutoPublish = settings.relayMode !== 'review' && route.autoPublish;
+          const wsMode = this.repo.getWorkspaceRelayMode(source.workspaceId);
+        const shouldAutoPublish = wsMode !== 'review' && route.autoPublish;
           const quietDelaySec = options?.forceEnqueueLatest
             ? 0
             : computeQuietHoursDelaySec(route.filters.quietHoursStart, route.filters.quietHoursEnd);

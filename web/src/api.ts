@@ -6,10 +6,13 @@ import type {
   DestinationConfig,
   DestinationRecord,
   DestinationType,
+  DestinationWatermarkMode,
   DiagnosticsResponse,
+  MediaUploadRecord,
   NormalizedPost,
   OverviewResponse,
   PreviewPostItem,
+  RelayMode,
   RouteFilters,
   RouteRecord,
   ScheduledPostRecord,
@@ -17,10 +20,31 @@ import type {
   SourceRecord,
   SourceType,
   WatermarkConfig,
+  WhatsAppAccountRecord,
   WhatsAppChannelInfo,
   WhatsAppDriver,
+  WhatsAppGroupInfo,
   WhatsAppSessionStatus,
+  WorkspaceRecord,
 } from '../../src/shared/types';
+
+const WORKSPACE_STORAGE_KEY = 'relayhub-workspace';
+
+let activeWorkspaceId =
+  typeof window !== 'undefined'
+    ? window.localStorage.getItem(WORKSPACE_STORAGE_KEY) || 'default'
+    : 'default';
+
+export function getActiveWorkspaceId(): string {
+  return activeWorkspaceId || 'default';
+}
+
+export function setActiveWorkspaceId(id: string): void {
+  activeWorkspaceId = id.trim() || 'default';
+  if (typeof window !== 'undefined') {
+    window.localStorage.setItem(WORKSPACE_STORAGE_KEY, activeWorkspaceId);
+  }
+}
 
 async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
   let res: Response | null = null;
@@ -29,7 +53,11 @@ async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
       res = await fetch(path, {
-        headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Workspace-Id': getActiveWorkspaceId(),
+          ...(init?.headers ?? {}),
+        },
         signal: init?.signal ?? AbortSignal.timeout(30_000),
         ...init,
       });
@@ -68,6 +96,89 @@ export const api = {
       '/api/github/stats'
     ),
 
+  // Workspaces
+  listWorkspaces: () => apiRequest<{ workspaces: WorkspaceRecord[] }>('/api/workspaces'),
+  createWorkspace: (name: string) =>
+    apiRequest<{ workspace: WorkspaceRecord }>('/api/workspaces', {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    }),
+  updateWorkspace: (
+    id: string,
+    patch: Partial<{ name: string; relayMode: RelayMode; watermark: Partial<WatermarkConfig> }>
+  ) =>
+    apiRequest<{ workspace: WorkspaceRecord }>(`/api/workspaces/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  deleteWorkspace: (id: string) =>
+    apiRequest<{ deleted: boolean }>(`/api/workspaces/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
+  // Multi-Account WhatsApp Pool
+  listWaAccounts: () => apiRequest<{ accounts: WhatsAppAccountRecord[] }>('/api/wa-accounts'),
+  createWaAccount: (payload: { label: string; driver?: WhatsAppDriver; wahaSession?: string }) =>
+    apiRequest<{ account: WhatsAppAccountRecord }>('/api/wa-accounts', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteWaAccount: (accountId: string) =>
+    apiRequest<{ deleted: boolean }>(`/api/wa-accounts/${encodeURIComponent(accountId)}`, {
+      method: 'DELETE',
+    }),
+  connectWaAccount: (accountId = 'primary') =>
+    apiRequest<WhatsAppSessionStatus>(
+      `/api/wa-accounts/${encodeURIComponent(accountId)}/connect`,
+      { method: 'POST' }
+    ),
+  disconnectWaAccount: (accountId = 'primary', wipeAuth = false) =>
+    apiRequest<WhatsAppSessionStatus>(
+      `/api/wa-accounts/${encodeURIComponent(accountId)}/disconnect`,
+      { method: 'POST', body: JSON.stringify({ wipeAuth }) }
+    ),
+  getWaAccountQr: (accountId = 'primary') =>
+    apiRequest<{ qrDataUrl: string | null }>(
+      `/api/wa-accounts/${encodeURIComponent(accountId)}/qr`
+    ),
+  listWaAccountChannels: (accountId = 'primary') =>
+    apiRequest<{ channels: WhatsAppChannelInfo[] }>(
+      `/api/wa-accounts/${encodeURIComponent(accountId)}/channels`
+    ),
+  listWaAccountGroups: (accountId = 'primary') =>
+    apiRequest<{ groups: WhatsAppGroupInfo[] }>(
+      `/api/wa-accounts/${encodeURIComponent(accountId)}/groups`
+    ),
+
+  // Local Media & Logo Library
+  listUploads: (kind?: 'media' | 'logo') =>
+    apiRequest<{ uploads: MediaUploadRecord[] }>(
+      `/api/uploads${kind ? `?kind=${encodeURIComponent(kind)}` : ''}`
+    ),
+  uploadFile: async (file: File, kind: 'media' | 'logo' = 'media'): Promise<{ upload: MediaUploadRecord }> => {
+    const res = await fetch(
+      `/api/uploads?kind=${encodeURIComponent(kind)}&filename=${encodeURIComponent(file.name)}`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': file.type || 'application/octet-stream',
+          'X-Workspace-Id': getActiveWorkspaceId(),
+        },
+        body: file,
+        signal: AbortSignal.timeout(60_000),
+      }
+    );
+    const data = (await res.json().catch(() => ({}))) as { upload?: MediaUploadRecord; error?: string };
+    if (!res.ok || !data.upload) {
+      throw new Error(data.error || `Upload gagal (${res.status})`);
+    }
+    return { upload: data.upload };
+  },
+  deleteUpload: (id: string) =>
+    apiRequest<{ deleted: boolean }>(`/api/uploads/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
   listBroadcasts: () => apiRequest<{ broadcasts: ScheduledPostRecord[] }>('/api/broadcasts'),
   createBroadcast: (payload: {
     title?: string;
@@ -99,24 +210,41 @@ export const api = {
   deleteBroadcast: (id: string) =>
     apiRequest<{ deleted: boolean }>(`/api/broadcasts/${id}`, { method: 'DELETE' }),
 
-  getWhatsAppStatus: () => apiRequest<WhatsAppSessionStatus>('/api/whatsapp/status'),
-  connectWhatsApp: () => apiRequest<WhatsAppSessionStatus>('/api/whatsapp/connect', { method: 'POST' }),
-  disconnectWhatsApp: (wipeAuth = false) =>
-    apiRequest<WhatsAppSessionStatus>('/api/whatsapp/disconnect', {
-      method: 'POST',
-      body: JSON.stringify({ wipeAuth }),
-    }),
+  getWhatsAppStatus: (accountId = 'primary') =>
+    apiRequest<WhatsAppSessionStatus>(
+      `/api/whatsapp/status?accountId=${encodeURIComponent(accountId)}`
+    ),
+  connectWhatsApp: (accountId = 'primary') =>
+    apiRequest<WhatsAppSessionStatus>(
+      `/api/whatsapp/connect?accountId=${encodeURIComponent(accountId)}`,
+      { method: 'POST' }
+    ),
+  disconnectWhatsApp: (wipeAuth = false, accountId = 'primary') =>
+    apiRequest<WhatsAppSessionStatus>(
+      `/api/whatsapp/disconnect?accountId=${encodeURIComponent(accountId)}`,
+      { method: 'POST', body: JSON.stringify({ wipeAuth }) }
+    ),
   switchWhatsAppDriver: (driver: WhatsAppDriver) =>
-    apiRequest<{ settings: AppSettings; whatsapp: WhatsAppSessionStatus }>('/api/whatsapp/switch-driver', {
-      method: 'POST',
-      body: JSON.stringify({ driver }),
-    }),
-  getWhatsAppQr: () => apiRequest<{ qrDataUrl: string | null }>('/api/whatsapp/qr'),
-  listWhatsAppChannels: () => apiRequest<{ channels: WhatsAppChannelInfo[] }>('/api/whatsapp/channels'),
-  resolveWhatsAppChannel: (ref: string) =>
+    apiRequest<{ settings: AppSettings; whatsapp: WhatsAppSessionStatus }>(
+      '/api/whatsapp/switch-driver',
+      { method: 'POST', body: JSON.stringify({ driver }) }
+    ),
+  getWhatsAppQr: (accountId = 'primary') =>
+    apiRequest<{ qrDataUrl: string | null }>(
+      `/api/whatsapp/qr?accountId=${encodeURIComponent(accountId)}`
+    ),
+  listWhatsAppChannels: (accountId = 'primary') =>
+    apiRequest<{ channels: WhatsAppChannelInfo[] }>(
+      `/api/whatsapp/channels?accountId=${encodeURIComponent(accountId)}`
+    ),
+  listWhatsAppGroups: (accountId = 'primary') =>
+    apiRequest<{ groups: WhatsAppGroupInfo[] }>(
+      `/api/whatsapp/groups?accountId=${encodeURIComponent(accountId)}`
+    ),
+  resolveWhatsAppChannel: (ref: string, accountId = 'primary') =>
     apiRequest<{ channel: WhatsAppChannelInfo }>('/api/whatsapp/resolve-channel', {
       method: 'POST',
-      body: JSON.stringify({ ref }),
+      body: JSON.stringify({ ref, accountId }),
     }),
 
   listSources: () => apiRequest<{ sources: SourceRecord[] }>('/api/sources'),
@@ -165,14 +293,28 @@ export const api = {
     ),
 
   listDestinations: () => apiRequest<{ destinations: DestinationRecord[] }>('/api/destinations'),
-  createDestination: (payload: { type: DestinationType; name: string; config: DestinationConfig }) =>
+  createDestination: (payload: {
+    type: DestinationType;
+    name: string;
+    config: DestinationConfig;
+    waAccountId?: string;
+    watermarkMode?: DestinationWatermarkMode;
+    watermarkConfig?: Partial<WatermarkConfig> | null;
+  }) =>
     apiRequest<{ destination: DestinationRecord }>('/api/destinations', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
   updateDestination: (
     id: string,
-    patch: Partial<{ name: string; config: DestinationConfig; enabled: boolean }>
+    patch: Partial<{
+      name: string;
+      config: DestinationConfig;
+      waAccountId: string;
+      watermarkMode: DestinationWatermarkMode;
+      watermarkConfig: Partial<WatermarkConfig> | null;
+      enabled: boolean;
+    }>
   ) =>
     apiRequest<{ destination: DestinationRecord }>(`/api/destinations/${id}`, {
       method: 'PATCH',

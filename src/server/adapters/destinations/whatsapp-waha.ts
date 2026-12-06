@@ -225,11 +225,17 @@ export class WahaClient {
         session: this.session,
         chatId,
         caption: payload.text,
-        file: {
-          mimetype: primary.mimeType || 'video/mp4',
-          filename: primary.filename || 'video.mp4',
-          url: primary.url,
-        },
+        file: primary.buffer
+          ? {
+              mimetype: primary.mimeType || 'video/mp4',
+              filename: primary.filename || 'video.mp4',
+              data: primary.buffer.toString('base64'),
+            }
+          : {
+              mimetype: primary.mimeType || 'video/mp4',
+              filename: primary.filename || 'video.mp4',
+              url: primary.url,
+            },
       });
       return { externalMessageId: extractMessageId(res) };
     }

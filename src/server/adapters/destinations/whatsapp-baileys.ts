@@ -11,13 +11,16 @@ import makeWASocket, {
 } from '@whiskeysockets/baileys';
 import QRCode from 'qrcode';
 import pino from 'pino';
-import type { WhatsAppChannelInfo, WhatsAppSessionStatus } from '../../../shared/types.js';
+import type {
+  WhatsAppChannelInfo,
+  WhatsAppGroupInfo,
+  WhatsAppSessionStatus,
+} from '../../../shared/types.js';
 import type { PublishPayload } from './types.js';
 import { hubEvents } from '../../engine/events.js';
 import { logger } from '../../logger.js';
 
 const MEX_QUERY_SUBSCRIBED_NEWSLETTERS = '6388546374527196';
-// PlatformType.CHROME preserves custom `os` inside "Google Chrome (Relayhub mocasus)" even on WhatsApp Business
 const DEVICE_BROWSER: [string, string, string] = ['Relayhub mocasus', 'Chrome', '122.0.0'];
 
 interface RawMexNewsletter {
@@ -66,7 +69,11 @@ function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promi
 
 function parseChannelRef(rawRef: string): { kind: 'jid' | 'invite'; value: string } {
   const trimmed = rawRef.trim();
-  if (trimmed.endsWith('@newsletter') || trimmed.endsWith('@g.us') || trimmed.endsWith('@s.whatsapp.net')) {
+  if (
+    trimmed.endsWith('@newsletter') ||
+    trimmed.endsWith('@g.us') ||
+    trimmed.endsWith('@s.whatsapp.net')
+  ) {
     return { kind: 'jid', value: trimmed };
   }
   if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
@@ -77,7 +84,14 @@ function parseChannelRef(rawRef: string): { kind: 'jid' | 'invite'; value: strin
   return { kind: 'invite', value: trimmed };
 }
 
-class LocalBaileysManager {
+function resolveAuthDir(dataDir: string, accountId: string): string {
+  const safeId = accountId.replace(/[^a-zA-Z0-9_-]/g, '') || 'primary';
+  return safeId === 'primary'
+    ? path.join(dataDir, 'baileys-auth')
+    : path.join(dataDir, `baileys-auth-${safeId}`);
+}
+
+export class BaileysSessionManager {
   private sock: WASocket | null = null;
   private status: WhatsAppSessionStatus['status'] = 'DISCONNECTED';
   private detail = 'Siap dihubungkan (mode lokal tanpa Docker). Klik Scan QR untuk mulai.';
@@ -87,8 +101,10 @@ class LocalBaileysManager {
   private manualDisconnect = false;
   private reconnectTimer: NodeJS.Timeout | null = null;
 
+  constructor(public readonly accountId: string = 'primary') {}
+
   hasSavedAuth(dataDir: string): boolean {
-    return fs.existsSync(path.join(dataDir, 'baileys-auth', 'creds.json'));
+    return fs.existsSync(path.join(resolveAuthDir(dataDir, this.accountId), 'creds.json'));
   }
 
   getStatus(): WhatsAppSessionStatus {
@@ -110,103 +126,104 @@ class LocalBaileysManager {
     this.connecting = true;
     this.status = 'CONNECTING';
     this.detail = 'Membuat koneksi WhatsApp Web lokal...';
-    hubEvents.publish('whatsapp.updated', { status: this.status });
+    hubEvents.publish('whatsapp.updated', { accountId: this.accountId, status: this.status });
 
-    const authDir = path.join(dataDir, 'baileys-auth');
+    const authDir = resolveAuthDir(dataDir, this.accountId);
     fs.mkdirSync(authDir, { recursive: true });
 
     try {
       const { state, saveCreds } = await useMultiFileAuthState(authDir);
-      // Prefer live WhatsApp Web version; GitHub baileys-version.json can 404 and cause WA 405 rejections
-      let version: [number, number, number];
+      let version: [number, number, number] = [2, 3000, 1027934701];
       try {
-        const waWeb = await fetchLatestWaWebVersion({});
-        version = waWeb.version;
+        const waWeb = await withTimeout(fetchLatestWaWebVersion({}), 6_000, 'WA Web version timeout');
+        if (waWeb.isLatest && waWeb.version) {
+          version = waWeb.version;
+        } else {
+          const fallback = await withTimeout(fetchLatestBaileysVersion(), 5_000, 'Baileys version timeout');
+          version = fallback.version;
+        }
       } catch {
-        const fallback = await fetchLatestBaileysVersion();
-        version = fallback.version;
+        // Keep known working fallback protocol version
       }
 
       const sock = makeWASocket({
         version,
         auth: state,
-        printQRInTerminal: false,
         logger: pino({ level: 'silent' }),
         browser: DEVICE_BROWSER,
+        printQRInTerminal: false,
         markOnlineOnConnect: false,
         syncFullHistory: false,
-        shouldSyncHistoryMessage: () => false,
-        // RelayHub only publishes to WhatsApp Channels; skip noisy personal/group session decrypts
-        shouldIgnoreJid: (jid) => Boolean(jid && !jid.endsWith('@newsletter')),
       });
 
       this.sock = sock;
-      sock.ev.on('creds.update', saveCreds);
 
-      sock.ev.on('connection.update', async (update) => {
+      sock.ev.on('creds.update', () => {
+        void saveCreds();
+      });
+
+      sock.ev.on('connection.update', (update) => {
         const { connection, lastDisconnect, qr } = update;
 
         if (qr) {
           this.status = 'SCAN_QR';
-          this.detail = 'Scan QR Code menggunakan WhatsApp di HP kamu';
-          this.latestQrDataUrl = await QRCode.toDataURL(qr, { margin: 2, width: 280 });
-          hubEvents.publish('whatsapp.updated', { status: 'SCAN_QR' });
+          this.detail = 'Scan QR menggunakan WhatsApp di HP kamu (Perangkat Tertaut).';
+          void QRCode.toDataURL(qr, { margin: 2, width: 280 })
+            .then((url) => {
+              this.latestQrDataUrl = url;
+              hubEvents.publish('whatsapp.updated', { accountId: this.accountId, status: 'SCAN_QR' });
+            })
+            .catch(() => {});
         }
 
         if (connection === 'open') {
+          this.connecting = false;
           this.status = 'CONNECTED';
           this.latestQrDataUrl = null;
-          this.phone = sock.user?.id?.split(':')[0];
-          this.detail = `Terhubung sebagai ${sock.user?.name || this.phone || 'WhatsApp'} (Mode Lokal)`;
-          this.connecting = false;
-          hubEvents.publish('whatsapp.updated', { status: 'CONNECTED', phone: this.phone });
+          this.phone = sock.user?.id?.split(':')[0] ?? sock.user?.id;
+          this.detail = 'Terhubung langsung via Baileys lokal.';
+          logger.info({ accountId: this.accountId, phone: this.phone }, 'Local Baileys WhatsApp connected');
+          hubEvents.publish('whatsapp.updated', {
+            accountId: this.accountId,
+            status: 'CONNECTED',
+            phone: this.phone,
+          });
         }
 
         if (connection === 'close') {
           this.connecting = false;
+          this.sock = null;
+          const errObj = lastDisconnect?.error as { output?: { statusCode?: number }; message?: string } | undefined;
+          const statusCode = errObj?.output?.statusCode;
+          const loggedOut = statusCode === DisconnectReason.loggedOut;
+
           if (this.manualDisconnect) {
             this.status = 'DISCONNECTED';
             this.latestQrDataUrl = null;
-            this.phone = undefined;
             this.detail = 'Sesi WhatsApp diputus.';
-            this.sock = null;
-            hubEvents.publish('whatsapp.updated', { status: 'DISCONNECTED' });
-            return;
-          }
-
-          const statusCode = (lastDisconnect?.error as { output?: { statusCode?: number } })?.output
-            ?.statusCode;
-          const errMsg = lastDisconnect?.error instanceof Error ? lastDisconnect.error.message : '';
-          logger.warn({ statusCode, errMsg }, 'Baileys socket closed');
-          const loggedOut = statusCode === DisconnectReason.loggedOut;
-
-          if (loggedOut) {
+          } else if (loggedOut) {
             this.status = 'DISCONNECTED';
-            this.phone = undefined;
             this.latestQrDataUrl = null;
-            this.detail = 'Sesi logout dari HP. Klik Hubungkan / Scan QR untuk tautkan ulang.';
-            this.sock = null;
+            this.phone = undefined;
+            this.detail = 'Sesi WhatsApp logout dari HP. Klik Scan QR untuk menautkan ulang.';
             fs.rmSync(authDir, { recursive: true, force: true });
-            hubEvents.publish('whatsapp.updated', { status: 'DISCONNECTED' });
           } else {
             this.status = 'CONNECTING';
-            this.detail = statusCode
-              ? `Koneksi terputus (kode ${statusCode}), menyambung ulang...`
-              : 'Koneksi terputus sementara, menyambung ulang...';
-            hubEvents.publish('whatsapp.updated', { status: 'CONNECTING' });
+            this.detail = `Koneksi terputus (kode ${statusCode ?? 'unknown'}), menyambung ulang...`;
             if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
             this.reconnectTimer = setTimeout(() => {
               void this.connect(dataDir);
-            }, 4000);
+            }, 3_500);
           }
+
+          hubEvents.publish('whatsapp.updated', { accountId: this.accountId, status: this.status });
         }
       });
     } catch (error) {
       this.connecting = false;
       this.status = 'ERROR';
       this.detail = error instanceof Error ? error.message : String(error);
-      logger.error({ err: error }, 'Baileys local connection failed');
-      hubEvents.publish('whatsapp.updated', { status: 'ERROR' });
+      hubEvents.publish('whatsapp.updated', { accountId: this.accountId, status: 'ERROR' });
     }
   }
 
@@ -216,86 +233,95 @@ class LocalBaileysManager {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
-    try {
-      if (wipeAuth && this.sock) {
-        await this.sock.logout().catch(() => {});
-      } else {
-        this.sock?.end(undefined);
-      }
-    } catch {
-      // Ignore socket close error during manual disconnect
-    }
+
+    const sock = this.sock;
     this.sock = null;
     this.connecting = false;
+    this.latestQrDataUrl = null;
     this.status = 'DISCONNECTED';
     this.phone = undefined;
-    this.latestQrDataUrl = null;
-    this.detail = wipeAuth
-      ? 'Sesi dihapus. Klik Scan QR untuk menautkan nomor baru.'
-      : 'Sesi diputus sementara.';
-    if (wipeAuth) {
-      fs.rmSync(path.join(dataDir, 'baileys-auth'), { recursive: true, force: true });
+    this.detail = wipeAuth ? 'Sesi WhatsApp dihapus.' : 'Sesi WhatsApp diputus.';
+
+    if (sock) {
+      try {
+        if (wipeAuth) {
+          await sock.logout().catch(() => {});
+        }
+        sock.end(undefined);
+      } catch {
+        // Ignore shutdown errors
+      }
     }
-    hubEvents.publish('whatsapp.updated', { status: 'DISCONNECTED' });
+
+    if (wipeAuth) {
+      fs.rmSync(resolveAuthDir(dataDir, this.accountId), { recursive: true, force: true });
+    }
+
+    hubEvents.publish('whatsapp.updated', { accountId: this.accountId, status: 'DISCONNECTED' });
   }
 
   async resolveChannel(rawRef: string): Promise<WhatsAppChannelInfo> {
     if (!this.sock || this.status !== 'CONNECTED') {
-      throw new Error('Hubungkan WhatsApp (Scan QR) terlebih dahulu sebelum mengecek link saluran.');
+      throw new Error('WhatsApp lokal belum terhubung. Klik "Hubungkan / Scan QR" dulu.');
     }
 
     const parsed = parseChannelRef(rawRef);
-    const meta = (await withTimeout(
+    const meta = await withTimeout(
       this.sock.newsletterMetadata(parsed.kind, parsed.value),
       15_000,
-      'Permintaan cek saluran WhatsApp timeout. Pastikan koneksi internet & sesi WA stabil.'
-    )) as unknown as RawMexNewsletter | null;
-    const mapped = meta ? mapRawNewsletter(meta) : null;
-    if (!mapped) {
-      throw new Error(`Saluran WhatsApp tidak ditemukan untuk "${rawRef}".`);
+      'Timeout saat memeriksa saluran WhatsApp (>15 detik). Coba lagi.'
+    );
+    if (!meta?.id) {
+      throw new Error(`Saluran WhatsApp tidak ditemukan untuk: ${rawRef}`);
     }
 
+    const metaAny = meta as unknown as {
+      id: string;
+      name?: string;
+      subscribers?: number;
+      viewer_metadata?: { role?: string };
+    };
+
     return {
-      ...mapped,
-      role: mapped.role || 'ADMIN/OWNER',
+      id: metaAny.id,
+      name: metaAny.name || metaAny.id,
+      role: metaAny.viewer_metadata?.role?.toUpperCase(),
+      subscribersCount: metaAny.subscribers,
     };
   }
 
   async listOwnedChannels(): Promise<WhatsAppChannelInfo[]> {
     if (!this.sock || this.status !== 'CONNECTED') {
-      throw new Error('WhatsApp lokal belum terhubung. Hubungkan lewat Scan QR terlebih dahulu.');
+      throw new Error('WhatsApp lokal belum terhubung. Scan QR terlebih dahulu.');
     }
 
-    const result = await withTimeout(
+    const resultNode = await withTimeout(
       this.sock.query({
         tag: 'iq',
         attrs: {
           id: this.sock.generateMessageTag(),
           type: 'get',
-          to: S_WHATSAPP_NET,
           xmlns: 'w:mex',
+          to: S_WHATSAPP_NET,
         },
         content: [
           {
             tag: 'query',
             attrs: { query_id: MEX_QUERY_SUBSCRIBED_NEWSLETTERS },
-            content: Buffer.from(JSON.stringify({ variables: {} }), 'utf-8'),
+            content: Buffer.from(JSON.stringify({ variables: {} }), 'utf8'),
           },
         ],
       }),
       15_000,
-      'Pemindaian daftar Saluran WA timeout. Coba klik Pindai Saluran WA lagi.'
+      'WhatsApp lambat merespons daftar saluran (>15 detik). Kamu bisa tempel link saluran manual di "Tambah Tujuan".'
     );
 
-    const resultNode = getBinaryNodeChild(result, 'result');
-    if (!resultNode?.content) {
-      return [];
-    }
+    const resChild = getBinaryNodeChild(resultNode, 'result');
+    const rawContent = resChild?.content;
+    if (!rawContent) return [];
 
-    const rawText = Buffer.isBuffer(resultNode.content)
-      ? resultNode.content.toString('utf-8')
-      : String(resultNode.content);
-    const parsed = JSON.parse(rawText) as {
+    const text = Buffer.isBuffer(rawContent) ? rawContent.toString('utf8') : String(rawContent);
+    const parsed = JSON.parse(text) as {
       data?: { xwa2_newsletter_subscribed?: RawMexNewsletter[] };
       errors?: Array<{ message?: string }>;
     };
@@ -323,12 +349,35 @@ class LocalBaileysManager {
     return managed;
   }
 
-  async publish(channelRef: string, payload: PublishPayload): Promise<{ externalMessageId: string }> {
+  async listJoinedGroups(): Promise<WhatsAppGroupInfo[]> {
     if (!this.sock || this.status !== 'CONNECTED') {
-      throw new Error('WhatsApp lokal belum terhubung. Klik "Hubungkan / Scan QR" di Dashboard.');
+      throw new Error('WhatsApp lokal belum terhubung. Scan QR terlebih dahulu.');
     }
 
-    let jid = channelRef.trim();
+    const groupsMap = await withTimeout(
+      this.sock.groupFetchAllParticipating(),
+      15_000,
+      'Timeout saat memuat daftar Grup WhatsApp (>15 detik). Coba lagi.'
+    );
+
+    return Object.values(groupsMap)
+      .filter((g) => Boolean(g?.id))
+      .map((g) => ({
+        id: g.id,
+        name: g.subject || g.id,
+        participantsCount: Array.isArray(g.participants) ? g.participants.length : undefined,
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'id'));
+  }
+
+  async publish(targetRef: string, payload: PublishPayload): Promise<{ externalMessageId: string }> {
+    if (!this.sock || this.status !== 'CONNECTED') {
+      throw new Error(
+        `Akun WhatsApp "${this.accountId}" belum terhubung. Klik "Hubungkan / Scan QR" di Dashboard.`
+      );
+    }
+
+    let jid = targetRef.trim();
     if (!jid.endsWith('@newsletter') && !jid.endsWith('@g.us') && !jid.endsWith('@s.whatsapp.net')) {
       const resolved = await this.resolveChannel(jid);
       jid = resolved.id;
@@ -339,10 +388,11 @@ class LocalBaileysManager {
 
     try {
       if (videos.length > 0) {
+        const primary = videos[0];
         const res = await this.sock.sendMessage(jid, {
-          video: { url: videos[0].url },
+          video: primary.buffer ? primary.buffer : { url: primary.url },
           caption: payload.text,
-          mimetype: videos[0].mimeType || 'video/mp4',
+          mimetype: primary.mimeType || 'video/mp4',
         });
         return { externalMessageId: res?.key?.id || `baileys-${Date.now()}` };
       }
@@ -357,7 +407,7 @@ class LocalBaileysManager {
         return { externalMessageId: res?.key?.id || `baileys-${Date.now()}` };
       }
     } catch (mediaErr) {
-      logger.warn({ err: mediaErr, jid }, 'Baileys media upload failed, falling back to text post');
+      logger.warn({ err: mediaErr, jid, accountId: this.accountId }, 'Baileys media upload failed, falling back to text post');
       const fallbackText = payload.sourceUrl
         ? `${payload.text}\n\n${payload.sourceUrl}`.trim()
         : payload.text;
@@ -370,4 +420,58 @@ class LocalBaileysManager {
   }
 }
 
-export const localBaileys = new LocalBaileysManager();
+class LocalBaileysPool {
+  private readonly sessions = new Map<string, BaileysSessionManager>();
+
+  getSession(accountId = 'primary'): BaileysSessionManager {
+    const key = accountId.trim() || 'primary';
+    let session = this.sessions.get(key);
+    if (!session) {
+      session = new BaileysSessionManager(key);
+      this.sessions.set(key, session);
+    }
+    return session;
+  }
+
+  hasSavedAuth(dataDir: string, accountId = 'primary'): boolean {
+    return this.getSession(accountId).hasSavedAuth(dataDir);
+  }
+
+  getStatus(accountId = 'primary'): WhatsAppSessionStatus {
+    return this.getSession(accountId).getStatus();
+  }
+
+  getQrDataUrl(accountId = 'primary'): string | null {
+    return this.getSession(accountId).getQrDataUrl();
+  }
+
+  connect(dataDir: string, accountId = 'primary'): Promise<void> {
+    return this.getSession(accountId).connect(dataDir);
+  }
+
+  disconnect(dataDir: string, wipeAuth = false, accountId = 'primary'): Promise<void> {
+    return this.getSession(accountId).disconnect(dataDir, wipeAuth);
+  }
+
+  resolveChannel(rawRef: string, accountId = 'primary'): Promise<WhatsAppChannelInfo> {
+    return this.getSession(accountId).resolveChannel(rawRef);
+  }
+
+  listOwnedChannels(accountId = 'primary'): Promise<WhatsAppChannelInfo[]> {
+    return this.getSession(accountId).listOwnedChannels();
+  }
+
+  listJoinedGroups(accountId = 'primary'): Promise<WhatsAppGroupInfo[]> {
+    return this.getSession(accountId).listJoinedGroups();
+  }
+
+  publish(channelRef: string, payload: PublishPayload, accountId = 'primary'): Promise<{ externalMessageId: string }> {
+    return this.getSession(accountId).publish(channelRef, payload);
+  }
+
+  async disconnectAll(dataDir: string): Promise<void> {
+    await Promise.all(Array.from(this.sessions.values()).map((s) => s.disconnect(dataDir, false)));
+  }
+}
+
+export const localBaileys = new LocalBaileysPool();

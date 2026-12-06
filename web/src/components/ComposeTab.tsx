@@ -17,9 +17,15 @@ import {
   Send,
   Strikethrough,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
-import type { DestinationRecord, DestinationType, ScheduledPostRecord } from '../../../src/shared/types';
+import type {
+  DestinationRecord,
+  DestinationType,
+  MediaUploadRecord,
+  ScheduledPostRecord,
+} from '../../../src/shared/types';
 import { api, formatRelativeTime, formatTime } from '../api';
 import { PlatformIcon } from './PlatformIcon';
 import { RefreshButton } from './RefreshButton';
@@ -117,7 +123,51 @@ export function ComposeTab({ destinations, onReloadAll, onNotify }: ComposeTabPr
   const [busyId, setBusyId] = useState<string | null>(null);
   const [customTemplates, setCustomTemplates] = useState<ComposeTemplate[]>(() => loadCustomTemplates());
   const [activeTemplateId, setActiveTemplateId] = useState<string | null>(null);
+  const [uploads, setUploads] = useState<MediaUploadRecord[]>([]);
+  const [uploadingMedia, setUploadingMedia] = useState(false);
+  const [dragActive, setDragActive] = useState(false);
+  const [showLibrary, setShowLibrary] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const mediaFileRef = useRef<HTMLInputElement | null>(null);
+
+  const loadUploads = useCallback(async () => {
+    try {
+      const res = await api.listUploads('media');
+      setUploads(res.uploads);
+    } catch {
+      // Non-critical
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadUploads();
+  }, [loadUploads]);
+
+  async function handleUploadMediaFile(file: File) {
+    setUploadingMedia(true);
+    try {
+      const { upload } = await api.uploadFile(file, 'media');
+      setMediaUrl(upload.url);
+      setMediaType(upload.mimeType.startsWith('video/') ? 'video' : 'image');
+      await loadUploads();
+      onNotify(`File "${upload.originalName}" berhasil diunggah dan dilampirkan.`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setUploadingMedia(false);
+    }
+  }
+
+  async function handleDeleteUpload(item: MediaUploadRecord) {
+    try {
+      await api.deleteUpload(item.id);
+      if (mediaUrl === item.url) setMediaUrl('');
+      await loadUploads();
+      onNotify('File dihapus dari pustaka media.');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    }
+  }
 
   const loadBroadcasts = useCallback(async () => {
     setLoading(true);
@@ -568,54 +618,168 @@ export function ComposeTab({ destinations, onReloadAll, onNotify }: ComposeTabPr
             />
           </div>
 
-          {/* Media URL + Segmented Type */}
-          <div className="grid gap-3 sm:grid-cols-12">
-            <div className="sm:col-span-8">
-              <label htmlFor="compose-media" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
-                URL Media Lampiran (Opsional)
-              </label>
-              <div className="relative">
-                <input
-                  id="compose-media"
-                  type="url"
-                  value={mediaUrl}
-                  onChange={(e) => setMediaUrl(e.target.value)}
-                  placeholder="https://example.com/banner.jpg"
-                  className="field-input !pr-8 font-mono text-xs"
-                />
-                {mediaUrl && (
+          {/* Drag-and-Drop Local Upload + Media URL + Library */}
+          <div className="space-y-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-[var(--fg-primary)]">
+                Lampiran Media (Opsional)
+              </span>
+              <div className="flex items-center gap-2">
+                {uploads.length > 0 && (
                   <button
                     type="button"
-                    onClick={() => setMediaUrl('')}
-                    aria-label="Hapus URL media"
-                    className="absolute top-1/2 right-2.5 -translate-y-1/2 text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]"
+                    onClick={() => setShowLibrary((v) => !v)}
+                    className="font-mono text-[11px] text-[var(--fg-secondary)] hover:text-[var(--fg-primary)] hover:underline"
                   >
-                    <X className="h-3.5 w-3.5" />
+                    {showLibrary ? 'Tutup Pustaka' : `Pustaka Media (${uploads.length})`}
                   </button>
                 )}
+                <input
+                  ref={mediaFileRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = '';
+                    if (f) void handleUploadMediaFile(f);
+                  }}
+                  className="hidden"
+                  aria-label="Unggah foto atau video lokal"
+                />
+                <button
+                  type="button"
+                  disabled={uploadingMedia}
+                  onClick={() => mediaFileRef.current?.click()}
+                  className="btn-secondary !min-h-7 !px-2.5 !text-[11px]"
+                >
+                  <Upload className="h-3 w-3" />
+                  {uploadingMedia ? 'Mengunggah...' : 'Upload Lokal'}
+                </button>
               </div>
             </div>
-            <div className="sm:col-span-4">
-              <span className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">Jenis Media</span>
-              <div className="segmented-track w-full">
-                <button
-                  type="button"
-                  data-active={mediaType === 'image'}
-                  onClick={() => setMediaType('image')}
-                  className="segmented-item flex-1 justify-center !min-h-[30px] !text-xs"
-                >
-                  <ImageIcon className="h-3.5 w-3.5" />
-                  Foto
-                </button>
-                <button
-                  type="button"
-                  data-active={mediaType === 'video'}
-                  onClick={() => setMediaType('video')}
-                  className="segmented-item flex-1 justify-center !min-h-[30px] !text-xs"
-                >
-                  <Film className="h-3.5 w-3.5" />
-                  Video
-                </button>
+
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragActive(true);
+              }}
+              onDragLeave={() => setDragActive(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDragActive(false);
+                const f = e.dataTransfer.files?.[0];
+                if (f) void handleUploadMediaFile(f);
+              }}
+              className={`rounded-lg border border-dashed px-3 py-2.5 text-center text-xs transition-colors ${
+                dragActive
+                  ? 'border-[var(--signal-live)] bg-[var(--signal-live-bg)] text-[var(--signal-live)]'
+                  : 'border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--fg-secondary)]'
+              }`}
+            >
+              {uploadingMedia
+                ? 'Mengunggah file lokal ke server RelayHub...'
+                : 'Drag & drop foto (JPG/PNG/WebP, maks 15 MB) atau video MP4 (maks 50 MB) ke sini, atau tempel URL di bawah.'}
+            </div>
+
+            {showLibrary && uploads.length > 0 && (
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                {uploads.map((u) => {
+                  const isVid = u.mimeType.startsWith('video/');
+                  const selected = mediaUrl === u.url;
+                  return (
+                    <div
+                      key={u.id}
+                      className={`group relative overflow-hidden rounded-lg border transition-colors ${
+                        selected
+                          ? 'border-[var(--fg-primary)] bg-[var(--bg-active)]'
+                          : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)]'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMediaUrl(u.url);
+                          setMediaType(isVid ? 'video' : 'image');
+                        }}
+                        className="block w-full text-left"
+                      >
+                        {isVid ? (
+                          <div className="flex aspect-video items-center justify-center bg-[var(--bg-elevated)] text-[var(--fg-secondary)]">
+                            <Film className="h-5 w-5" />
+                          </div>
+                        ) : (
+                          <img
+                            src={u.url}
+                            alt={u.originalName}
+                            className="aspect-video w-full object-cover"
+                          />
+                        )}
+                        <p className="truncate px-2 py-1 font-mono text-[10px] text-[var(--fg-primary)]">
+                          {u.originalName}
+                        </p>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteUpload(u)}
+                        aria-label={`Hapus ${u.originalName}`}
+                        className="absolute top-1 right-1 rounded bg-black/70 p-1 text-white/80 hover:text-[var(--signal-err)]"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="grid gap-3 sm:grid-cols-12">
+              <div className="sm:col-span-8">
+                <label htmlFor="compose-media" className="mb-1 block text-[11px] text-[var(--fg-secondary)]">
+                  URL Media / File Terunggah
+                </label>
+                <div className="relative">
+                  <input
+                    id="compose-media"
+                    type="text"
+                    value={mediaUrl}
+                    onChange={(e) => setMediaUrl(e.target.value)}
+                    placeholder="https://example.com/banner.jpg atau upload di atas"
+                    className="field-input !bg-[var(--bg-surface)] !pr-8 font-mono text-xs"
+                  />
+                  {mediaUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setMediaUrl('')}
+                      aria-label="Hapus URL media"
+                      className="absolute top-1/2 right-2.5 -translate-y-1/2 text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div className="sm:col-span-4">
+                <span className="mb-1 block text-[11px] text-[var(--fg-secondary)]">Jenis Media</span>
+                <div className="segmented-track w-full">
+                  <button
+                    type="button"
+                    data-active={mediaType === 'image'}
+                    onClick={() => setMediaType('image')}
+                    className="segmented-item flex-1 justify-center !min-h-[30px] !text-xs"
+                  >
+                    <ImageIcon className="h-3.5 w-3.5" />
+                    Foto
+                  </button>
+                  <button
+                    type="button"
+                    data-active={mediaType === 'video'}
+                    onClick={() => setMediaType('video')}
+                    className="segmented-item flex-1 justify-center !min-h-[30px] !text-xs"
+                  >
+                    <Film className="h-3.5 w-3.5" />
+                    Video
+                  </button>
+                </div>
               </div>
             </div>
           </div>

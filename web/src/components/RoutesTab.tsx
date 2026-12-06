@@ -127,13 +127,26 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
       destinations.map((d) => ({
         value: d.id,
         label: d.name,
-        badge: d.type === 'whatsapp-channel' ? 'WhatsApp' : d.type === 'telegram' ? 'Telegram' : 'Discord',
+        badge:
+          d.type === 'whatsapp-channel'
+            ? 'Saluran WA'
+            : d.type === 'whatsapp-group'
+              ? 'Grup WA'
+              : d.type === 'telegram'
+                ? 'Telegram'
+                : d.type === 'webhook-out'
+                  ? 'Webhook'
+                  : 'Discord',
         subtitle:
           d.type === 'whatsapp-channel'
             ? 'Saluran WhatsApp (@newsletter)'
-            : d.type === 'telegram'
-              ? String((d.config as { chatId?: string }).chatId ?? 'Telegram Channel')
-              : 'Discord Webhook',
+            : d.type === 'whatsapp-group'
+              ? 'Grup WhatsApp (@g.us)'
+              : d.type === 'telegram'
+                ? String((d.config as { chatId?: string }).chatId ?? 'Telegram Channel')
+                : d.type === 'webhook-out'
+                  ? String((d.config as { url?: string }).url ?? 'Custom Outbound Webhook')
+                  : 'Discord Webhook',
         platform: d.type,
         branded: true,
       })),

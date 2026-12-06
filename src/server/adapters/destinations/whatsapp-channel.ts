@@ -26,7 +26,7 @@ export const whatsappChannelAdapter: DestinationAdapter = {
     }
 
     if (ctx.settings.waDriver === 'baileys') {
-      return localBaileys.publish(channelJid, payload);
+      return localBaileys.publish(channelJid, payload, destination.waAccountId || 'primary');
     }
 
     const waha = WahaClient.fromSettings(ctx.settings);

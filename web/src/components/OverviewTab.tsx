@@ -774,7 +774,15 @@ export function OverviewTab({
                         <span className="truncate font-medium text-[var(--fg-primary)]">{d.name}</span>
                       </span>
                       <span className="shrink-0 font-mono text-[10px] text-[var(--fg-secondary)]">
-                        {d.type === 'whatsapp-channel' ? 'WA' : d.type === 'telegram' ? 'TG' : 'DC'}
+                        {d.type === 'whatsapp-channel'
+                          ? 'WA'
+                          : d.type === 'whatsapp-group'
+                            ? 'GRUP'
+                            : d.type === 'telegram'
+                              ? 'TG'
+                              : d.type === 'webhook-out'
+                                ? 'WH'
+                                : 'DC'}
                       </span>
                     </li>
                   ))}

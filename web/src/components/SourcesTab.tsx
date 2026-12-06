@@ -38,6 +38,11 @@ export function SourcesTab({
   const [ytChannel, setYtChannel] = useState('');
   const [tgChannel, setTgChannel] = useState('');
   const [bskyHandle, setBskyHandle] = useState('');
+  const [socialUser, setSocialUser] = useState('');
+  const [socialBridgeUrl, setSocialBridgeUrl] = useState('');
+  const [igSessionId, setIgSessionId] = useState('');
+  const [ghRepo, setGhRepo] = useState('');
+  const [ghPrereleases, setGhPrereleases] = useState(false);
   const [webhookAuthor, setWebhookAuthor] = useState('');
   const [name, setName] = useState('');
   const [pollIntervalSec, setPollIntervalSec] = useState(90);
@@ -83,7 +88,20 @@ export function SourcesTab({
                 ? { channelUsername: tgChannel.trim() }
                 : type === 'bluesky'
                   ? { handle: bskyHandle.trim() }
-                  : { defaultAuthor: webhookAuthor.trim() || undefined };
+                  : type === 'instagram'
+                    ? {
+                        username: socialUser.trim(),
+                        bridgeUrl: socialBridgeUrl.trim() || undefined,
+                        sessionId: igSessionId.trim() || undefined,
+                      }
+                    : type === 'tiktok' || type === 'threads'
+                      ? {
+                          username: socialUser.trim(),
+                          bridgeUrl: socialBridgeUrl.trim() || undefined,
+                        }
+                      : type === 'github-releases'
+                        ? { repo: ghRepo.trim(), includePrereleases: ghPrereleases }
+                        : { defaultAuthor: webhookAuthor.trim() || undefined };
       await api.createSource({
         type,
         name: name.trim() || undefined,
@@ -95,6 +113,11 @@ export function SourcesTab({
       setYtChannel('');
       setTgChannel('');
       setBskyHandle('');
+      setSocialUser('');
+      setSocialBridgeUrl('');
+      setIgSessionId('');
+      setGhRepo('');
+      setGhPrereleases(false);
       setWebhookAuthor('');
       setName('');
       setDrawerMode(null);
@@ -476,6 +499,10 @@ export function SourcesTab({
                   { id: 'youtube', label: 'YouTube', branded: true },
                   { id: 'telegram-public', label: 'Telegram', branded: true },
                   { id: 'bluesky', label: 'Bluesky', branded: true },
+                  { id: 'instagram', label: 'Instagram', branded: true },
+                  { id: 'tiktok', label: 'TikTok', branded: true },
+                  { id: 'threads', label: 'Threads', branded: false },
+                  { id: 'github-releases', label: 'GitHub Rel', branded: false },
                   { id: 'rss', label: 'RSS / Bridge', branded: true },
                   { id: 'webhook', label: 'Webhook', branded: true },
                 ] as const
@@ -493,6 +520,84 @@ export function SourcesTab({
               ))}
             </div>
           </div>
+
+          {(type === 'instagram' || type === 'tiktok' || type === 'threads') && (
+            <div className="space-y-3">
+              <div>
+                <label htmlFor="source-social-user" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
+                  Username atau URL Profil {type === 'instagram' ? 'Instagram' : type === 'tiktok' ? 'TikTok' : 'Threads'}
+                </label>
+                <input
+                  id="source-social-user"
+                  type="text"
+                  required
+                  value={socialUser}
+                  onChange={(e) => setSocialUser(e.target.value)}
+                  placeholder={type === 'instagram' ? '@infoteknologi' : type === 'tiktok' ? '@akun_tiktok' : '@zuck'}
+                  className="field-input font-mono text-xs"
+                />
+              </div>
+              <div>
+                <label htmlFor="source-social-bridge" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
+                  URL Bridge RSSHub Kustom (Opsional — disarankan agar stabil)
+                </label>
+                <input
+                  id="source-social-bridge"
+                  type="url"
+                  value={socialBridgeUrl}
+                  onChange={(e) => setSocialBridgeUrl(e.target.value)}
+                  placeholder={`https://rsshub.example.com/${type}/user/...`}
+                  className="field-input font-mono text-xs"
+                />
+              </div>
+              {type === 'instagram' && (
+                <div>
+                  <label htmlFor="source-ig-session" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
+                    Cookie sessionid Instagram (Opsional)
+                  </label>
+                  <input
+                    id="source-ig-session"
+                    type="password"
+                    value={igSessionId}
+                    onChange={(e) => setIgSessionId(e.target.value)}
+                    placeholder="Isi jika ingin akses langsung profil Instagram tanpa bridge"
+                    className="field-input font-mono text-xs"
+                  />
+                </div>
+              )}
+            </div>
+          )}
+
+          {type === 'github-releases' && (
+            <div className="space-y-3">
+              <div>
+                <label htmlFor="source-gh-repo" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
+                  Repositori GitHub (owner/repo atau URL)
+                </label>
+                <input
+                  id="source-gh-repo"
+                  type="text"
+                  required
+                  value={ghRepo}
+                  onChange={(e) => setGhRepo(e.target.value)}
+                  placeholder="mocasus/relay-hub"
+                  className="field-input font-mono text-xs"
+                />
+                <p className="mt-1.5 text-[11px] text-[var(--fg-secondary)]">
+                  Menggunakan GitHub Releases API resmi gratis tanpa token — otomatis kirim info versi & ringkasan changelog saat rilis baru keluar.
+                </p>
+              </div>
+              <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--fg-primary)]">
+                <input
+                  type="checkbox"
+                  checked={ghPrereleases}
+                  onChange={(e) => setGhPrereleases(e.target.checked)}
+                  className="h-4 w-4 accent-[var(--fg-primary)]"
+                />
+                Sertakan pre-release (alpha / beta / rc)
+              </label>
+            </div>
+          )}
 
           {type === 'telegram-public' && (
             <div>
