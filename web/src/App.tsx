@@ -669,9 +669,11 @@ export function App() {
             {tab === 'destinations' && (
               <DestinationsTab
                 destinations={destinations}
+                routes={routes}
                 whatsappStatus={wa ?? null}
                 privacyHidden={privacyHidden}
                 onOpenQr={() => setQrOpen(true)}
+                onNavigateRoutes={() => setTab('routes')}
                 onReload={() => void loadAll()}
                 onNotify={notify}
               />
