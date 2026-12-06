@@ -107,17 +107,18 @@ export class SourcePoller {
 
       const nowIso = new Date().toISOString();
 
-      // Baseline seed on the first successful poll so old posts are never blasted to channels
+      // Baseline seed on the first successful poll with items so old posts are never blasted to channels
       if (!source.seeded && !options?.forceEnqueueLatest) {
+        const shouldMarkSeeded = posts.length > 0;
         this.repo.updateSource(source.id, {
-          seeded: true,
+          seeded: shouldMarkSeeded,
           lastPolledAt: nowIso,
           lastError: null,
         });
 
         hubEvents.publish('source.polled', {
           sourceId: source.id,
-          seededNow: true,
+          seededNow: shouldMarkSeeded,
           fetchedCount: posts.length,
         });
 
@@ -126,7 +127,7 @@ export class SourcePoller {
           fetchedCount: posts.length,
           newItemsCount: newItems.length,
           enqueuedCount: 0,
-          seededNow: true,
+          seededNow: shouldMarkSeeded,
         };
       }
 

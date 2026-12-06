@@ -158,6 +158,12 @@ export const xRettiwtAdapter: SourceAdapter = {
     const timeline = await rettiwt.user.timeline(userId, 20);
     const list = (timeline?.list ?? []) as unknown as RawRettiwtTweet[];
 
+    if (list.length === 0 && !apiKey) {
+      throw new Error(
+        `X membatasi timeline @${username} pada Guest Mode (0 post). Pasang Cookie X di Settings (1x paste) agar postingan terbaru bisa terbaca.`
+      );
+    }
+
     return list
       .filter((t) => Boolean(t?.id))
       .map((t) => normalizeRettiwtTweet(t, username))

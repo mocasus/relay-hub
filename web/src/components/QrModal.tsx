@@ -81,7 +81,7 @@ export function QrModal({ open, onClose, onConnected }: QrModalProps) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-xs"
+      className="animate-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-labelledby="qr-modal-title"
@@ -89,7 +89,7 @@ export function QrModal({ open, onClose, onConnected }: QrModalProps) {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-md rounded-xl border border-white/[0.12] bg-[#0F0F12] p-6 shadow-2xl">
+      <div className="animate-modal w-full max-w-md rounded-xl border border-white/[0.12] bg-[#0F0F12] p-6 shadow-2xl">
         <div className="flex items-start justify-between gap-4 border-b border-white/[0.08] pb-4">
           <div>
             <h2 id="qr-modal-title" className="text-base font-semibold text-[#FAFAFA]">

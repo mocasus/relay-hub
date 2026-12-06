@@ -357,7 +357,21 @@ export function SourcesTab({
         subtitle="5 postingan terbaru dari sumber."
       >
         {!preview || preview.posts.length === 0 ? (
-          <p className="py-8 text-center text-sm text-[#A1A1AA]">Tidak ada postingan ditemukan.</p>
+          <div className="space-y-3 py-8 text-center">
+            <p className="text-sm text-[#A1A1AA]">Tidak ada postingan ditemukan.</p>
+            {!xConfigured && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPreview(null);
+                  onOpenSettings();
+                }}
+                className="btn-primary !min-h-8 !px-3.5 !text-xs"
+              >
+                Pasang Cookie X di Settings
+              </button>
+            )}
+          </div>
         ) : (
           <div className="divide-y divide-white/[0.08]">
             {preview.posts.map((p) => (

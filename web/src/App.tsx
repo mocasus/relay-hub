@@ -183,7 +183,11 @@ export function App() {
               >
                 <span
                   className={`h-1.5 w-1.5 rounded-full ${
-                    waConnected ? 'bg-[#34D399]' : wa?.status === 'ERROR' ? 'bg-[#F87171]' : 'bg-[#A1A1AA]'
+                    waConnected
+                      ? 'live-dot bg-[#34D399]'
+                      : wa?.status === 'ERROR'
+                        ? 'bg-[#F87171]'
+                        : 'bg-[#A1A1AA]'
                   }`}
                 />
                 <span className="font-mono text-[11px]">
@@ -236,7 +240,7 @@ export function App() {
           {notice && (
             <div
               role="status"
-              className={`mb-7 flex items-start justify-between gap-3 rounded-lg border px-4 py-3 text-sm ${
+              className={`animate-toast mb-7 flex items-start justify-between gap-3 rounded-lg border px-4 py-3 text-sm ${
                 notice.isError
                   ? 'border-[#F87171]/30 bg-[#F87171]/[0.08] text-[#F87171]'
                   : 'border-[#34D399]/30 bg-[#34D399]/[0.08] text-[#34D399]'
@@ -254,6 +258,7 @@ export function App() {
             </div>
           )}
 
+          <div key={tab} className="animate-view">
           {tab === 'overview' && (
             <OverviewTab
               overview={overview}
@@ -316,6 +321,7 @@ export function App() {
               onNotify={notify}
             />
           )}
+          </div>
         </main>
       </div>
 
