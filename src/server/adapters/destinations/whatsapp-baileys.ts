@@ -1,10 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import makeWASocket, {
-  Browsers,
   DisconnectReason,
   fetchLatestBaileysVersion,
   fetchLatestWaWebVersion,
+  getBinaryNodeChild,
+  S_WHATSAPP_NET,
   useMultiFileAuthState,
   type WASocket,
 } from '@whiskeysockets/baileys';
@@ -14,6 +15,37 @@ import type { WhatsAppChannelInfo, WhatsAppSessionStatus } from '../../../shared
 import type { PublishPayload } from './types.js';
 import { hubEvents } from '../../engine/events.js';
 import { logger } from '../../logger.js';
+
+const MEX_QUERY_SUBSCRIBED_NEWSLETTERS = '6388546374527196';
+const DEVICE_BROWSER: [string, string, string] = ['Relayhub mocasus', 'Chrome', '14.4.1'];
+
+interface RawMexNewsletter {
+  id?: string;
+  name?: string;
+  subscribers?: number;
+  thread_metadata?: {
+    name?: { text?: string };
+    subscribers_count?: string | number;
+    invite?: string;
+  };
+  viewer_metadata?: {
+    role?: string;
+  };
+}
+
+function mapRawNewsletter(raw: RawMexNewsletter): WhatsAppChannelInfo | null {
+  if (!raw?.id) return null;
+  const name = raw.thread_metadata?.name?.text || raw.name || raw.id;
+  const rawSubs = raw.thread_metadata?.subscribers_count ?? raw.subscribers;
+  const subscribersCount = rawSubs !== undefined && rawSubs !== null ? Number(rawSubs) : undefined;
+  const role = raw.viewer_metadata?.role?.toUpperCase();
+  return {
+    id: raw.id,
+    name,
+    role,
+    subscribersCount: Number.isFinite(subscribersCount) ? subscribersCount : undefined,
+  };
+}
 
 function parseChannelRef(rawRef: string): { kind: 'jid' | 'invite'; value: string } {
   const trimmed = rawRef.trim();
@@ -83,7 +115,7 @@ class LocalBaileysManager {
         auth: state,
         printQRInTerminal: false,
         logger: pino({ level: 'silent' }),
-        browser: Browsers.macOS('Chrome'),
+        browser: DEVICE_BROWSER,
       });
 
       this.sock = sock;
@@ -191,21 +223,69 @@ class LocalBaileysManager {
     }
 
     const parsed = parseChannelRef(rawRef);
-    const meta = await this.sock.newsletterMetadata(parsed.kind, parsed.value);
-    if (!meta?.id) {
+    const meta = (await this.sock.newsletterMetadata(parsed.kind, parsed.value)) as unknown as RawMexNewsletter | null;
+    const mapped = meta ? mapRawNewsletter(meta) : null;
+    if (!mapped) {
       throw new Error(`Saluran WhatsApp tidak ditemukan untuk "${rawRef}".`);
     }
 
     return {
-      id: meta.id,
-      name: meta.name || meta.id,
-      subscribersCount: meta.subscribers,
-      role: 'ADMIN/OWNER',
+      ...mapped,
+      role: mapped.role || 'ADMIN/OWNER',
     };
   }
 
   async listOwnedChannels(): Promise<WhatsAppChannelInfo[]> {
-    return [];
+    if (!this.sock || this.status !== 'CONNECTED') {
+      throw new Error('WhatsApp lokal belum terhubung. Hubungkan lewat Scan QR terlebih dahulu.');
+    }
+
+    const result = await this.sock.query({
+      tag: 'iq',
+      attrs: {
+        id: this.sock.generateMessageTag(),
+        type: 'get',
+        to: S_WHATSAPP_NET,
+        xmlns: 'w:mex',
+      },
+      content: [
+        {
+          tag: 'query',
+          attrs: { query_id: MEX_QUERY_SUBSCRIBED_NEWSLETTERS },
+          content: Buffer.from(JSON.stringify({ variables: {} }), 'utf-8'),
+        },
+      ],
+    });
+
+    const resultNode = getBinaryNodeChild(result, 'result');
+    if (!resultNode?.content) {
+      return [];
+    }
+
+    const rawText = Buffer.isBuffer(resultNode.content)
+      ? resultNode.content.toString('utf-8')
+      : String(resultNode.content);
+    const parsed = JSON.parse(rawText) as {
+      data?: { xwa2_newsletter_subscribed?: RawMexNewsletter[] };
+      errors?: Array<{ message?: string }>;
+    };
+
+    if (parsed.errors && parsed.errors.length > 0 && !parsed.data?.xwa2_newsletter_subscribed) {
+      throw new Error(parsed.errors.map((e) => e.message || 'GraphQL error').join(', '));
+    }
+
+    const items = parsed.data?.xwa2_newsletter_subscribed ?? [];
+    const managed: WhatsAppChannelInfo[] = [];
+
+    for (const item of items) {
+      const mapped = mapRawNewsletter(item);
+      if (!mapped) continue;
+      if (mapped.role === 'OWNER' || mapped.role === 'ADMIN') {
+        managed.push(mapped);
+      }
+    }
+
+    return managed;
   }
 
   async publish(channelRef: string, payload: PublishPayload): Promise<{ externalMessageId: string }> {

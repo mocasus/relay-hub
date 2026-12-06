@@ -134,8 +134,10 @@ export function QrModal({ open, onClose, onConnected }: QrModalProps) {
             </p>
           )}
 
-          <p className="mt-4 text-center text-xs text-[#57554E]">
-            Pastikan nomor yang ditautkan adalah <strong>Owner atau Admin</strong> Saluran WA tujuan.
+          <p className="mt-4 text-center text-xs leading-relaxed text-[#525048]">
+            Perangkat akan tersimpan di HP sebagai{' '}
+            <strong className="font-mono text-[#161614]">Relayhub mocasus</strong>. Pastikan nomor WA adalah{' '}
+            <strong>Owner atau Admin</strong> Saluran WA tujuan.
           </p>
         </div>
       </div>
