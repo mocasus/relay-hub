@@ -1,5 +1,5 @@
-import { useState, type FormEvent } from 'react';
-import { ArrowRight, ChevronDown, Copy, Edit3, Plus, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { useMemo, useState, type FormEvent } from 'react';
+import { ArrowRight, ChevronDown, Copy, Edit3, Plus, ShieldCheck, SlidersHorizontal, Trash2 } from 'lucide-react';
 import type {
   DestinationRecord,
   RouteFilters,
@@ -10,6 +10,7 @@ import type {
 import { api } from '../api';
 import { Drawer } from './Drawer';
 import { PlatformIcon } from './PlatformIcon';
+import { RichSelectDropdown, type RichSelectOption } from './RichSelectDropdown';
 
 interface RoutesTabProps {
   routes: RouteRecord[];
@@ -75,8 +76,8 @@ function countComplexRules(f: {
 export function RoutesTab({ routes, sources, destinations, onReload, onNotify }: RoutesTabProps) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editingRouteId, setEditingRouteId] = useState<string | null>(null);
-  const [sourceId, setSourceId] = useState('');
-  const [destinationId, setDestinationId] = useState('');
+  const [sourceIds, setSourceIds] = useState<string[]>([]);
+  const [destinationIds, setDestinationIds] = useState<string[]>([]);
   const [autoPublish, setAutoPublish] = useState(true);
   const [template, setTemplate] = useState(DEFAULT_TEMPLATE);
 
@@ -85,6 +86,7 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
   const [skipReposts, setSkipReposts] = useState(true);
   const [skipQuotes, setSkipQuotes] = useState(false);
   const [combineThreads, setCombineThreads] = useState(false);
+  const [deduplicate, setDeduplicate] = useState(true);
   const [mediaOnly, setMediaOnly] = useState(false);
   const [mediaTypes, setMediaTypes] = useState<'all' | 'image' | 'video'>('all');
   const [includeRaw, setIncludeRaw] = useState('');
@@ -106,16 +108,48 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
   const sourceMap = new Map(sources.map((s) => [s.id, s]));
   const destMap = new Map(destinations.map((d) => [d.id, d]));
 
+  const sourceOptions = useMemo<RichSelectOption[]>(
+    () =>
+      sources.map((s) => ({
+        value: s.id,
+        label: s.name,
+        badge: s.type === 'telegram-public' ? 'TG' : s.type.toUpperCase(),
+        subtitle: s.enabled ? `Tiap ${s.pollIntervalSec}d` : 'Dijeda',
+        platform: s.type,
+        branded: s.type !== 'x',
+      })),
+    [sources]
+  );
+
+  const destOptions = useMemo<RichSelectOption[]>(
+    () =>
+      destinations.map((d) => ({
+        value: d.id,
+        label: d.name,
+        badge: d.type === 'whatsapp-channel' ? 'WhatsApp' : d.type === 'telegram' ? 'Telegram' : 'Discord',
+        subtitle:
+          d.type === 'whatsapp-channel'
+            ? 'Saluran WhatsApp (@newsletter)'
+            : d.type === 'telegram'
+              ? String((d.config as { chatId?: string }).chatId ?? 'Telegram Channel')
+              : 'Discord Webhook',
+        platform: d.type,
+        branded: true,
+      })),
+    [destinations]
+  );
+
   function populateFromRoute(route: RouteRecord, asClone: boolean) {
     setEditingRouteId(asClone ? null : route.id);
-    setSourceId(route.sourceId);
-    setDestinationId(route.destinationId);
+    setSourceIds([route.sourceId]);
+    setDestinationIds([route.destinationId]);
     setAutoPublish(route.autoPublish);
     setTemplate(route.template);
     setSkipReplies(route.filters.skipReplies);
     setSkipReposts(route.filters.skipReposts);
     setSkipQuotes(Boolean(route.filters.skipQuotes));
     setCombineThreads(Boolean(route.filters.combineThreads));
+    setDeduplicate(route.filters.deduplicate !== false);
     setMediaOnly(route.filters.mediaOnly);
     setMediaTypes(route.filters.mediaTypes ?? 'all');
     setIncludeRaw(route.filters.includeKeywords.join(', '));
@@ -133,14 +167,15 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
 
   function openCreateDrawer() {
     setEditingRouteId(null);
-    setSourceId(sources[0]?.id ?? '');
-    setDestinationId(destinations[0]?.id ?? '');
+    setSourceIds(sources[0] ? [sources[0].id] : []);
+    setDestinationIds(destinations[0] ? [destinations[0].id] : []);
     setAutoPublish(true);
     setTemplate(DEFAULT_TEMPLATE);
     setSkipReplies(true);
     setSkipReposts(true);
     setSkipQuotes(false);
     setCombineThreads(false);
+    setDeduplicate(true);
     setMediaOnly(false);
     setMediaTypes('all');
     setIncludeRaw('');
@@ -187,8 +222,12 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    if (!editingRouteId && (!sourceId || !destinationId)) {
-      onNotify('Pilih Source dan Destination terlebih dahulu.', true);
+    if (!editingRouteId && (sourceIds.length === 0 || destinationIds.length === 0)) {
+      onNotify('Pilih minimal 1 Sumber dan 1 Tujuan terlebih dahulu.', true);
+      return;
+    }
+    if (editingRouteId && destinationIds.length === 0) {
+      onNotify('Pilih Tujuan pengiriman terlebih dahulu.', true);
       return;
     }
 
@@ -203,6 +242,7 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
       skipReposts,
       skipQuotes,
       combineThreads,
+      deduplicate,
       mediaOnly,
       mediaTypes,
       includeKeywords: splitKeywords(includeRaw),
@@ -220,11 +260,32 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
     setSubmitting(true);
     try {
       if (editingRouteId) {
-        await api.updateRoute(editingRouteId, { autoPublish, template, filters });
+        await api.updateRoute(editingRouteId, {
+          destinationId: destinationIds[0],
+          autoPublish,
+          template,
+          filters,
+        });
         onNotify('Aturan route diperbarui.');
-      } else {
-        await api.createRoute({ sourceId, destinationId, autoPublish, template, filters });
+      } else if (sourceIds.length === 1 && destinationIds.length === 1) {
+        await api.createRoute({
+          sourceId: sourceIds[0],
+          destinationId: destinationIds[0],
+          autoPublish,
+          template,
+          filters,
+        });
         onNotify('Route dibuat dan langsung aktif.');
+      } else {
+        const res = await api.batchCreateRoutes({
+          sourceIds,
+          destinationIds,
+          autoPublish,
+          template,
+          filters,
+        });
+        const skipNote = res.skippedExisting > 0 ? ` (${res.skippedExisting} sudah ada dilewati)` : '';
+        onNotify(`${res.created.length} route baru dibuat dan langsung aktif${skipNote}.`);
       }
       setDrawerOpen(false);
       onReload();
@@ -441,6 +502,12 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
                         Auto-Thread
                       </span>
                     )}
+                    {f.deduplicate !== false && (
+                      <span className="inline-flex items-center gap-1 rounded border border-[var(--signal-live-border)] bg-[var(--signal-live-bg)] px-1.5 py-0.5 text-[var(--signal-live)]">
+                        <ShieldCheck className="h-3 w-3" />
+                        Anti-Duplikat
+                      </span>
+                    )}
                     {f.mediaOnly && (
                       <span className="rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[var(--fg-primary)]">
                         Media only
@@ -511,52 +578,62 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
       <Drawer
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
-        title={editingRouteId ? 'Edit Aturan Route' : 'Buat Route'}
-        subtitle="Atur template caption, filter konten, quiet hours, dan transformasi teks."
+        title={editingRouteId ? 'Edit Aturan Route' : 'Buat Route (Dukung Multi-Tujuan)'}
+        subtitle="Hubungkan 1 atau banyak Sumber ke 1 atau banyak Tujuan sekaligus dengan filter anti-duplikat."
       >
         <form onSubmit={handleSubmit} className="space-y-5">
-          {!editingRouteId && (
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div>
-                <label htmlFor="route-source" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
-                  Dari Sumber
-                </label>
-                <select
-                  id="route-source"
-                  required
-                  value={sourceId}
-                  onChange={(e) => setSourceId(e.target.value)}
-                  className="field-input"
-                >
-                  <option value="">-- Pilih Source --</option>
-                  {sources.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      [{s.type.toUpperCase()}] {s.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
+          {!editingRouteId ? (
+            <div className="space-y-4">
+              <RichSelectDropdown
+                id="route-sources-picker"
+                label="Dari Sumber (bisa pilih lebih dari 1)"
+                placeholder="Pilih satu atau beberapa sumber..."
+                searchPlaceholder="Cari akun X, YouTube, Telegram..."
+                options={sourceOptions}
+                values={sourceIds}
+                multiple
+                emptyText="Belum ada sumber. Tambahkan di tab Sources dulu."
+                onChange={setSourceIds}
+              />
 
-              <div>
-                <label htmlFor="route-dest" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
-                  Ke Tujuan
-                </label>
-                <select
-                  id="route-dest"
-                  required
-                  value={destinationId}
-                  onChange={(e) => setDestinationId(e.target.value)}
-                  className="field-input"
+              <RichSelectDropdown
+                id="route-dests-picker"
+                label="Ke Tujuan (bisa pilih lebih dari 1)"
+                placeholder="Pilih satu atau beberapa tujuan..."
+                searchPlaceholder="Cari Saluran WA, Telegram, Discord..."
+                options={destOptions}
+                values={destinationIds}
+                multiple
+                emptyText="Belum ada tujuan. Tambahkan di tab Destinations dulu."
+                onChange={setDestinationIds}
+              />
+
+              {sourceIds.length * destinationIds.length > 1 && (
+                <div
+                  style={{
+                    color: 'var(--signal-live)',
+                    backgroundColor: 'var(--signal-live-bg)',
+                    borderColor: 'var(--signal-live-border)',
+                  }}
+                  className="rounded-lg border px-3 py-2 font-mono text-xs"
                 >
-                  <option value="">-- Pilih Destination --</option>
-                  {destinations.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      [{d.type}] {d.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
+                  Batch fan-out: akan membuat hingga{' '}
+                  <strong>{sourceIds.length * destinationIds.length} route</strong> ({sourceIds.length}{' '}
+                  sumber × {destinationIds.length} tujuan). Pasangan yang sudah ada otomatis dilewati.
+                </div>
+              )}
             </div>
+          ) : (
+            <RichSelectDropdown
+              id="route-edit-dest-picker"
+              label="Tujuan Pengiriman"
+              placeholder="Pilih tujuan..."
+              searchPlaceholder="Cari tujuan..."
+              options={destOptions}
+              values={destinationIds}
+              multiple={false}
+              onChange={setDestinationIds}
+            />
           )}
 
           <div>
@@ -619,8 +696,13 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
             <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5">
               <div className="mb-2 flex items-center justify-between text-[11px] text-[var(--fg-secondary)]">
                 <span className="inline-flex items-center gap-1.5 font-medium text-[var(--fg-primary)]">
-                  <PlatformIcon platform="whatsapp-channel" size={13} branded />
-                  {destMap.get(destinationId)?.name || 'Saluran Tujuan'}
+                  <PlatformIcon
+                    platform={destMap.get(destinationIds[0])?.type ?? 'whatsapp-channel'}
+                    size={13}
+                    branded
+                  />
+                  {destMap.get(destinationIds[0])?.name || 'Saluran Tujuan'}
+                  {destinationIds.length > 1 ? ` (+${destinationIds.length - 1} lainnya)` : ''}
                 </span>
                 <span className="font-mono text-[10px] tabular-nums">14:20</span>
               </div>
@@ -676,6 +758,15 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
                 className="h-4 w-4 accent-[var(--fg-primary)]"
               />
               Gabungkan utas (Auto-Thread X) menjadi satu caption rapi
+            </label>
+            <label className="flex cursor-pointer items-center gap-2.5 text-xs text-[var(--fg-primary)]">
+              <input
+                type="checkbox"
+                checked={deduplicate}
+                onChange={(e) => setDeduplicate(e.target.checked)}
+                className="h-4 w-4 accent-[var(--fg-primary)]"
+              />
+              Auto-detect anti double post (cegah teks/URL sama terkirim ulang lintas sumber)
             </label>
             <label className="flex cursor-pointer items-center gap-2.5 text-xs text-[var(--fg-primary)]">
               <input
@@ -874,7 +965,13 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
               Batal
             </button>
             <button type="submit" disabled={submitting} className="btn-primary">
-              {submitting ? 'Menyimpan...' : editingRouteId ? 'Simpan Perubahan' : 'Buat Route'}
+              {submitting
+                ? 'Menyimpan...'
+                : editingRouteId
+                  ? 'Simpan Perubahan'
+                  : sourceIds.length * destinationIds.length > 1
+                    ? `Buat ${sourceIds.length * destinationIds.length} Route`
+                    : 'Buat Route'}
             </button>
           </div>
         </form>

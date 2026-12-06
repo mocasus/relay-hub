@@ -105,6 +105,25 @@ export class SourcePoller {
           continue;
         }
 
+        if (settings.dedupEnabled && route.filters.deduplicate !== false) {
+          const dup = this.repo.hasRecentDuplicateForDestination(
+            dest.id,
+            { text: post.text, url: post.url, excludeItemId: item.id },
+            settings.dedupWindowHours
+          );
+          if (dup.isDuplicate) {
+            this.repo.enqueueDelivery({
+              routeId: route.id,
+              itemId: item.id,
+              destinationId: dest.id,
+              status: 'SKIPPED',
+              renderedText,
+              lastError: `Auto-Dedup: ${dup.matchedReason} (${settings.dedupWindowHours}j terakhir)`,
+            });
+            continue;
+          }
+        }
+
         const shouldAutoPublish = settings.relayMode !== 'review' && route.autoPublish;
         const quietDelaySec = computeQuietHoursDelaySec(
           route.filters.quietHoursStart,
@@ -246,6 +265,25 @@ export class SourcePoller {
               lastError: verdict.reason ?? null,
             });
             continue;
+          }
+
+          if (!options?.forceEnqueueLatest && settings.dedupEnabled && route.filters.deduplicate !== false) {
+            const dup = this.repo.hasRecentDuplicateForDestination(
+              dest.id,
+              { text: post.text, url: post.url, excludeItemId: item.id },
+              settings.dedupWindowHours
+            );
+            if (dup.isDuplicate) {
+              this.repo.enqueueDelivery({
+                routeId: route.id,
+                itemId: item.id,
+                destinationId: dest.id,
+                status: 'SKIPPED',
+                renderedText,
+                lastError: `Auto-Dedup: ${dup.matchedReason} (${settings.dedupWindowHours}j terakhir)`,
+              });
+              continue;
+            }
           }
 
           const shouldAutoPublish = settings.relayMode !== 'review' && route.autoPublish;

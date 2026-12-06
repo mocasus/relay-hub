@@ -186,9 +186,26 @@ export const api = {
     template?: string;
     filters?: Partial<RouteFilters>;
   }) => apiRequest<{ route: RouteRecord }>('/api/routes', { method: 'POST', body: JSON.stringify(payload) }),
+  batchCreateRoutes: (payload: {
+    sourceIds: string[];
+    destinationIds: string[];
+    autoPublish?: boolean;
+    template?: string;
+    filters?: Partial<RouteFilters>;
+  }) =>
+    apiRequest<{ created: RouteRecord[]; skippedExisting: number }>('/api/routes/batch', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   updateRoute: (
     id: string,
-    patch: Partial<{ enabled: boolean; autoPublish: boolean; template: string; filters: Partial<RouteFilters> }>
+    patch: Partial<{
+      destinationId: string;
+      enabled: boolean;
+      autoPublish: boolean;
+      template: string;
+      filters: Partial<RouteFilters>;
+    }>
   ) => apiRequest<{ route: RouteRecord }>(`/api/routes/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   deleteRoute: (id: string) => apiRequest<{ deleted: boolean }>(`/api/routes/${id}`, { method: 'DELETE' }),
 

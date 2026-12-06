@@ -169,5 +169,71 @@ describe('HTTP API smoke tests', () => {
     };
     expect(analytics.summary.activeBroadcasts).toBe(1);
     expect(analytics.daily).toHaveLength(7);
+
+    // Multi-destination batch route creation + skip existing pairs
+    const dst2Res = await fetch(`${baseUrl}/api/destinations`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: 'telegram',
+        name: 'Channel TG Cadangan',
+        config: { botToken: '12345:TEST', chatId: '@cadangan' },
+      }),
+    });
+    expect(dst2Res.status).toBe(201);
+    const { destination: dst2 } = (await dst2Res.json()) as { destination: { id: string } };
+
+    const batchRes = await fetch(`${baseUrl}/api/routes/batch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sourceIds: [whSource.id],
+        destinationIds: [destId, dst2.id],
+        autoPublish: true,
+        template: '{{text}}',
+        filters: { deduplicate: true },
+      }),
+    });
+    expect(batchRes.status).toBe(201);
+    const batchData = (await batchRes.json()) as { created: unknown[]; skippedExisting: number };
+    expect(batchData.created).toHaveLength(1);
+    expect(batchData.skippedExisting).toBe(1);
+
+    // Cross-source auto-detect anti-double-post check
+    const wh2Res = await fetch(`${baseUrl}/api/sources`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type: 'webhook', name: 'IG Mirror', config: {} }),
+    });
+    const { source: wh2 } = (await wh2Res.json()) as {
+      source: { id: string; config: { secret: string } };
+    };
+    await fetch(`${baseUrl}/api/routes`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sourceId: wh2.id,
+        destinationId: destId,
+        autoPublish: true,
+        template: '{{text}}',
+        filters: { deduplicate: true },
+      }),
+    });
+
+    const dupPush = await fetch(
+      `${baseUrl}/api/webhooks/in/${wh2.id}?token=${encodeURIComponent(wh2.config.secret)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: 'Promo IG',
+          text: 'Diskon 30% hari ini!!!',
+        }),
+      }
+    );
+    expect(dupPush.status).toBe(201);
+    const dupPushData = (await dupPush.json()) as { enqueuedCount: number };
+    // Duplicate of earlier Promo IG post to destId must be auto-skipped (0 newly queued)
+    expect(dupPushData.enqueuedCount).toBe(0);
   });
 });

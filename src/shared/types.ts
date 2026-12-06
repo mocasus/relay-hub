@@ -107,6 +107,7 @@ export interface RouteFilters {
   skipReposts: boolean;
   skipQuotes?: boolean;
   combineThreads?: boolean;
+  deduplicate?: boolean;
   mediaOnly: boolean;
   mediaTypes?: 'all' | 'image' | 'video';
   includeKeywords: string[];
@@ -223,6 +224,8 @@ export interface AppSettings {
   defaultPollIntervalSec: number;
   retentionDays: number;
   alertWebhookUrl: string;
+  dedupEnabled: boolean;
+  dedupWindowHours: number;
 }
 
 export interface WhatsAppSessionStatus {

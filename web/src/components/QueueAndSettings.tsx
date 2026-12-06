@@ -983,6 +983,37 @@ export function SettingsTab({
             />
           </div>
 
+          <div className="sm:col-span-2">
+            <p className="mb-1.5 text-xs font-medium text-[var(--fg-secondary)]">
+              Auto-Detect Anti Double Post (Lintas Sumber)
+            </p>
+            <label className="flex min-h-[38px] cursor-pointer items-center gap-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-xs text-[var(--fg-primary)]">
+              <input
+                type="checkbox"
+                checked={form.dedupEnabled}
+                onChange={(e) => setForm({ ...form, dedupEnabled: e.target.checked })}
+                className="h-4 w-4 accent-[var(--fg-primary)]"
+              />
+              Aktifkan deteksi otomatis konten/URL duplikat agar tidak double post ke saluran yang sama
+            </label>
+          </div>
+
+          <div>
+            <label htmlFor="set-dedup-hours" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
+              Jendela Anti-Duplikat (jam)
+            </label>
+            <input
+              id="set-dedup-hours"
+              type="number"
+              min={1}
+              max={168}
+              disabled={!form.dedupEnabled}
+              value={form.dedupWindowHours}
+              onChange={(e) => setForm({ ...form, dedupWindowHours: Number(e.target.value) })}
+              className="field-input font-mono tabular-nums"
+            />
+          </div>
+
           {form.waDriver === 'waha' && (
             <>
               <div>

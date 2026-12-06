@@ -1,6 +1,6 @@
 {
   "name": "relay-hub",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Self-hosted multi-platform auto-post hub for routing X and RSS feeds to WhatsApp Channels, Telegram, and Discord.",
   "license": "MIT",
   "type": "module",

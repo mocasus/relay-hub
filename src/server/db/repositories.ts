@@ -21,12 +21,14 @@ import type {
   WhatsAppDriver,
 } from '../../shared/types.js';
 import { envConfig } from '../config.js';
+import { computeContentFingerprint } from '../engine/dedup.js';
 
 export const DEFAULT_FILTERS: RouteFilters = {
   skipReplies: true,
   skipReposts: true,
   skipQuotes: false,
   combineThreads: false,
+  deduplicate: true,
   mediaOnly: false,
   mediaTypes: 'all',
   includeKeywords: [],
@@ -194,6 +196,8 @@ export class RelayRepository {
       defaultPollIntervalSec: Math.max(30, Number(map.get('defaultPollIntervalSec') ?? 90)),
       retentionDays: Math.max(1, Number(map.get('retentionDays') ?? 30)),
       alertWebhookUrl: map.get('alertWebhookUrl') ?? '',
+      dedupEnabled: map.get('dedupEnabled') !== 'false',
+      dedupWindowHours: Math.max(1, Math.min(168, Number(map.get('dedupWindowHours') ?? 48))),
     };
   }
 
@@ -407,6 +411,7 @@ export class RelayRepository {
   updateRoute(
     id: string,
     patch: Partial<{
+      destinationId: string;
       enabled: boolean;
       autoPublish: boolean;
       template: string;
@@ -420,10 +425,11 @@ export class RelayRepository {
     this.db
       .prepare(
         `UPDATE routes
-         SET enabled = ?, auto_publish = ?, template = ?, filters_json = ?
+         SET destination_id = ?, enabled = ?, auto_publish = ?, template = ?, filters_json = ?
          WHERE id = ?`
       )
       .run(
+        patch.destinationId ?? current.destinationId,
         (patch.enabled ?? current.enabled) ? 1 : 0,
         (patch.autoPublish ?? current.autoPublish) ? 1 : 0,
         patch.template ?? current.template,
@@ -523,6 +529,55 @@ export class RelayRepository {
     }
 
     return map;
+  }
+
+  hasRecentDuplicateForDestination(
+    destinationId: string,
+    candidate: { text: string; url?: string; excludeItemId?: string },
+    windowHours: number
+  ): { isDuplicate: boolean; matchedReason?: string } {
+    const targetFp = computeContentFingerprint({ text: candidate.text, url: candidate.url });
+    if (!targetFp.textHash && !targetFp.canonicalUrl) {
+      return { isDuplicate: false };
+    }
+
+    const hours = Math.max(1, Math.min(168, Math.floor(windowHours)));
+    const rows = this.db
+      .prepare(
+        `SELECT d.item_id AS item_id, i.text AS item_text, i.url AS item_url, d.rendered_text AS rendered_text
+         FROM deliveries d
+         LEFT JOIN items i ON i.id = d.item_id
+         WHERE d.destination_id = ?
+           AND d.status IN ('DELIVERED', 'PENDING', 'SENDING', 'DRAFT')
+           AND datetime(d.created_at) >= datetime('now', '-' || ? || ' hours')
+         ORDER BY d.created_at DESC
+         LIMIT 250`
+      )
+      .all(destinationId, hours) as Array<{
+      item_id: string;
+      item_text: string | null;
+      item_url: string | null;
+      rendered_text: string | null;
+    }>;
+
+    for (const row of rows) {
+      if (candidate.excludeItemId && row.item_id === candidate.excludeItemId) continue;
+
+      const existingFp = computeContentFingerprint({
+        text: row.item_text || row.rendered_text || '',
+        url: row.item_url || undefined,
+      });
+
+      if (targetFp.canonicalUrl && existingFp.canonicalUrl && targetFp.canonicalUrl === existingFp.canonicalUrl) {
+        return { isDuplicate: true, matchedReason: 'URL post yang sama sudah pernah dikirim' };
+      }
+
+      if (targetFp.textHash && existingFp.textHash && targetFp.textHash === existingFp.textHash) {
+        return { isDuplicate: true, matchedReason: 'Konten teks yang sama sudah pernah dikirim' };
+      }
+    }
+
+    return { isDuplicate: false };
   }
 
   enqueueDelivery(input: {

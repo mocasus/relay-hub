@@ -59,6 +59,7 @@ const filtersSchema = z
     skipReposts: z.boolean().optional(),
     skipQuotes: z.boolean().optional(),
     combineThreads: z.boolean().optional(),
+    deduplicate: z.boolean().optional(),
     mediaOnly: z.boolean().optional(),
     mediaTypes: z.enum(['all', 'image', 'video']).optional(),
     includeKeywords: z.array(z.string()).optional(),
@@ -95,7 +96,17 @@ const createRouteSchema = z.object({
   filters: filtersSchema,
 });
 
+const batchRoutesSchema = z.object({
+  sourceIds: z.array(z.string().min(1)).min(1).max(100),
+  destinationIds: z.array(z.string().min(1)).min(1).max(50),
+  enabled: z.boolean().optional(),
+  autoPublish: z.boolean().optional(),
+  template: z.string().max(4000).optional(),
+  filters: filtersSchema,
+});
+
 const updateRouteSchema = z.object({
+  destinationId: z.string().min(1).optional(),
   enabled: z.boolean().optional(),
   autoPublish: z.boolean().optional(),
   template: z.string().max(4000).optional(),
@@ -117,6 +128,8 @@ const updateSettingsSchema = z.object({
   defaultPollIntervalSec: z.number().int().min(30).max(86_400).optional(),
   retentionDays: z.number().int().min(1).max(365).optional(),
   alertWebhookUrl: z.string().trim().max(500).optional(),
+  dedupEnabled: z.boolean().optional(),
+  dedupWindowHours: z.number().int().min(1).max(168).optional(),
 });
 
 function errorMessage(err: unknown): string {
@@ -895,9 +908,53 @@ export function createApiRouter(deps: {
     }
   });
 
+  router.post('/routes/batch', (req, res) => {
+    try {
+      const body = batchRoutesSchema.parse(req.body);
+      const uniqueSources = Array.from(new Set(body.sourceIds));
+      const uniqueDests = Array.from(new Set(body.destinationIds));
+
+      for (const sid of uniqueSources) {
+        if (!repo.getSource(sid)) return res.status(400).json({ error: `Source ${sid} tidak ditemukan` });
+      }
+      for (const did of uniqueDests) {
+        if (!repo.getDestination(did)) return res.status(400).json({ error: `Destination ${did} tidak ditemukan` });
+      }
+
+      const created = [];
+      let skippedExisting = 0;
+
+      for (const sourceId of uniqueSources) {
+        for (const destinationId of uniqueDests) {
+          if (repo.findRouteByPair(sourceId, destinationId)) {
+            skippedExisting += 1;
+            continue;
+          }
+          created.push(
+            repo.createRoute({
+              sourceId,
+              destinationId,
+              enabled: body.enabled,
+              autoPublish: body.autoPublish,
+              template: body.template,
+              filters: body.filters,
+            })
+          );
+        }
+      }
+
+      res.status(201).json({ created, skippedExisting });
+    } catch (err) {
+      res.status(400).json({ error: errorMessage(err) });
+    }
+  });
+
   router.patch('/routes/:id', (req, res) => {
     try {
       const body = updateRouteSchema.parse(req.body);
+      if (body.destinationId && !repo.getDestination(body.destinationId)) {
+        return res.status(400).json({ error: 'Destination tidak ditemukan' });
+      }
       const updated = repo.updateRoute(req.params.id, body);
       if (!updated) return res.status(404).json({ error: 'Route tidak ditemukan' });
       res.json({ route: updated });

@@ -2,6 +2,21 @@
 
 Catatan lengkap setiap pembaruan, perbaikan, dan fungsi pada RelayHub.
 
+## v1.4.0 — 2026-12-07
+
+### Multi-Route Fan-Out, Anti-Double-Post & Polished Dropdown
+- **Multi-Source × Multi-Destination Routes (`POST /api/routes/batch`)**: Buat banyak route sekaligus dari 1 atau beberapa Sumber ke 1 atau beberapa Tujuan dalam satu form; pasangan yang sudah terdaftar dilewati otomatis. Edit route juga mendukung pergantian tujuan langsung.
+- **Auto-Detect Anti Double Post (`dedupEnabled`, `dedupWindowHours`)**: Mesin fingerprinting konten ([dedup.ts](src/server/engine/dedup.ts)) menormalisasi teks (SHA-256) dan canonical URL (menghapus parameter pelacakan) lintas sumber dalam jendela waktu 1–168 jam (default 48 jam) agar konten yang sama tidak pernah terkirim ganda ke saluran tujuan yang sama.
+- **Custom Multi-Select Dropdown (`RichSelectDropdown`)**: Dropdown pemilihan Sumber dan Tujuan di tab Routes dilengkapi pencarian cepat, ikon platform resmi (WhatsApp, Telegram, Discord, X, YouTube, Bluesky, RSS, Webhook), badge platform, tombol Pilih Semua, serta chip pilihan yang dapat dihapus satuan.
+
+### Fitur Sidebar Baru, Pratinjau Media & Responsivitas Penuh
+- **Compose & Broadcast Scheduler (`Compose`)**: Tulis pengumuman/promo manual + lampiran media, pratinjau langsung, kirim instan ke banyak saluran, atau jadwalkan pengulangan berkala otomatis (tiap 4/6/12/24 jam) yang tersimpan di SQLite (`scheduled_posts`).
+- **Analytics 7 Hari (`Analytics`)**: Ringkasan Total Terkirim, Tingkat Sukses %, Rata-rata/Hari, Broadcast Aktif, grafik batang 7 hari terakhir, serta daftar Sumber & Tujuan teraktif.
+- **Pratinjau Media & Kurator Post Selektif (`PostPreviewDrawer`)**: Menampilkan foto asli (dengan lightbox zoom) dan pemutar video via proxy HTTPS aman (`GET /api/media-proxy`), deteksi status `Sudah dipost` / `Belum dipost`, edit caption inline, dan kirim satuan/batch langsung dari pratinjau.
+- **Queue Polish, WCAG AAA Light Mode, Dynamic Mode SVG Favicon & Portal Drawers**: Ringkasan antrean 5 status, aksi massal Setujui Semua Draft / Ulangi Gagal, kontras mode terang >7:1 AAA, favicon SVG dinamis mengikuti mode aktif, sidebar desktop terkunci penuh saat scroll, floating portal toast, serta 0px horizontal overflow di layar mobile `375px` hingga desktop.
+
+---
+
 ## v1.3.0 — 2026-12-07
 
 ### Sumber Baru & Auto-Thread X

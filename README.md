@@ -23,12 +23,12 @@ Runs on Node.js 24's built-in SQLite (`node:sqlite`), Express, and React—zero 
   Sources (X · YouTube · Telegram Publik · Bluesky · RSS/IG/TikTok Bridge · Custom Webhook)
          │  poll + baseline seed (or instant push via /api/webhooks/in/:id)
          ▼
-   Route Engine   ──▶  Auto-Thread X combiner + Filters (replies, reposts, quotes, media, length, regex)
-         │              Transforms (strip URLs, find & replace, custom caption template)
-         │              Quiet Hours scheduling (e.g. 23:00–06:00)
+   Route Engine   ──▶  Multi-Source × Multi-Destination Fan-Out + Auto-Thread X combiner
+         │              Cross-Source Auto-Dedup (text & canonical URL fingerprinting)
+         │              Filters (replies, reposts, quotes, media, length, regex, Quiet Hours)
          ▼
    SQLite Queue   ──▶  Global Relay Mode: Autopilot · Review (Draft) · Standby (Paused)
-         │              Configurable retry attempts + anti-spam delay & jitter + error alert webhook
+         │              Compose Scheduled/Recurring Broadcasts + Batch Approve/Retry + Error Alerts
          ▼
   Destinations    ──▶  WhatsApp Channel (Baileys / WAHA) · Telegram · Discord
 ```
@@ -44,13 +44,20 @@ Runs on Node.js 24's built-in SQLite (`node:sqlite`), Express, and React—zero 
   - **WAHA (`devlikeapro/waha`)** — HTTP driver bundled in `docker-compose.yml` for production VPS stability.
 - **6 Native Source Platforms (Zero-API-Key Options Included)**: Monitor **X** (single/bulk + Auto-Thread), **YouTube Channels** (`@handle` or `UC...`), **Telegram Public Channels** (`t.me/s/...`, no Bot Token needed), **Bluesky** (`*.bsky.social`, free public API), **RSS / Instagram-TikTok Bridges** (RSSHub/RSS-Bridge), or push JSON directly via **Custom Inbound Webhooks** (`POST /api/webhooks/in/:sourceId?token=...`).
 - **X Auto-Thread Combiner**: Automatically stitches sequential self-replies from the same X author into a single clean caption with combined media instead of fragmenting threads across separate messages.
-- **Integrated Sidebar Mode Controller & Topbar Pill**: Switch cleanly between **Autopilot**, **Kurasi (Draft)**, and **Standby** from the left sidebar controller or the unified pill dropdown in the top bar, plus **True-Black Dark** and **Clean Light** themes.
-- **One-Click Setup (`Persiapan 1-Klik`)**: Guided 3-step interactive setup panel right on Overview with 1-click WhatsApp QR pairing, automatic WA Channel import, 1-paste X Cookie drawer, and 1-click full pipeline creation (Source + Destination + Route).
-- **Telegram-Style Privacy Blur**: Toggle sensitive data masking from the top bar, Connections panel, or Settings to blur WhatsApp phone numbers, session details, `@newsletter` JIDs, and webhook tokens with an animated frosted shimmer overlay (click any individual masked item to peek temporarily).
-- **Full Settings Suite**: Configure anti-spam delay, random jitter, max retries, default poll interval, log retention, failure alert webhooks (`alertWebhookUrl`), 1-click JSON config backup/restore (secrets auto-redacted), SQLite cleanup, and live diagnostics (`/api/diagnostics`).
+- **Multi-Route Fan-Out & Polished Custom Pickers**: Route **1 or many Sources to 1 or many Destinations** in one step (`POST /api/routes/batch`) using searchable, platform-icon dropdown pickers—automatically skipping existing pairs.
+- **Cross-Source Auto-Detect Anti-Double-Post (`dedupEnabled`)**: Automatically fingerprints normalized caption text (SHA-256) and canonical URLs (stripping tracking parameters) across a configurable window (`1–168h`, default `48h`) so identical or mirrored posts from multiple accounts never double-post to the same channel.
+- **Rich Media Preview Curator (`Sources → Pratinjau`)**: Inspect up to 12 latest posts with live proxied photos (lightbox zoom) and `<video>` playback, automatic `Sudah dipost` / `Belum dipost` status detection, inline caption editing, and 1-click single or multi-select batch publishing directly to any channel.
+- **Compose & Recurring Broadcast Scheduler (`Compose`)**: Write custom announcements or promos with optional media, live channel preview, instant multi-channel send, or recurring schedules (every 4h / 6h / 12h / daily) persisted in SQLite.
+- **7-Day Analytics & Polished Queue (`Analytics` / `Queue`)**: Track 7-day delivery trends, success rate %, top sources/destinations, interactive queue status filters, media thumbnails, and 1-click **Setujui Semua Draft** / **Ulangi Gagal** batch actions.
+- **Integrated Sidebar Mode Controller, Dynamic SVG Favicon & WCAG AAA Light Mode**: Switch between **Autopilot**, **Kurasi (Draft)**, and **Standby** from the fixed left sidebar or unified topbar pill—live-updating the browser tab SVG favicon—with **True-Black Dark**, **WCAG AAA Clean Light** (`>7:1` contrast), Telegram-style privacy blur, and full mobile (`375px`) responsiveness.
+- **Full Settings Suite**: Configure anti-spam delay, random jitter, max retries, default poll interval, anti-duplicate window, log retention, failure alert webhooks (`alertWebhookUrl`), 1-click JSON config backup/restore (secrets auto-redacted), SQLite cleanup, and live diagnostics (`/api/diagnostics`).
 
 <p align="center">
-  <img src="./docs/screenshots/routes-dark.png" alt="RelayHub Routes & Auto-Thread Filtering Rules" width="100%" />
+  <img src="./docs/screenshots/routes-dark.png" alt="RelayHub Routes — Multi-Destination Picker & Anti-Duplicate Rules" width="100%" />
+</p>
+
+<p align="center">
+  <img src="./docs/screenshots/analytics-dark.png" alt="RelayHub 7-Day Analytics & Top Sources/Destinations" width="100%" />
 </p>
 
 <p align="center">
@@ -94,11 +101,11 @@ The dashboard runs on `http://<server-ip>:3001` connected to the bundled `waha` 
 
 Use the **Persiapan 1-Klik** panel directly on **Overview**, or follow the steps manually:
 
-1. **Pair WhatsApp (`Overview` → `Hubungkan via QR`)**: Link your phone via *Perangkat Tertaut*. In Baileys mode, RelayHub identifies itself as a Desktop device named **`Relayhub mocasus`** (a 1-click copy helper is included in the QR modal for WhatsApp Business's optional device-nickname screen).
+1. **Pair WhatsApp (`Overview` → `Hubungkan via QR`)**: Link your phone via *Perangkat Tertaut*. In Baileys mode, RelayHub sends `Chrome` (`Google Chrome (Relayhub mocasus)`); a 1-click copy helper is included in the QR modal for WhatsApp Business's phone-side device nickname screen.
 2. **Paste X Cookies (`Overview` → `Tempel Cookie X` or `Settings`)**: Log in to `x.com` on a secondary account, copy cookies with **Cookie-Editor (Export JSON)** or DevTools **Copy as cURL**, paste into the single box, and click **Simpan & Tes Cookie**.
 3. **Add Destinations & Routes (`Setup 1-Klik` / `Destinations` / `Sources`)**: Auto-import owned/admin WhatsApp Channels in 1 click, or run **Setup Jalur Auto-Post (1-Klik)** to create Sources, Destination, and Routes in one step. Telegram Bot and Discord Webhook are also supported.
 
-See [CHANGELOG.md](./CHANGELOG.md) for the complete version history and feature breakdown (`v1.0.0` – `v1.3.0`).
+See [CHANGELOG.md](./CHANGELOG.md) for the complete version history and feature breakdown (`v1.0.0` – `v1.4.0`).
 
 ---
 
