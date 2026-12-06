@@ -65,16 +65,17 @@ export function DestinationsTab({
       setDiscovering(true);
       try {
         const res = await api.listWhatsAppChannels();
-        setDiscoveredChannels(res.channels);
+        const list = Array.isArray(res.channels) ? res.channels : [];
+        setDiscoveredChannels(list);
         setHasDiscovered(true);
         if (!silentIfEmpty) {
-          if (res.channels.length === 0) {
+          if (list.length === 0) {
             onNotify(
               'Tidak ditemukan saluran Owner/Admin otomatis. Tempel link saluran lewat "Tambah Tujuan".',
               true
             );
           } else {
-            onNotify(`Ditemukan ${res.channels.length} Saluran WhatsApp.`);
+            onNotify(`Ditemukan ${list.length} Saluran WhatsApp.`);
           }
         }
       } catch (err) {
@@ -184,23 +185,24 @@ export function DestinationsTab({
 
   return (
     <div className="space-y-9">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
+      <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+        <div className="min-w-0">
           <h1 className="text-2xl font-semibold tracking-[-0.03em] text-[var(--fg-primary)]">Destinations</h1>
           <p className="mt-1 text-sm text-[var(--fg-secondary)]">
             Saluran WhatsApp, Telegram Channel, dan Discord Webhook tujuan.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="grid shrink-0 grid-cols-2 gap-2 sm:flex sm:items-center">
           <RefreshButton
             onClick={() => discoverChannels(false)}
             loading={discovering}
-            label={discovering ? 'Memindai...' : 'Pindai Saluran WA'}
+            label={discovering ? 'Memindai...' : 'Pindai WA'}
             doneLabel="Terpindai"
+            className="btn-secondary whitespace-nowrap"
           />
-          <button type="button" onClick={() => setDrawerOpen(true)} className="btn-primary">
-            <Plus className="h-3.5 w-3.5" />
+          <button type="button" onClick={() => setDrawerOpen(true)} className="btn-primary whitespace-nowrap">
+            <Plus className="h-3.5 w-3.5 shrink-0" />
             Tambah Tujuan
           </button>
         </div>

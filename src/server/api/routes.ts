@@ -13,6 +13,7 @@ import type {
 import { parseXCookieInput } from '../../shared/x-cookie.js';
 import type { RelayRepository } from '../db/repositories.js';
 import type { SourcePoller } from '../engine/poller.js';
+import type { BroadcastScheduler } from '../engine/broadcast-scheduler.js';
 import { getSourceAdapter, listSourceAdapters } from '../adapters/sources/registry.js';
 import { buildRettiwtApiKey, cleanUsername } from '../adapters/sources/x-rettiwt.js';
 import { normalizeYoutubeInput } from '../adapters/sources/youtube.js';
@@ -128,10 +129,11 @@ function errorMessage(err: unknown): string {
 export function createApiRouter(deps: {
   repo: RelayRepository;
   poller: SourcePoller;
+  scheduler?: BroadcastScheduler;
   dataDir: string;
   autoSeedOnCreate?: boolean;
 }) {
-  const { repo, poller, dataDir, autoSeedOnCreate = true } = deps;
+  const { repo, poller, scheduler, dataDir, autoSeedOnCreate = true } = deps;
   const router = express.Router();
 
   async function getWhatsAppStatus() {
@@ -144,6 +146,96 @@ export function createApiRouter(deps: {
 
   router.get('/health', (_req, res) => {
     res.json({ ok: true, time: new Date().toISOString() });
+  });
+
+  router.get('/analytics', (_req, res) => {
+    res.json(repo.getAnalytics());
+  });
+
+  // Manual Compose & Recurring Broadcast Scheduler
+  router.get('/broadcasts', (_req, res) => {
+    res.json({ broadcasts: repo.listScheduledPosts() });
+  });
+
+  router.post('/broadcasts', async (req, res) => {
+    try {
+      const body = z
+        .object({
+          title: z.string().trim().min(1).max(120).optional(),
+          text: z.string().trim().min(1).max(4000),
+          mediaUrl: z.string().trim().url().optional().or(z.literal('')),
+          mediaType: z.enum(['image', 'video']).optional(),
+          destinationIds: z.array(z.string().min(1)).min(1),
+          repeatEveryHours: z.number().int().min(0).max(720).optional(),
+          nextRunAt: z.string().optional(),
+          sendNow: z.boolean().optional(),
+        })
+        .parse(req.body);
+
+      const repeatHours = body.repeatEveryHours ?? 0;
+      const nextRunAt =
+        body.nextRunAt && !Number.isNaN(Date.parse(body.nextRunAt))
+          ? new Date(body.nextRunAt).toISOString()
+          : new Date().toISOString();
+
+      const created = repo.createScheduledPost({
+        title: body.title || body.text.slice(0, 48),
+        text: body.text,
+        mediaUrl: body.mediaUrl ? body.mediaUrl : null,
+        mediaType: body.mediaUrl ? (body.mediaType ?? 'image') : null,
+        destinationIds: body.destinationIds,
+        repeatEveryHours: repeatHours,
+        nextRunAt,
+        enabled: true,
+      });
+
+      if (body.sendNow && scheduler) {
+        const result = await scheduler.runBroadcast(created.id);
+        return res.status(201).json({
+          broadcast: repo.getScheduledPost(created.id) ?? created,
+          runResult: result,
+        });
+      }
+
+      res.status(201).json({ broadcast: created });
+    } catch (err) {
+      res.status(400).json({ error: errorMessage(err) });
+    }
+  });
+
+  router.patch('/broadcasts/:id', (req, res) => {
+    try {
+      const body = z
+        .object({
+          enabled: z.boolean().optional(),
+          repeatEveryHours: z.number().int().min(0).max(720).optional(),
+          nextRunAt: z.string().optional(),
+        })
+        .parse(req.body);
+      const updated = repo.updateScheduledPost(req.params.id, body);
+      if (!updated) return res.status(404).json({ error: 'Broadcast tidak ditemukan' });
+      res.json({ broadcast: updated });
+    } catch (err) {
+      res.status(400).json({ error: errorMessage(err) });
+    }
+  });
+
+  router.post('/broadcasts/:id/run', async (req, res) => {
+    try {
+      if (!scheduler) {
+        return res.status(400).json({ error: 'Scheduler tidak aktif' });
+      }
+      const result = await scheduler.runBroadcast(req.params.id);
+      res.json({ ok: true, ...result, broadcast: repo.getScheduledPost(req.params.id) });
+    } catch (err) {
+      res.status(400).json({ error: errorMessage(err) });
+    }
+  });
+
+  router.delete('/broadcasts/:id', (req, res) => {
+    const ok = repo.deleteScheduledPost(req.params.id);
+    if (!ok) return res.status(404).json({ error: 'Broadcast tidak ditemukan' });
+    res.json({ deleted: true });
   });
 
   router.get('/diagnostics', async (_req, res) => {
@@ -843,6 +935,18 @@ export function createApiRouter(deps: {
     if (!updated) return res.status(404).json({ error: 'Draft tidak ditemukan' });
     hubEvents.publish('delivery.updated', { deliveryId: updated.id, status: updated.status });
     res.json({ delivery: updated });
+  });
+
+  router.post('/deliveries/approve-all', (_req, res) => {
+    const count = repo.approveAllDrafts();
+    hubEvents.publish('delivery.updated', { approvedAll: count });
+    res.json({ ok: true, count });
+  });
+
+  router.post('/deliveries/retry-failed', (_req, res) => {
+    const count = repo.retryAllFailed();
+    hubEvents.publish('delivery.updated', { retriedFailed: count });
+    res.json({ ok: true, count });
   });
 
   // Settings & Live Connectivity Tests

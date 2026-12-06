@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type {
+  AnalyticsResponse,
   AppSettings,
   DeliveryRecord,
   DeliveryStatus,
@@ -13,6 +14,7 @@ import type {
   RelayMode,
   RouteFilters,
   RouteRecord,
+  ScheduledPostRecord,
   SourceConfig,
   SourceRecord,
   SourceType,
@@ -141,6 +143,25 @@ function mapDelivery(row: Record<string, unknown>): DeliveryRecord {
   if (row.source_name) base.sourceName = String(row.source_name);
 
   return base;
+}
+
+function mapScheduledPost(row: Record<string, unknown>): ScheduledPostRecord {
+  const mediaTypeRaw = row.media_type ? String(row.media_type) : null;
+  return {
+    id: String(row.id),
+    title: String(row.title),
+    text: String(row.text),
+    mediaUrl: row.media_url ? String(row.media_url) : null,
+    mediaType: mediaTypeRaw === 'image' || mediaTypeRaw === 'video' ? mediaTypeRaw : null,
+    destinationIds: parseJson<string[]>(row.destination_ids_json, []),
+    repeatEveryHours: Number(row.repeat_every_hours ?? 0),
+    nextRunAt: String(row.next_run_at),
+    lastRunAt: row.last_run_at ? String(row.last_run_at) : null,
+    runCount: Number(row.run_count ?? 0),
+    enabled: Boolean(row.enabled),
+    lastError: row.last_error ? String(row.last_error) : null,
+    createdAt: String(row.created_at),
+  };
 }
 
 export class RelayRepository {
@@ -798,6 +819,248 @@ export class RelayRepository {
     return {
       deletedDeliveries: Number(delDeliv.changes ?? 0),
       deletedItems: Number(delItems.changes ?? 0),
+    };
+  }
+
+  approveAllDrafts(): number {
+    const res = this.db
+      .prepare(
+        `UPDATE deliveries
+         SET status = 'PENDING', next_attempt_at = datetime('now'), updated_at = datetime('now')
+         WHERE status = 'DRAFT'`
+      )
+      .run();
+    return Number(res.changes ?? 0);
+  }
+
+  retryAllFailed(): number {
+    const res = this.db
+      .prepare(
+        `UPDATE deliveries
+         SET status = 'PENDING', attempts = 0, last_error = NULL,
+             next_attempt_at = datetime('now'), updated_at = datetime('now')
+         WHERE status = 'FAILED'`
+      )
+      .run();
+    return Number(res.changes ?? 0);
+  }
+
+  listScheduledPosts(): ScheduledPostRecord[] {
+    const rows = this.db
+      .prepare('SELECT * FROM scheduled_posts ORDER BY created_at DESC')
+      .all() as Record<string, unknown>[];
+    return rows.map(mapScheduledPost);
+  }
+
+  getScheduledPost(id: string): ScheduledPostRecord | null {
+    const row = this.db.prepare('SELECT * FROM scheduled_posts WHERE id = ?').get(id) as
+      | Record<string, unknown>
+      | undefined;
+    return row ? mapScheduledPost(row) : null;
+  }
+
+  createScheduledPost(input: {
+    title: string;
+    text: string;
+    mediaUrl?: string | null;
+    mediaType?: 'image' | 'video' | null;
+    destinationIds: string[];
+    repeatEveryHours?: number;
+    nextRunAt: string;
+    enabled?: boolean;
+  }): ScheduledPostRecord {
+    const id = crypto.randomUUID();
+    this.db
+      .prepare(
+        `INSERT INTO scheduled_posts (
+           id, title, text, media_url, media_type, destination_ids_json,
+           repeat_every_hours, next_run_at, enabled
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        id,
+        input.title,
+        input.text,
+        input.mediaUrl ?? null,
+        input.mediaType ?? null,
+        JSON.stringify(input.destinationIds),
+        Math.max(0, Math.floor(input.repeatEveryHours ?? 0)),
+        input.nextRunAt,
+        input.enabled === false ? 0 : 1
+      );
+    return this.getScheduledPost(id)!;
+  }
+
+  updateScheduledPost(
+    id: string,
+    patch: Partial<{
+      title: string;
+      text: string;
+      mediaUrl: string | null;
+      mediaType: 'image' | 'video' | null;
+      destinationIds: string[];
+      repeatEveryHours: number;
+      nextRunAt: string;
+      lastRunAt: string | null;
+      runCount: number;
+      enabled: boolean;
+      lastError: string | null;
+    }>
+  ): ScheduledPostRecord | null {
+    const current = this.getScheduledPost(id);
+    if (!current) return null;
+
+    this.db
+      .prepare(
+        `UPDATE scheduled_posts
+         SET title = ?, text = ?, media_url = ?, media_type = ?, destination_ids_json = ?,
+             repeat_every_hours = ?, next_run_at = ?, last_run_at = ?, run_count = ?,
+             enabled = ?, last_error = ?
+         WHERE id = ?`
+      )
+      .run(
+        patch.title ?? current.title,
+        patch.text ?? current.text,
+        patch.mediaUrl !== undefined ? patch.mediaUrl : current.mediaUrl,
+        patch.mediaType !== undefined ? patch.mediaType : current.mediaType,
+        JSON.stringify(patch.destinationIds ?? current.destinationIds),
+        patch.repeatEveryHours !== undefined ? patch.repeatEveryHours : current.repeatEveryHours,
+        patch.nextRunAt ?? current.nextRunAt,
+        patch.lastRunAt !== undefined ? patch.lastRunAt : current.lastRunAt,
+        patch.runCount !== undefined ? patch.runCount : current.runCount,
+        (patch.enabled ?? current.enabled) ? 1 : 0,
+        patch.lastError !== undefined ? patch.lastError : current.lastError,
+        id
+      );
+
+    return this.getScheduledPost(id);
+  }
+
+  deleteScheduledPost(id: string): boolean {
+    const res = this.db.prepare('DELETE FROM scheduled_posts WHERE id = ?').run(id);
+    return Number(res.changes ?? 0) > 0;
+  }
+
+  listDueScheduledPosts(): ScheduledPostRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM scheduled_posts
+         WHERE enabled = 1 AND datetime(next_run_at) <= datetime('now')
+         ORDER BY next_run_at ASC`
+      )
+      .all() as Record<string, unknown>[];
+    return rows.map(mapScheduledPost);
+  }
+
+  getAnalytics(): AnalyticsResponse {
+    const totals = this.db
+      .prepare(
+        `SELECT
+           SUM(CASE WHEN status = 'DELIVERED' THEN 1 ELSE 0 END) AS delivered,
+           SUM(CASE WHEN status = 'FAILED' THEN 1 ELSE 0 END) AS failed,
+           SUM(CASE WHEN status = 'DRAFT' THEN 1 ELSE 0 END) AS drafts,
+           SUM(CASE WHEN status IN ('PENDING', 'SENDING') THEN 1 ELSE 0 END) AS pending
+         FROM deliveries`
+      )
+      .get() as {
+      delivered: number | null;
+      failed: number | null;
+      drafts: number | null;
+      pending: number | null;
+    };
+
+    const totalDelivered = Number(totals.delivered ?? 0);
+    const totalFailed = Number(totals.failed ?? 0);
+    const totalDrafts = Number(totals.drafts ?? 0);
+    const totalPending = Number(totals.pending ?? 0);
+    const completed = totalDelivered + totalFailed;
+    const successRate = completed > 0 ? Math.round((totalDelivered / completed) * 100) : 100;
+
+    const activeBroadcastsRow = this.db
+      .prepare('SELECT COUNT(*) AS total FROM scheduled_posts WHERE enabled = 1')
+      .get() as { total: number };
+
+    const dailyRows = this.db
+      .prepare(
+        `SELECT
+           substr(updated_at, 1, 10) AS day,
+           SUM(CASE WHEN status = 'DELIVERED' THEN 1 ELSE 0 END) AS delivered,
+           SUM(CASE WHEN status = 'FAILED' THEN 1 ELSE 0 END) AS failed
+         FROM deliveries
+         WHERE datetime(updated_at) >= datetime('now', '-6 days', 'start of day')
+         GROUP BY day`
+      )
+      .all() as Array<{ day: string; delivered: number | null; failed: number | null }>;
+
+    const dayMap = new Map(
+      dailyRows.map((r) => [
+        r.day,
+        { delivered: Number(r.delivered ?? 0), failed: Number(r.failed ?? 0) },
+      ])
+    );
+
+    const daily: AnalyticsResponse['daily'] = [];
+    let sevenDaySum = 0;
+    const fmt = new Intl.DateTimeFormat('id-ID', { weekday: 'short', day: '2-digit' });
+    for (let i = 6; i >= 0; i -= 1) {
+      const d = new Date(Date.now() - i * 86_400_000);
+      const isoDay = d.toISOString().slice(0, 10);
+      const bucket = dayMap.get(isoDay) ?? { delivered: 0, failed: 0 };
+      sevenDaySum += bucket.delivered;
+      daily.push({
+        date: isoDay,
+        label: fmt.format(d),
+        delivered: bucket.delivered,
+        failed: bucket.failed,
+      });
+    }
+
+    const topSourceRows = this.db
+      .prepare(
+        `SELECT s.name AS name, s.type AS type, COUNT(*) AS count
+         FROM deliveries d
+         JOIN items i ON i.id = d.item_id
+         JOIN sources s ON s.id = i.source_id
+         WHERE d.status = 'DELIVERED'
+         GROUP BY s.id
+         ORDER BY count DESC
+         LIMIT 5`
+      )
+      .all() as Array<{ name: string; type: SourceType; count: number }>;
+
+    const topDestRows = this.db
+      .prepare(
+        `SELECT dest.name AS name, dest.type AS type, COUNT(*) AS count
+         FROM deliveries d
+         JOIN destinations dest ON dest.id = d.destination_id
+         WHERE d.status = 'DELIVERED'
+         GROUP BY dest.id
+         ORDER BY count DESC
+         LIMIT 5`
+      )
+      .all() as Array<{ name: string; type: DestinationType; count: number }>;
+
+    return {
+      summary: {
+        totalDelivered,
+        totalFailed,
+        totalDrafts,
+        totalPending,
+        successRate,
+        avgPerDay: Number((sevenDaySum / 7).toFixed(1)),
+        activeBroadcasts: Number(activeBroadcastsRow.total ?? 0),
+      },
+      daily,
+      topSources: topSourceRows.map((r) => ({
+        name: String(r.name),
+        type: r.type,
+        count: Number(r.count),
+      })),
+      topDestinations: topDestRows.map((r) => ({
+        name: String(r.name),
+        type: r.type,
+        count: Number(r.count),
+      })),
     };
   }
 }

@@ -240,28 +240,32 @@ export function SourcesTab({
 
   return (
     <div className="space-y-8">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
+      <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+        <div className="min-w-0">
           <h1 className="text-2xl font-semibold tracking-[-0.03em] text-[var(--fg-primary)]">Sources</h1>
           <p className="mt-1 text-sm text-[var(--fg-secondary)]">
-            Pantau X, YouTube Channel, Telegram Publik, Bluesky, RSS/IG/TikTok Bridge, dan Custom Inbound Webhook.
+            Pantau X, YouTube, Telegram Publik, Bluesky, RSS Bridge, dan Custom Webhook.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="grid shrink-0 grid-cols-2 gap-2 sm:flex sm:items-center">
           <button
             type="button"
             onClick={() => {
               if (!bulkDestId && destinations.length > 0) setBulkDestId(destinations[0].id);
               setDrawerMode('bulk');
             }}
-            className="btn-secondary"
+            className="btn-secondary whitespace-nowrap"
           >
-            <Layers className="h-3.5 w-3.5" />
+            <Layers className="h-3.5 w-3.5 shrink-0" />
             Bulk Akun X
           </button>
-          <button type="button" onClick={() => setDrawerMode('single')} className="btn-primary">
-            <Plus className="h-3.5 w-3.5" />
+          <button
+            type="button"
+            onClick={() => setDrawerMode('single')}
+            className="btn-primary whitespace-nowrap"
+          >
+            <Plus className="h-3.5 w-3.5 shrink-0" />
             Tambah Sumber
           </button>
         </div>
@@ -321,12 +325,12 @@ export function SourcesTab({
           {sources.map((s) => (
             <div
               key={s.id}
-              className="flex flex-col gap-3 px-4 py-3.5 transition-colors hover:bg-[var(--bg-hover)] lg:flex-row lg:items-center lg:justify-between"
+              className="flex flex-col gap-3.5 px-4 py-4 transition-colors hover:bg-[var(--bg-hover)] xl:flex-row xl:items-center xl:justify-between"
             >
-              <div className="min-w-0 space-y-1">
-                <div className="flex flex-wrap items-center gap-2.5">
+              <div className="min-w-0 flex-1 space-y-1.5">
+                <div className="flex flex-wrap items-center gap-2">
                   <span
-                    className={`h-2 w-2 rounded-full ${
+                    className={`h-2 w-2 shrink-0 rounded-full ${
                       s.lastError
                         ? 'bg-[var(--signal-err)]'
                         : s.enabled
@@ -339,8 +343,8 @@ export function SourcesTab({
                     size={14}
                     branded={s.type !== 'x'}
                   />
-                  <span className="text-sm font-medium text-[var(--fg-primary)]">{s.name}</span>
-                  <span className="rounded border border-[var(--border-hairline)] px-1.5 py-0.5 font-mono text-[10px] uppercase text-[var(--fg-secondary)]">
+                  <span className="truncate text-sm font-medium text-[var(--fg-primary)]">{s.name}</span>
+                  <span className="shrink-0 rounded border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-1.5 py-0.5 font-mono text-[10px] uppercase text-[var(--fg-secondary)]">
                     {s.type}
                   </span>
                   {!s.enabled && (
@@ -350,9 +354,9 @@ export function SourcesTab({
                     <span className="font-mono text-[11px] text-[var(--fg-secondary)]">Seeding...</span>
                   )}
                 </div>
-                <div className="flex flex-wrap gap-x-4 gap-y-1 font-mono text-xs tabular-nums text-[var(--fg-secondary)]">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-xs tabular-nums text-[var(--fg-secondary)]">
                   {s.type === 'webhook' ? (
-                    <span className="max-w-md truncate">
+                    <span className="max-w-full truncate sm:max-w-md">
                       <PrivacyValue
                         value={getWebhookUrl(s)}
                         hidden={privacyHidden}
@@ -367,16 +371,20 @@ export function SourcesTab({
                     {formatRelativeTime(s.lastPolledAt)}
                   </span>
                 </div>
-                {s.lastError && <p className="text-xs text-[var(--signal-err)]">{s.lastError}</p>}
+                {s.lastError && (
+                  <p className="break-words text-xs leading-relaxed text-[var(--signal-err)]">
+                    {s.lastError}
+                  </p>
+                )}
               </div>
 
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                 {s.type === 'webhook' ? (
                   <>
                     <button
                       type="button"
                       onClick={() => void handleCopyWebhook(s)}
-                      className="btn-secondary !min-h-8 !px-2.5 !text-xs"
+                      className="btn-secondary !min-h-8 whitespace-nowrap !px-2.5 !text-xs"
                     >
                       {copiedId === s.id ? (
                         <Check className="h-3.5 w-3.5 text-[var(--signal-live)]" />
@@ -389,7 +397,7 @@ export function SourcesTab({
                       type="button"
                       disabled={busyId === s.id}
                       onClick={() => void handleTestWebhook(s)}
-                      className="btn-secondary !min-h-8 !px-2.5 !text-xs"
+                      className="btn-secondary !min-h-8 whitespace-nowrap !px-2.5 !text-xs"
                     >
                       <Send className="h-3.5 w-3.5" />
                       Tes Push
@@ -401,7 +409,7 @@ export function SourcesTab({
                       type="button"
                       disabled={busyId === s.id}
                       onClick={() => void handleTest(s)}
-                      className="btn-secondary !min-h-8 !px-2.5 !text-xs"
+                      className="btn-secondary !min-h-8 whitespace-nowrap !px-2.5 !text-xs"
                     >
                       <Eye className="h-3.5 w-3.5" />
                       Pratinjau
@@ -410,16 +418,16 @@ export function SourcesTab({
                       type="button"
                       disabled={busyId === s.id}
                       onClick={() => void handleSync(s, false)}
-                      className="btn-secondary !min-h-8 !px-2.5 !text-xs"
+                      className="btn-secondary !min-h-8 whitespace-nowrap !px-2.5 !text-xs"
                     >
                       <RefreshCw className={`h-3.5 w-3.5 ${busyId === s.id ? 'spin-refresh' : ''}`} />
-                      Sync
+                      {busyId === s.id ? 'Menyinkron...' : 'Sync'}
                     </button>
                     <button
                       type="button"
                       disabled={busyId === s.id}
                       onClick={() => void handleSync(s, true)}
-                      className="btn-secondary !min-h-8 !px-2.5 !text-xs"
+                      className="btn-secondary !min-h-8 whitespace-nowrap !px-2.5 !text-xs"
                       title="Kirim paksa 1 postingan terbaru ke semua route aktif"
                     >
                       <Send className="h-3.5 w-3.5" />

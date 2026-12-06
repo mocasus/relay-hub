@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Activity,
+  BarChart3,
   Check,
   ChevronDown,
   Eye,
@@ -9,6 +11,7 @@ import {
   ListChecks,
   Moon,
   PauseCircle,
+  PenSquare,
   PlayCircle,
   Radio,
   Send,
@@ -33,21 +36,33 @@ import { PlatformIcon } from './components/PlatformIcon';
 import { PrivacyValue } from './components/PrivacyValue';
 import { RefreshButton } from './components/RefreshButton';
 import { OverviewTab } from './components/OverviewTab';
+import { ComposeTab } from './components/ComposeTab';
 import { SourcesTab } from './components/SourcesTab';
 import { DestinationsTab } from './components/DestinationsTab';
 import { RoutesTab } from './components/RoutesTab';
+import { AnalyticsTab } from './components/AnalyticsTab';
 import { QueueTab, SettingsTab } from './components/QueueAndSettings';
 import { QrModal } from './components/QrModal';
 
-export type TabKey = 'overview' | 'sources' | 'destinations' | 'routes' | 'queue' | 'settings';
+export type TabKey =
+  | 'overview'
+  | 'compose'
+  | 'sources'
+  | 'destinations'
+  | 'routes'
+  | 'queue'
+  | 'analytics'
+  | 'settings';
 export type ThemeMode = 'dark' | 'light';
 
 const NAV_ITEMS: Array<{ key: TabKey; label: string; icon: typeof Activity }> = [
   { key: 'overview', label: 'Overview', icon: Activity },
+  { key: 'compose', label: 'Compose', icon: PenSquare },
   { key: 'sources', label: 'Sources', icon: Radio },
   { key: 'destinations', label: 'Destinations', icon: Send },
   { key: 'routes', label: 'Routes', icon: GitBranch },
   { key: 'queue', label: 'Queue', icon: ListChecks },
+  { key: 'analytics', label: 'Analytics', icon: BarChart3 },
   { key: 'settings', label: 'Settings', icon: Settings },
 ];
 
@@ -348,7 +363,10 @@ export function App() {
         <header className="sticky top-0 z-30 border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)]/90 backdrop-blur-xs">
           <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-2 px-4 sm:gap-3 sm:px-8">
             <div className="flex min-w-0 items-center gap-3">
-              <span className="shrink-0 lg:hidden">
+              <span className="shrink-0 sm:hidden">
+                <RelayHubLogo size={22} withWordmark={false} mode={relayMode} />
+              </span>
+              <span className="hidden shrink-0 sm:inline lg:hidden">
                 <RelayHubLogo size={20} mode={relayMode} />
               </span>
               <span className="hidden truncate text-sm font-medium text-[var(--fg-primary)] lg:inline">
@@ -439,7 +457,7 @@ export function App() {
                   }`}
                 />
                 <PlatformIcon platform="whatsapp-channel" size={13} branded />
-                <span className="max-w-[110px] truncate font-mono text-[11px]">
+                <span className="hidden max-w-[110px] truncate font-mono text-[11px] sm:inline">
                   {waConnected && wa?.phone ? (
                     <PrivacyValue
                       value={`+${wa.phone}`}
@@ -504,7 +522,7 @@ export function App() {
 
           <nav
             aria-label="Navigasi mobile"
-            className="flex gap-1 overflow-x-auto border-t border-[var(--border-hairline)] px-3 py-2 lg:hidden"
+            className="no-scrollbar flex gap-1 overflow-x-auto border-t border-[var(--border-hairline)] px-3 py-2 lg:hidden"
           >
             {NAV_ITEMS.map(({ key, label, icon: Icon }) => {
               const active = tab === key;
@@ -528,29 +546,7 @@ export function App() {
           </nav>
         </header>
 
-        <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-8 sm:px-8">
-          {notice && (
-            <div
-              role="status"
-              style={{
-                borderColor: notice.isError ? 'var(--signal-err-border)' : 'var(--signal-live-border)',
-                backgroundColor: notice.isError ? 'var(--signal-err-bg)' : 'var(--signal-live-bg)',
-                color: notice.isError ? 'var(--signal-err)' : 'var(--signal-live)',
-              }}
-              className="animate-toast mb-7 flex items-start justify-between gap-3 rounded-lg border px-4 py-3 text-sm"
-            >
-              <p className="leading-relaxed">{notice.text}</p>
-              <button
-                type="button"
-                onClick={() => setNotice(null)}
-                className="shrink-0 rounded p-1 hover:bg-[var(--bg-active)]"
-                aria-label="Tutup notifikasi"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-          )}
-
+        <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-6 sm:px-8 sm:py-8">
           <div key={tab} className="animate-view">
             {tab === 'overview' && (
               <OverviewTab
@@ -565,6 +561,14 @@ export function App() {
                 onRefresh={loadAll}
                 onOpenQr={() => setQrOpen(true)}
                 onNavigate={(target) => setTab(target)}
+                onNotify={notify}
+              />
+            )}
+
+            {tab === 'compose' && (
+              <ComposeTab
+                destinations={destinations}
+                onReloadAll={() => void loadAll()}
                 onNotify={notify}
               />
             )}
@@ -613,6 +617,8 @@ export function App() {
               />
             )}
 
+            {tab === 'analytics' && <AnalyticsTab onNotify={notify} />}
+
             {tab === 'settings' && (
               <SettingsTab
                 whatsappStatus={wa ?? null}
@@ -628,6 +634,31 @@ export function App() {
           </div>
         </main>
       </div>
+
+      {/* Non-intrusive Floating Toast (never jumps layout or clips on sync) */}
+      {notice &&
+        createPortal(
+          <div
+            role="status"
+            style={{
+              borderColor: notice.isError ? 'var(--signal-err-border)' : 'var(--signal-live-border)',
+              backgroundColor: 'var(--bg-surface)',
+              color: notice.isError ? 'var(--signal-err)' : 'var(--signal-live)',
+            }}
+            className="animate-toast fixed right-4 bottom-4 left-4 z-50 flex items-start justify-between gap-3 rounded-xl border px-4 py-3 text-sm shadow-2xl sm:left-auto sm:w-full sm:max-w-md"
+          >
+            <p className="min-w-0 flex-1 break-words leading-relaxed">{notice.text}</p>
+            <button
+              type="button"
+              onClick={() => setNotice(null)}
+              className="shrink-0 rounded p-1 text-[var(--fg-secondary)] hover:bg-[var(--bg-active)] hover:text-[var(--fg-primary)]"
+              aria-label="Tutup notifikasi"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>,
+          document.body
+        )}
 
       <QrModal
         open={qrOpen}

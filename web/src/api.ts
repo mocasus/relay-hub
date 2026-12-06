@@ -1,4 +1,5 @@
 import type {
+  AnalyticsResponse,
   AppSettings,
   DeliveryRecord,
   DeliveryStatus,
@@ -11,6 +12,7 @@ import type {
   PreviewPostItem,
   RouteFilters,
   RouteRecord,
+  ScheduledPostRecord,
   SourceConfig,
   SourceRecord,
   SourceType,
@@ -58,7 +60,39 @@ async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   getOverview: () => apiRequest<OverviewResponse>('/api/overview'),
+  getAnalytics: () => apiRequest<AnalyticsResponse>('/api/analytics'),
   getDiagnostics: () => apiRequest<DiagnosticsResponse>('/api/diagnostics'),
+
+  listBroadcasts: () => apiRequest<{ broadcasts: ScheduledPostRecord[] }>('/api/broadcasts'),
+  createBroadcast: (payload: {
+    title?: string;
+    text: string;
+    mediaUrl?: string;
+    mediaType?: 'image' | 'video';
+    destinationIds: string[];
+    repeatEveryHours?: number;
+    nextRunAt?: string;
+    sendNow?: boolean;
+  }) =>
+    apiRequest<{
+      broadcast: ScheduledPostRecord;
+      runResult?: { sentCount: number; errors: string[] };
+    }>('/api/broadcasts', { method: 'POST', body: JSON.stringify(payload) }),
+  updateBroadcast: (
+    id: string,
+    patch: Partial<{ enabled: boolean; repeatEveryHours: number; nextRunAt: string }>
+  ) =>
+    apiRequest<{ broadcast: ScheduledPostRecord }>(`/api/broadcasts/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  runBroadcastNow: (id: string) =>
+    apiRequest<{ ok: boolean; sentCount: number; errors: string[]; broadcast: ScheduledPostRecord }>(
+      `/api/broadcasts/${id}/run`,
+      { method: 'POST' }
+    ),
+  deleteBroadcast: (id: string) =>
+    apiRequest<{ deleted: boolean }>(`/api/broadcasts/${id}`, { method: 'DELETE' }),
 
   getWhatsAppStatus: () => apiRequest<WhatsAppSessionStatus>('/api/whatsapp/status'),
   connectWhatsApp: () => apiRequest<WhatsAppSessionStatus>('/api/whatsapp/connect', { method: 'POST' }),
@@ -169,6 +203,10 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ renderedText }),
     }),
+  approveAllDrafts: () =>
+    apiRequest<{ ok: boolean; count: number }>('/api/deliveries/approve-all', { method: 'POST' }),
+  retryAllFailed: () =>
+    apiRequest<{ ok: boolean; count: number }>('/api/deliveries/retry-failed', { method: 'POST' }),
 
   getSettings: () => apiRequest<{ settings: AppSettings }>('/api/settings'),
   updateSettings: (patch: Partial<AppSettings> & { xRawCookie?: string }) =>

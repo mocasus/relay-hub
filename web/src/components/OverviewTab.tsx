@@ -367,8 +367,8 @@ export function OverviewTab({
   return (
     <div className="space-y-9">
       {/* Header */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
+      <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+        <div className="min-w-0">
           <h1 className="text-2xl font-semibold tracking-[-0.03em] text-[var(--fg-primary)]">
             Overview
           </h1>
@@ -377,10 +377,20 @@ export function OverviewTab({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <RefreshButton onClick={onRefresh} loading={loading} label="Segarkan" doneLabel="Tersinkron" />
-          <button type="button" onClick={() => void openQuickPipelineDrawer()} className="btn-primary">
-            <SlidersHorizontal className="h-3.5 w-3.5" />
+        <div className="grid shrink-0 grid-cols-2 gap-2 sm:flex sm:items-center">
+          <RefreshButton
+            onClick={onRefresh}
+            loading={loading}
+            label="Segarkan"
+            doneLabel="Tersinkron"
+            className="btn-secondary whitespace-nowrap"
+          />
+          <button
+            type="button"
+            onClick={() => void openQuickPipelineDrawer()}
+            className="btn-primary whitespace-nowrap"
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
             Setup 1-Klik
           </button>
         </div>

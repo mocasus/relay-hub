@@ -258,3 +258,47 @@ export interface OverviewResponse {
   };
   recentDeliveries: DeliveryRecord[];
 }
+
+export interface ScheduledPostRecord {
+  id: string;
+  title: string;
+  text: string;
+  mediaUrl: string | null;
+  mediaType: 'image' | 'video' | null;
+  destinationIds: string[];
+  repeatEveryHours: number;
+  nextRunAt: string;
+  lastRunAt: string | null;
+  runCount: number;
+  enabled: boolean;
+  lastError: string | null;
+  createdAt: string;
+}
+
+export interface AnalyticsResponse {
+  summary: {
+    totalDelivered: number;
+    totalFailed: number;
+    totalDrafts: number;
+    totalPending: number;
+    successRate: number;
+    avgPerDay: number;
+    activeBroadcasts: number;
+  };
+  daily: Array<{
+    date: string;
+    label: string;
+    delivered: number;
+    failed: number;
+  }>;
+  topSources: Array<{
+    name: string;
+    type: SourceType;
+    count: number;
+  }>;
+  topDestinations: Array<{
+    name: string;
+    type: DestinationType;
+    count: number;
+  }>;
+}

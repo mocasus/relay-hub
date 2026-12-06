@@ -143,5 +143,31 @@ describe('HTTP API smoke tests', () => {
     expect(publishData.ok).toBe(true);
     expect(publishData.enqueuedCount).toBe(1);
     expect(publishData.status).toBe('DRAFT');
+
+    const approveAllRes = await fetch(`${baseUrl}/api/deliveries/approve-all`, { method: 'POST' });
+    expect(approveAllRes.status).toBe(200);
+    const approveAllData = (await approveAllRes.json()) as { ok: boolean; count: number };
+    expect(approveAllData.count).toBeGreaterThanOrEqual(1);
+
+    const bcastRes = await fetch(`${baseUrl}/api/broadcasts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: 'Promo Kuliner Berkala',
+        text: 'Yuk join saluran kuliner Gunpat!',
+        destinationIds: [destId],
+        repeatEveryHours: 6,
+      }),
+    });
+    expect(bcastRes.status).toBe(201);
+
+    const analyticsRes = await fetch(`${baseUrl}/api/analytics`);
+    expect(analyticsRes.status).toBe(200);
+    const analytics = (await analyticsRes.json()) as {
+      summary: { activeBroadcasts: number };
+      daily: Array<{ date: string }>;
+    };
+    expect(analytics.summary.activeBroadcasts).toBe(1);
+    expect(analytics.daily).toHaveLength(7);
   });
 });

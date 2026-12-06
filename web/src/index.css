@@ -542,6 +542,15 @@ html.light .privacy-spoiler-veil {
   animation: beam-travel 2.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
 details .details-chevron {
   transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }

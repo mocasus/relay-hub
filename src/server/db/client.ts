@@ -79,6 +79,22 @@ CREATE INDEX IF NOT EXISTS idx_deliveries_queue
 
 CREATE INDEX IF NOT EXISTS idx_items_source_published
   ON items(source_id, published_at DESC);
+
+CREATE TABLE IF NOT EXISTS scheduled_posts (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  text TEXT NOT NULL,
+  media_url TEXT,
+  media_type TEXT,
+  destination_ids_json TEXT NOT NULL DEFAULT '[]',
+  repeat_every_hours INTEGER NOT NULL DEFAULT 0,
+  next_run_at TEXT NOT NULL,
+  last_run_at TEXT,
+  run_count INTEGER NOT NULL DEFAULT 0,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  last_error TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 `;
 
 export function createDatabase(dbPath: string): DatabaseSync {

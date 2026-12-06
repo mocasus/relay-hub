@@ -7,6 +7,7 @@ import { createDatabase } from './db/client.js';
 import { RelayRepository } from './db/repositories.js';
 import { SourcePoller } from './engine/poller.js';
 import { DeliveryWorker } from './engine/worker.js';
+import { BroadcastScheduler } from './engine/broadcast-scheduler.js';
 import { createApiRouter } from './api/routes.js';
 import { localBaileys } from './adapters/destinations/whatsapp-baileys.js';
 
@@ -18,10 +19,20 @@ export function createApp(opts?: { dbPath?: string; dataDir?: string; startLoops
   const repo = new RelayRepository(db);
   const poller = new SourcePoller(repo);
   const worker = new DeliveryWorker(repo, dataDir);
+  const scheduler = new BroadcastScheduler(repo, dataDir);
 
   const app = express();
   app.use(express.json({ limit: '2mb' }));
-  app.use('/api', createApiRouter({ repo, poller, dataDir, autoSeedOnCreate: opts?.startLoops !== false }));
+  app.use(
+    '/api',
+    createApiRouter({
+      repo,
+      poller,
+      scheduler,
+      dataDir,
+      autoSeedOnCreate: opts?.startLoops !== false,
+    })
+  );
 
   const webDistDir = path.resolve(import.meta.dirname, '../web');
   if (fs.existsSync(webDistDir)) {
@@ -34,6 +45,7 @@ export function createApp(opts?: { dbPath?: string; dataDir?: string; startLoops
   if (opts?.startLoops !== false) {
     poller.start();
     worker.start();
+    scheduler.start();
 
     // Auto-resume local Baileys session if the user already scanned QR previously
     const settings = repo.getSettings();
@@ -42,7 +54,7 @@ export function createApp(opts?: { dbPath?: string; dataDir?: string; startLoops
     }
   }
 
-  return { app, db, repo, poller, worker };
+  return { app, db, repo, poller, worker, scheduler };
 }
 
 const isEntryPoint =
@@ -50,7 +62,7 @@ const isEntryPoint =
   path.resolve(process.argv[1]) === path.resolve(import.meta.filename);
 
 if (isEntryPoint) {
-  const { app, db, poller, worker } = createApp();
+  const { app, db, poller, worker, scheduler } = createApp();
   const server = app.listen(envConfig.port, () => {
     logger.info({ port: envConfig.port, dataDir: envConfig.dataDir }, 'RelayHub server listening');
   });
@@ -59,6 +71,7 @@ if (isEntryPoint) {
     logger.info('Shutting down RelayHub...');
     poller.stop();
     worker.stop();
+    scheduler.stop();
     server.close(() => {
       db.close();
       process.exit(0);
