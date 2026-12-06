@@ -181,8 +181,8 @@ export function DestinationsTab({
     <div className="space-y-9">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-2xl font-semibold tracking-[-0.03em] text-[#FAFAFA]">Destinations</h1>
-          <p className="mt-1 text-sm text-[#A1A1AA]">
+          <h1 className="text-2xl font-semibold tracking-[-0.03em] text-[var(--fg-primary)]">Destinations</h1>
+          <p className="mt-1 text-sm text-[var(--fg-secondary)]">
             Saluran WhatsApp, Telegram Channel, dan Discord Webhook tujuan.
           </p>
         </div>
@@ -205,8 +205,8 @@ export function DestinationsTab({
       </div>
 
       {!isWaConnected && whatsappStatus && (
-        <div className="flex flex-col gap-3 rounded-lg border border-white/[0.1] bg-[#0F0F12] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-          <p className="text-xs text-[#A1A1AA]">
+        <div className="flex flex-col gap-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-xs text-[var(--fg-secondary)]">
             WhatsApp belum terhubung ({whatsappStatus.status}). Tautkan dulu untuk memindai daftar saluran otomatis.
           </p>
           <button type="button" onClick={onOpenQr} className="btn-primary !min-h-8 shrink-0 !text-xs">
@@ -220,40 +220,40 @@ export function DestinationsTab({
       {discoveredChannels.length > 0 && (
         <section>
           <div className="mb-3 flex items-center justify-between">
-            <h2 className="text-sm font-medium text-[#FAFAFA]">
+            <h2 className="text-sm font-medium text-[var(--fg-primary)]">
               Saluran WA Terdeteksi ({discoveredChannels.length})
             </h2>
-            <span className="text-xs text-[#A1A1AA]">1 klik untuk menambahkan</span>
+            <span className="text-xs text-[var(--fg-secondary)]">1 klik untuk menambahkan</span>
           </div>
 
-          <div className="divide-y divide-white/[0.08] overflow-hidden rounded-lg border border-white/[0.08] bg-[#0F0F12]">
+          <div className="divide-y divide-[var(--border-hairline)] overflow-hidden rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
             {discoveredChannels.map((ch) => {
               const alreadyAdded = savedChannelJids.has(ch.id);
               return (
                 <div
                   key={ch.id}
-                  className="flex flex-col gap-3 px-4 py-3.5 transition-colors hover:bg-white/[0.02] sm:flex-row sm:items-center sm:justify-between"
+                  className="flex flex-col gap-3 px-4 py-3.5 transition-colors hover:bg-[var(--bg-hover)] sm:flex-row sm:items-center sm:justify-between"
                 >
                   <div className="min-w-0 space-y-0.5">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-sm font-medium text-[#FAFAFA]">{ch.name}</span>
+                      <span className="text-sm font-medium text-[var(--fg-primary)]">{ch.name}</span>
                       {ch.role && (
-                        <span className="rounded border border-[#34D399]/25 bg-[#34D399]/10 px-1.5 py-0.5 font-mono text-[10px] text-[#34D399]">
+                        <span className="rounded border border-[var(--signal-live-border)] bg-[var(--signal-live-bg)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--signal-live)]">
                           {ch.role}
                         </span>
                       )}
                       {typeof ch.subscribersCount === 'number' && (
-                        <span className="font-mono text-xs tabular-nums text-[#A1A1AA]">
+                        <span className="font-mono text-xs tabular-nums text-[var(--fg-secondary)]">
                           {ch.subscribersCount.toLocaleString('id-ID')} pengikut
                         </span>
                       )}
                     </div>
-                    <p className="truncate font-mono text-xs text-[#A1A1AA]">{ch.id}</p>
+                    <p className="truncate font-mono text-xs text-[var(--fg-secondary)]">{ch.id}</p>
                   </div>
 
                   <div className="shrink-0">
                     {alreadyAdded ? (
-                      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#34D399]">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--signal-live)]">
                         <Check className="h-3.5 w-3.5" />
                         Tersimpan
                       </span>
@@ -278,18 +278,18 @@ export function DestinationsTab({
 
       {/* Saved Destinations */}
       <section>
-        <h2 className="mb-3 text-sm font-medium text-[#FAFAFA]">
+        <h2 className="mb-3 text-sm font-medium text-[var(--fg-primary)]">
           Tujuan Tersimpan ({destinations.length})
         </h2>
 
         {destinations.length === 0 ? (
-          <div className="border-t border-white/[0.08] py-12 text-center">
-            <p className="text-sm text-[#A1A1AA]">
+          <div className="border-t border-[var(--border-hairline)] py-12 text-center">
+            <p className="text-sm text-[var(--fg-secondary)]">
               Belum ada tujuan tersimpan. Pilih saluran di atas atau klik "Tambah Tujuan".
             </p>
           </div>
         ) : (
-          <div className="divide-y divide-white/[0.08] border-y border-white/[0.08]">
+          <div className="divide-y divide-[var(--border-hairline)] border-y border-[var(--border-hairline)]">
             {destinations.map((d) => {
               const targetSummary =
                 d.type === 'whatsapp-channel'
@@ -308,16 +308,16 @@ export function DestinationsTab({
               return (
                 <div
                   key={d.id}
-                  className="flex flex-col gap-3 py-4 transition-colors hover:bg-white/[0.02] sm:flex-row sm:items-center sm:justify-between"
+                  className="flex flex-col gap-3 py-4 transition-colors hover:bg-[var(--bg-hover)] sm:flex-row sm:items-center sm:justify-between"
                 >
                   <div className="min-w-0 space-y-0.5">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-sm font-medium text-[#FAFAFA]">{d.name}</span>
-                      <span className="rounded border border-white/10 px-1.5 py-0.5 font-mono text-[10px] text-[#A1A1AA]">
+                      <span className="text-sm font-medium text-[var(--fg-primary)]">{d.name}</span>
+                      <span className="rounded border border-[var(--border-hairline)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--fg-secondary)]">
                         {typeLabel}
                       </span>
                     </div>
-                    <p className="truncate font-mono text-xs text-[#A1A1AA]">{targetSummary}</p>
+                    <p className="truncate font-mono text-xs text-[var(--fg-secondary)]">{targetSummary}</p>
                   </div>
 
                   <div className="flex items-center gap-1.5">
@@ -355,7 +355,7 @@ export function DestinationsTab({
       >
         <form onSubmit={handleAdd} className="space-y-5">
           <div>
-            <p className="mb-2 text-xs font-medium text-[#A1A1AA]">Platform</p>
+            <p className="mb-2 text-xs font-medium text-[var(--fg-secondary)]">Platform</p>
             <div className="segmented-track w-full">
               <button
                 type="button"
@@ -386,7 +386,7 @@ export function DestinationsTab({
 
           {type === 'whatsapp-channel' && (
             <div className="space-y-2">
-              <label htmlFor="dest-wa-jid" className="block text-xs font-medium text-[#A1A1AA]">
+              <label htmlFor="dest-wa-jid" className="block text-xs font-medium text-[var(--fg-secondary)]">
                 Link Undangan Saluran atau JID <code className="font-mono">@newsletter</code>
               </label>
               <div className="flex gap-2">
@@ -409,14 +409,14 @@ export function DestinationsTab({
                   {resolving ? 'Cek...' : 'Cek Link'}
                 </button>
               </div>
-              <p className="text-[11px] text-[#A1A1AA]">
+              <p className="text-[11px] text-[var(--fg-secondary)]">
                 Klik "Cek Link" untuk mengisi JID dan nama saluran secara otomatis.
               </p>
             </div>
           )}
 
           <div>
-            <label htmlFor="dest-name" className="mb-1.5 block text-xs font-medium text-[#A1A1AA]">
+            <label htmlFor="dest-name" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
               Nama Tujuan
             </label>
             <input
@@ -433,7 +433,7 @@ export function DestinationsTab({
           {type === 'telegram' && (
             <>
               <div>
-                <label htmlFor="dest-tg-token" className="mb-1.5 block text-xs font-medium text-[#A1A1AA]">
+                <label htmlFor="dest-tg-token" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
                   Telegram Bot Token
                 </label>
                 <input
@@ -447,7 +447,7 @@ export function DestinationsTab({
                 />
               </div>
               <div>
-                <label htmlFor="dest-tg-chat" className="mb-1.5 block text-xs font-medium text-[#A1A1AA]">
+                <label htmlFor="dest-tg-chat" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
                   Channel / Chat ID
                 </label>
                 <input
@@ -465,7 +465,7 @@ export function DestinationsTab({
 
           {type === 'discord' && (
             <div>
-              <label htmlFor="dest-dc-url" className="mb-1.5 block text-xs font-medium text-[#A1A1AA]">
+              <label htmlFor="dest-dc-url" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
                 Discord Webhook URL
               </label>
               <input
@@ -480,7 +480,7 @@ export function DestinationsTab({
             </div>
           )}
 
-          <div className="flex justify-end gap-2 border-t border-white/[0.08] pt-4">
+          <div className="flex justify-end gap-2 border-t border-[var(--border-hairline)] pt-4">
             <button type="button" onClick={() => setDrawerOpen(false)} className="btn-secondary">
               Batal
             </button>

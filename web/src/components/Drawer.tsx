@@ -23,7 +23,7 @@ export function Drawer({ open, title, subtitle, onClose, children }: DrawerProps
 
   return (
     <div
-      className="animate-backdrop fixed inset-0 z-50 flex justify-end bg-black/70 backdrop-blur-xs"
+      className="animate-backdrop fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-labelledby="drawer-heading"
@@ -31,13 +31,13 @@ export function Drawer({ open, title, subtitle, onClose, children }: DrawerProps
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="animate-drawer flex h-dvh w-full max-w-lg flex-col border-l border-white/[0.1] bg-[#0F0F12] shadow-2xl">
-        <div className="flex items-start justify-between gap-4 border-b border-white/[0.08] px-6 py-4">
+      <div className="animate-drawer flex h-dvh w-full max-w-lg flex-col border-l border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-2xl">
+        <div className="flex items-start justify-between gap-4 border-b border-[var(--border-hairline)] px-6 py-4">
           <div className="min-w-0">
-            <h2 id="drawer-heading" className="text-base font-semibold text-[#FAFAFA]">
+            <h2 id="drawer-heading" className="text-base font-semibold text-[var(--fg-primary)]">
               {title}
             </h2>
-            {subtitle && <p className="mt-0.5 text-xs text-[#A1A1AA]">{subtitle}</p>}
+            {subtitle && <p className="mt-0.5 text-xs text-[var(--fg-secondary)]">{subtitle}</p>}
           </div>
           <button
             type="button"

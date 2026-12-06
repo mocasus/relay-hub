@@ -38,6 +38,7 @@ export class DeliveryWorker {
 
   async processNext(opts?: { skipDelay?: boolean }): Promise<boolean> {
     if (this.processing) return false;
+    if (this.repo.getSettings().relayMode === 'paused') return false;
     this.processing = true;
 
     try {

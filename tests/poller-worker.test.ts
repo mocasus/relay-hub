@@ -171,4 +171,43 @@ describe('Poller baseline seeding, deduplication, and worker delivery', () => {
 
     db.close();
   });
+
+  it('respects global relayMode review (forces DRAFT) and paused (holds worker)', async () => {
+    const db = createDatabase(':memory:');
+    const repo = new RelayRepository(db);
+
+    repo.updateSettings({ relayMode: 'review' });
+    const source = repo.createSource({ type: 'x', name: '@mode_demo', config: { username: 'mode_demo' } });
+    repo.updateSource(source.id, { seeded: true });
+    const dest = repo.createDestination({
+      type: 'whatsapp-channel',
+      name: 'Saluran Mode',
+      config: { channelJid: '120363000003@newsletter' },
+    });
+    repo.createRoute({ sourceId: source.id, destinationId: dest.id, autoPublish: true });
+
+    const mockAdapter: SourceAdapter = {
+      type: 'x',
+      label: 'Mock X',
+      validateConfig: () => {},
+      fetchLatest: async () => [makePost('401', 'Review mode post')],
+    };
+
+    const poller = new SourcePoller(repo, () => mockAdapter);
+    await poller.pollSource(source.id);
+    const [draft] = repo.listDeliveries();
+    expect(draft.status).toBe('DRAFT');
+
+    repo.approveDraftDelivery(draft.id);
+    repo.updateSettings({ relayMode: 'paused' });
+    const worker = new DeliveryWorker(repo, './data', () => ({
+      type: 'whatsapp-channel',
+      label: 'Mock WA',
+      validateConfig: () => {},
+      publish: async () => ({ externalMessageId: 'should-not-send' }),
+    }));
+    expect(await worker.processNext({ skipDelay: true })).toBe(false);
+
+    db.close();
+  });
 });

@@ -68,6 +68,7 @@ const updateRouteSchema = z.object({
 
 const updateSettingsSchema = z.object({
   waDriver: z.enum(['waha', 'baileys']).optional(),
+  relayMode: z.enum(['autopilot', 'review', 'paused']).optional(),
   wahaBaseUrl: z.string().trim().optional(),
   wahaApiKey: z.string().optional(),
   wahaSession: z.string().trim().optional(),
@@ -120,6 +121,7 @@ export function createApiRouter(deps: {
     const recentDeliveries = repo.listDeliveries(15);
     res.json({
       whatsapp,
+      relayMode: settings.relayMode,
       xAuth: {
         configured: xConfigured,
         mode: xConfigured ? 'cookie' : 'guest',
@@ -452,6 +454,9 @@ export function createApiRouter(deps: {
         patch.xCt0 = parsed.ct0;
       }
       const updated = repo.updateSettings(patch);
+      if (patch.relayMode) {
+        hubEvents.publish('settings.updated', { relayMode: updated.relayMode });
+      }
       res.json({ settings: updated });
     } catch (err) {
       res.status(400).json({ error: errorMessage(err) });

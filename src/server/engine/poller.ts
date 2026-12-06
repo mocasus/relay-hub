@@ -39,6 +39,7 @@ export class SourcePoller {
   }
 
   async tick(): Promise<void> {
+    if (this.repo.getSettings().relayMode === 'paused') return;
     const sources = this.repo.listSources().filter((s) => s.enabled);
     const now = Date.now();
 
@@ -169,11 +170,12 @@ export class SourcePoller {
             continue;
           }
 
+          const shouldAutoPublish = settings.relayMode !== 'review' && route.autoPublish;
           const created = this.repo.enqueueDelivery({
             routeId: route.id,
             itemId: item.id,
             destinationId: dest.id,
-            status: route.autoPublish ? 'PENDING' : 'DRAFT',
+            status: shouldAutoPublish ? 'PENDING' : 'DRAFT',
             renderedText,
             forceReset: Boolean(options?.forceEnqueueLatest),
           });

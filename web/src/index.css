@@ -9,15 +9,48 @@
   --bg-canvas: #09090B;
   --bg-surface: #0F0F12;
   --bg-elevated: #18181B;
+  --bg-active: rgba(255, 255, 255, 0.08);
   --bg-hover: rgba(255, 255, 255, 0.04);
+  --bg-thumb: #27272A;
   --border-hairline: rgba(255, 255, 255, 0.08);
   --border-strong: rgba(255, 255, 255, 0.16);
   --fg-primary: #FAFAFA;
   --fg-secondary: #A1A1AA;
-  --accent: #FAFAFA;
-  --accent-fg: #09090B;
+  --btn-primary-bg: linear-gradient(180deg, #FFFFFF 0%, #E8E8EC 100%);
+  --btn-primary-border: rgba(255, 255, 255, 0.9);
+  --btn-primary-fg: #09090B;
+  --btn-secondary-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.065) 0%, rgba(255, 255, 255, 0.03) 100%);
   --signal-live: #34D399;
+  --signal-live-bg: rgba(52, 211, 153, 0.1);
+  --signal-live-border: rgba(52, 211, 153, 0.28);
   --signal-err: #F87171;
+  --signal-err-bg: rgba(248, 113, 113, 0.1);
+  --signal-err-border: rgba(248, 113, 113, 0.28);
+  color-scheme: dark;
+}
+
+html.light {
+  --bg-canvas: #FFFFFF;
+  --bg-surface: #FAFAFA;
+  --bg-elevated: #F4F4F5;
+  --bg-active: rgba(9, 9, 11, 0.07);
+  --bg-hover: rgba(9, 9, 11, 0.035);
+  --bg-thumb: #FFFFFF;
+  --border-hairline: rgba(9, 9, 11, 0.09);
+  --border-strong: rgba(9, 9, 11, 0.18);
+  --fg-primary: #09090B;
+  --fg-secondary: #52525B;
+  --btn-primary-bg: linear-gradient(180deg, #18181B 0%, #09090B 100%);
+  --btn-primary-border: #09090B;
+  --btn-primary-fg: #FAFAFA;
+  --btn-secondary-bg: linear-gradient(180deg, #FFFFFF 0%, #F4F4F5 100%);
+  --signal-live: #059669;
+  --signal-live-bg: rgba(5, 150, 105, 0.1);
+  --signal-live-border: rgba(5, 150, 105, 0.28);
+  --signal-err: #DC2626;
+  --signal-err-bg: rgba(220, 38, 38, 0.08);
+  --signal-err-border: rgba(220, 38, 38, 0.25);
+  color-scheme: light;
 }
 
 html,
@@ -26,7 +59,7 @@ body {
   color: var(--fg-primary);
   font-family: var(--font-sans);
   overflow-x: hidden;
-  color-scheme: dark;
+  transition: background-color 180ms ease, color 180ms ease;
 }
 
 h1,
@@ -53,7 +86,6 @@ textarea {
   outline-offset: 2px;
 }
 
-/* Monochrome crisp white primary CTA (Vercel / Linear tactile depth) */
 .btn-primary {
   display: inline-flex;
   align-items: center;
@@ -62,21 +94,21 @@ textarea {
   min-height: 36px;
   padding: 0.45rem 0.95rem;
   border-radius: 0.4375rem;
-  background: linear-gradient(180deg, #FFFFFF 0%, #E8E8EC 100%);
-  border: 1px solid rgba(255, 255, 255, 0.9);
+  background: var(--btn-primary-bg);
+  border: 1px solid var(--btn-primary-border);
   box-shadow:
-    inset 0 1px 0 #FFFFFF,
-    0 1px 2px rgba(0, 0, 0, 0.45);
-  color: var(--accent-fg);
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 1px 2px rgba(0, 0, 0, 0.18);
+  color: var(--btn-primary-fg);
   font-size: 0.8125rem;
   font-weight: 600;
   letter-spacing: -0.01em;
   cursor: pointer;
-  transition: filter 130ms cubic-bezier(0.22, 1, 0.36, 1), transform 100ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: opacity 130ms ease, transform 100ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .btn-primary:hover:not(:disabled) {
-  filter: brightness(0.95);
+  opacity: 0.9;
 }
 
 .btn-primary:active:not(:disabled) {
@@ -88,7 +120,6 @@ textarea {
   cursor: not-allowed;
 }
 
-/* Sleek zinc translucent secondary keycap */
 .btn-secondary {
   display: inline-flex;
   align-items: center;
@@ -97,9 +128,8 @@ textarea {
   min-height: 36px;
   padding: 0.45rem 0.85rem;
   border-radius: 0.4375rem;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.065) 0%, rgba(255, 255, 255, 0.03) 100%);
+  background: var(--btn-secondary-bg);
   border: 1px solid var(--border-strong);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
   color: var(--fg-primary);
   font-size: 0.8125rem;
   font-weight: 500;
@@ -108,8 +138,7 @@ textarea {
 }
 
 .btn-secondary:hover:not(:disabled) {
-  border-color: rgba(255, 255, 255, 0.26);
-  background: rgba(255, 255, 255, 0.09);
+  background: var(--bg-active);
 }
 
 .btn-secondary:active:not(:disabled) {
@@ -139,7 +168,7 @@ textarea {
 }
 
 .btn-ghost:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--bg-active);
   color: var(--fg-primary);
 }
 
@@ -151,18 +180,17 @@ textarea {
   min-height: 36px;
   padding: 0.45rem 0.8rem;
   border-radius: 0.4375rem;
-  background: rgba(248, 113, 113, 0.08);
-  border: 1px solid rgba(248, 113, 113, 0.24);
+  background: var(--signal-err-bg);
+  border: 1px solid var(--signal-err-border);
   color: var(--signal-err);
   font-size: 0.8125rem;
   font-weight: 500;
   cursor: pointer;
-  transition: border-color 130ms ease, background-color 130ms ease, transform 100ms ease;
+  transition: opacity 130ms ease, transform 100ms ease;
 }
 
 .btn-danger:hover:not(:disabled) {
-  border-color: rgba(248, 113, 113, 0.45);
-  background: rgba(248, 113, 113, 0.14);
+  opacity: 0.86;
 }
 
 .btn-danger:active:not(:disabled) {
@@ -179,7 +207,7 @@ textarea {
   min-height: 38px;
   padding: 0.5rem 0.75rem;
   border-radius: 0.4375rem;
-  background-color: #09090B;
+  background-color: var(--bg-canvas);
   border: 1px solid var(--border-strong);
   color: var(--fg-primary);
   font-size: 0.875rem;
@@ -187,17 +215,24 @@ textarea {
 }
 
 .field-input::placeholder {
-  color: rgba(161, 161, 170, 0.55);
-}
-
-.field-input:hover {
-  border-color: rgba(255, 255, 255, 0.26);
+  color: var(--fg-secondary);
+  opacity: 0.65;
 }
 
 .field-input:focus {
-  border-color: rgba(255, 255, 255, 0.55);
-  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.08);
+  border-color: var(--fg-primary);
+  box-shadow: 0 0 0 3px var(--bg-active);
   outline: none;
+}
+
+.surface-panel {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: 0.5rem;
+}
+
+.hairline-divider > :not(:first-child) {
+  border-top: 1px solid var(--border-hairline);
 }
 
 .segmented-track {
@@ -206,7 +241,7 @@ textarea {
   gap: 0.2rem;
   padding: 0.2rem;
   border-radius: 0.5rem;
-  background-color: #0F0F12;
+  background-color: var(--bg-elevated);
   border: 1px solid var(--border-hairline);
 }
 
@@ -229,9 +264,9 @@ textarea {
 }
 
 .segmented-item[data-active="true"] {
-  background-color: #27272A;
+  background-color: var(--bg-thumb);
   color: var(--fg-primary);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
 }
 
 @keyframes spin-slow {
@@ -295,7 +330,7 @@ textarea {
 
 @keyframes pulse-ring {
   0% {
-    box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.55);
+    box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.5);
   }
   70% {
     box-shadow: 0 0 0 6px rgba(52, 211, 153, 0);

@@ -82,8 +82,8 @@ export function QueueTab({
     <div className="space-y-7">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-2xl font-semibold tracking-[-0.03em] text-[#FAFAFA]">Queue</h1>
-          <p className="mt-1 text-sm text-[#A1A1AA]">
+          <h1 className="text-2xl font-semibold tracking-[-0.03em] text-[var(--fg-primary)]">Queue</h1>
+          <p className="mt-1 text-sm text-[var(--fg-secondary)]">
             Antrean kirim, draft menunggu persetujuan, dan riwayat pengiriman.
           </p>
         </div>
@@ -117,11 +117,11 @@ export function QueueTab({
       </div>
 
       {deliveries.length === 0 ? (
-        <div className="border-t border-white/[0.08] py-14 text-center text-sm text-[#A1A1AA]">
+        <div className="border-t border-[var(--border-hairline)] py-14 text-center text-sm text-[var(--fg-secondary)]">
           Belum ada catatan pengiriman untuk filter ini.
         </div>
       ) : (
-        <div className="divide-y divide-white/[0.08] border-y border-white/[0.08]">
+        <div className="divide-y divide-[var(--border-hairline)] border-y border-[var(--border-hairline)]">
           {deliveries.map((d) => {
             const isEditing = editingDraftId === d.id;
             const textBody = d.renderedText || d.item?.text || '';
@@ -129,14 +129,14 @@ export function QueueTab({
             return (
               <div
                 key={d.id}
-                className="flex flex-col gap-3 py-4 transition-colors hover:bg-white/[0.02] sm:flex-row sm:items-start sm:justify-between"
+                className="flex flex-col gap-3 py-4 transition-colors hover:bg-[var(--bg-hover)] sm:flex-row sm:items-start sm:justify-between"
               >
                 <div className="min-w-0 flex-1 space-y-2">
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-[#A1A1AA]">
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--fg-secondary)]">
                     <StatusBadge status={d.status} />
-                    <span className="font-medium text-[#FAFAFA]">{d.sourceName || 'Source'}</span>
+                    <span className="font-medium text-[var(--fg-primary)]">{d.sourceName || 'Source'}</span>
                     <span aria-hidden="true">→</span>
-                    <span className="font-medium text-[#FAFAFA]">{d.destinationName || 'Destination'}</span>
+                    <span className="font-medium text-[var(--fg-primary)]">{d.destinationName || 'Destination'}</span>
                     <span className="font-mono tabular-nums">
                       ({d.attempts}/{d.maxAttempts})
                     </span>
@@ -173,7 +173,7 @@ export function QueueTab({
                       </div>
                     </div>
                   ) : (
-                    <p className="whitespace-pre-wrap text-sm leading-relaxed text-[#FAFAFA]">
+                    <p className="whitespace-pre-wrap text-sm leading-relaxed text-[var(--fg-primary)]">
                       {textBody || '(tanpa teks)'}
                     </p>
                   )}
@@ -183,12 +183,12 @@ export function QueueTab({
                       href={d.item.url}
                       target="_blank"
                       rel="noreferrer"
-                      className="inline-block break-all font-mono text-xs text-[#A1A1AA] underline underline-offset-2 hover:text-[#FAFAFA]"
+                      className="inline-block break-all font-mono text-xs text-[var(--fg-secondary)] underline underline-offset-2 hover:text-[var(--fg-primary)]"
                     >
                       {d.item.url}
                     </a>
                   )}
-                  {d.lastError && <p className="text-xs text-[#F87171]">{d.lastError}</p>}
+                  {d.lastError && <p className="text-xs text-[var(--signal-err)]">{d.lastError}</p>}
                 </div>
 
                 {!isEditing && (
@@ -381,41 +381,41 @@ export function SettingsTab({ whatsappStatus, onOpenQr, onSaved, onNotify }: Set
   }
 
   if (!form) {
-    return <div className="py-16 text-center text-sm text-[#A1A1AA]">Memuat pengaturan...</div>;
+    return <div className="py-16 text-center text-sm text-[var(--fg-secondary)]">Memuat pengaturan...</div>;
   }
 
   return (
     <div className="space-y-10">
       <div>
-        <h1 className="text-2xl font-semibold tracking-[-0.03em] text-[#FAFAFA]">Settings</h1>
-        <p className="mt-1 text-sm text-[#A1A1AA]">
+        <h1 className="text-2xl font-semibold tracking-[-0.03em] text-[var(--fg-primary)]">Settings</h1>
+        <p className="mt-1 text-sm text-[var(--fg-secondary)]">
           Cookie sesi X, driver WhatsApp, dan jeda anti-spam.
         </p>
       </div>
 
       {/* Section 1: 1-Paste X Cookie */}
-      <section className="space-y-4 border-t border-white/[0.08] pt-7">
+      <section className="space-y-4 border-t border-[var(--border-hairline)] pt-7">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
             <div className="flex items-center gap-2.5">
-              <h2 className="text-base font-medium text-[#FAFAFA]">Cookie X (1x Paste)</h2>
+              <h2 className="text-base font-medium text-[var(--fg-primary)]">Cookie X (1x Paste)</h2>
               <span
                 className={`inline-flex items-center gap-1.5 font-mono text-xs ${
-                  hasSavedXCookie ? 'text-[#34D399]' : 'text-[#A1A1AA]'
+                  hasSavedXCookie ? 'text-[var(--signal-live)]' : 'text-[var(--fg-secondary)]'
                 }`}
               >
                 <span
                   className={`h-1.5 w-1.5 rounded-full ${
-                    hasSavedXCookie ? 'bg-[#34D399]' : 'bg-[#A1A1AA]'
+                    hasSavedXCookie ? 'bg-[var(--signal-live)]' : 'bg-[var(--fg-secondary)]'
                   }`}
                 />
                 {hasSavedXCookie ? 'Aktif' : 'Guest Mode'}
               </span>
             </div>
-            <p className="mt-1 max-w-[64ch] text-xs leading-relaxed text-[#A1A1AA]">
-              Login <code className="font-mono text-[#FAFAFA]">x.com</code> pakai akun sekunder, lalu salin cookie lewat ekstensi{' '}
-              <strong className="text-[#FAFAFA]">Cookie-Editor (Export JSON)</strong> atau DevTools{' '}
-              <em className="text-[#FAFAFA]">Copy as cURL</em>. Tempel langsung ke kotak di bawah.
+            <p className="mt-1 max-w-[64ch] text-xs leading-relaxed text-[var(--fg-secondary)]">
+              Login <code className="font-mono text-[var(--fg-primary)]">x.com</code> pakai akun sekunder, lalu salin cookie lewat ekstensi{' '}
+              <strong className="text-[var(--fg-primary)]">Cookie-Editor (Export JSON)</strong> atau DevTools{' '}
+              <em className="text-[var(--fg-primary)]">Copy as cURL</em>. Tempel langsung ke kotak di bawah.
             </p>
           </div>
 
@@ -443,8 +443,8 @@ export function SettingsTab({ whatsappStatus, onOpenQr, onSaved, onNotify }: Set
           </div>
         </div>
 
-        <div className="rounded-lg border border-white/[0.08] bg-[#0F0F12] p-4">
-          <label htmlFor="smart-x-cookie" className="mb-2 block text-xs font-medium text-[#A1A1AA]">
+        <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
+          <label htmlFor="smart-x-cookie" className="mb-2 block text-xs font-medium text-[var(--fg-secondary)]">
             Tempel Cookie-Editor JSON, Copy as cURL, Header Cookie, atau Base64
           </label>
           <textarea
@@ -460,15 +460,15 @@ export function SettingsTab({ whatsappStatus, onOpenQr, onSaved, onNotify }: Set
             <div className="flex flex-wrap items-center gap-3 font-mono text-xs">
               {rawCookiePaste.trim() ? (
                 <>
-                  <span className={parsedPaste.authToken ? 'text-[#34D399]' : 'text-[#F87171]'}>
+                  <span className={parsedPaste.authToken ? 'text-[var(--signal-live)]' : 'text-[var(--signal-err)]'}>
                     auth_token {parsedPaste.authToken ? '✓' : '✗'}
                   </span>
-                  <span className={parsedPaste.ct0 ? 'text-[#34D399]' : 'text-[#F87171]'}>
+                  <span className={parsedPaste.ct0 ? 'text-[var(--signal-live)]' : 'text-[var(--signal-err)]'}>
                     ct0 {parsedPaste.ct0 ? '✓' : '✗'}
                   </span>
                 </>
               ) : (
-                <span className="text-[#A1A1AA]">
+                <span className="text-[var(--fg-secondary)]">
                   {hasSavedXCookie
                     ? 'Cookie tersimpan lokal di SQLite. Tempel baru untuk mengganti.'
                     : 'RelayHub otomatis mengambil auth_token & ct0 dari teks yang ditempel.'}
@@ -488,14 +488,14 @@ export function SettingsTab({ whatsappStatus, onOpenQr, onSaved, onNotify }: Set
           </div>
         </div>
 
-        <details className="rounded-lg border border-white/[0.08] bg-[#0F0F12]">
-          <summary className="flex cursor-pointer list-none items-center justify-between px-4 py-2.5 text-xs text-[#A1A1AA] hover:text-[#FAFAFA]">
+        <details className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+          <summary className="flex cursor-pointer list-none items-center justify-between px-4 py-2.5 text-xs text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]">
             <span>Input manual (auth_token & ct0)</span>
             <ChevronDown className="h-3.5 w-3.5" />
           </summary>
-          <div className="grid gap-4 border-t border-white/[0.08] p-4 sm:grid-cols-2">
+          <div className="grid gap-4 border-t border-[var(--border-hairline)] p-4 sm:grid-cols-2">
             <div>
-              <label htmlFor="set-x-auth" className="mb-1.5 block text-xs font-medium text-[#A1A1AA]">
+              <label htmlFor="set-x-auth" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
                 auth_token
               </label>
               <input
@@ -508,7 +508,7 @@ export function SettingsTab({ whatsappStatus, onOpenQr, onSaved, onNotify }: Set
               />
             </div>
             <div>
-              <label htmlFor="set-x-ct0" className="mb-1.5 block text-xs font-medium text-[#A1A1AA]">
+              <label htmlFor="set-x-ct0" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
                 ct0
               </label>
               <input
@@ -525,12 +525,12 @@ export function SettingsTab({ whatsappStatus, onOpenQr, onSaved, onNotify }: Set
       </section>
 
       {/* Section 2: WhatsApp & Anti-Spam */}
-      <form onSubmit={handleSave} className="space-y-6 border-t border-white/[0.08] pt-7">
+      <form onSubmit={handleSave} className="space-y-6 border-t border-[var(--border-hairline)] pt-7">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
-            <h2 className="text-base font-medium text-[#FAFAFA]">WhatsApp & Pengiriman</h2>
-            <p className="mt-1 text-xs text-[#A1A1AA]">
-              Nama perangkat di HP: <span className="font-mono text-[#FAFAFA]">Relayhub mocasus</span>.
+            <h2 className="text-base font-medium text-[var(--fg-primary)]">WhatsApp & Pengiriman</h2>
+            <p className="mt-1 text-xs text-[var(--fg-secondary)]">
+              Nama perangkat di HP: <span className="font-mono text-[var(--fg-primary)]">Relayhub mocasus</span>.
             </p>
           </div>
 
@@ -554,9 +554,9 @@ export function SettingsTab({ whatsappStatus, onOpenQr, onSaved, onNotify }: Set
           </div>
         </div>
 
-        <div className="grid gap-4 rounded-lg border border-white/[0.08] bg-[#0F0F12] p-4 sm:grid-cols-2">
+        <div className="grid gap-4 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 sm:grid-cols-2">
           <div>
-            <p className="mb-1.5 text-xs font-medium text-[#A1A1AA]">Driver WhatsApp</p>
+            <p className="mb-1.5 text-xs font-medium text-[var(--fg-secondary)]">Driver WhatsApp</p>
             <div className="segmented-track w-full">
               <button
                 type="button"
@@ -578,7 +578,7 @@ export function SettingsTab({ whatsappStatus, onOpenQr, onSaved, onNotify }: Set
           </div>
 
           <div>
-            <label htmlFor="set-delay" className="mb-1.5 block text-xs font-medium text-[#A1A1AA]">
+            <label htmlFor="set-delay" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
               Jeda Minimum Anti-Spam (ms)
             </label>
             <input
@@ -596,7 +596,7 @@ export function SettingsTab({ whatsappStatus, onOpenQr, onSaved, onNotify }: Set
           {form.waDriver === 'waha' && (
             <>
               <div>
-                <label htmlFor="set-waha-url" className="mb-1.5 block text-xs font-medium text-[#A1A1AA]">
+                <label htmlFor="set-waha-url" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
                   WAHA Base URL
                 </label>
                 <input
@@ -609,7 +609,7 @@ export function SettingsTab({ whatsappStatus, onOpenQr, onSaved, onNotify }: Set
                 />
               </div>
               <div>
-                <label htmlFor="set-waha-key" className="mb-1.5 block text-xs font-medium text-[#A1A1AA]">
+                <label htmlFor="set-waha-key" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
                   WAHA API Key
                 </label>
                 <input
@@ -621,7 +621,7 @@ export function SettingsTab({ whatsappStatus, onOpenQr, onSaved, onNotify }: Set
                 />
               </div>
               <div>
-                <label htmlFor="set-waha-session" className="mb-1.5 block text-xs font-medium text-[#A1A1AA]">
+                <label htmlFor="set-waha-session" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
                   WAHA Session
                 </label>
                 <input

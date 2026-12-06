@@ -124,8 +124,8 @@ export function SourcesTab({
     <div className="space-y-8">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-2xl font-semibold tracking-[-0.03em] text-[#FAFAFA]">Sources</h1>
-          <p className="mt-1 text-sm text-[#A1A1AA]">
+          <h1 className="text-2xl font-semibold tracking-[-0.03em] text-[var(--fg-primary)]">Sources</h1>
+          <p className="mt-1 text-sm text-[var(--fg-secondary)]">
             Akun X dan RSS feed yang dipantau secara berkala.
           </p>
         </div>
@@ -141,9 +141,9 @@ export function SourcesTab({
       </div>
 
       {hasXSource && !xConfigured && (
-        <div className="flex flex-col gap-3 rounded-lg border border-white/[0.1] bg-[#0F0F12] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-          <p className="text-xs text-[#A1A1AA]">
-            Akun X masih berjalan di <span className="text-[#FAFAFA]">Guest Mode</span>. Pasang Cookie X 1 langkah di Settings agar pembacaan stabil.
+        <div className="flex flex-col gap-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-xs text-[var(--fg-secondary)]">
+            Akun X masih berjalan di <span className="text-[var(--fg-primary)]">Guest Mode</span>. Pasang Cookie X 1 langkah di Settings agar pembacaan stabil.
           </p>
           <button
             type="button"
@@ -156,44 +156,44 @@ export function SourcesTab({
       )}
 
       {sources.length === 0 ? (
-        <div className="border-t border-white/[0.08] py-14 text-center">
-          <p className="text-sm text-[#FAFAFA]">Belum ada sumber pantauan</p>
-          <p className="mt-1 text-xs text-[#A1A1AA]">
+        <div className="border-t border-[var(--border-hairline)] py-14 text-center">
+          <p className="text-sm text-[var(--fg-primary)]">Belum ada sumber pantauan</p>
+          <p className="mt-1 text-xs text-[var(--fg-secondary)]">
             Tambahkan akun X atau RSS feed pertama kamu.
           </p>
         </div>
       ) : (
-        <div className="divide-y divide-white/[0.08] border-y border-white/[0.08]">
+        <div className="divide-y divide-[var(--border-hairline)] border-y border-[var(--border-hairline)]">
           {sources.map((s) => (
             <div
               key={s.id}
-              className="flex flex-col gap-3 py-4 transition-colors hover:bg-white/[0.02] lg:flex-row lg:items-center lg:justify-between"
+              className="flex flex-col gap-3 py-4 transition-colors hover:bg-[var(--bg-hover)] lg:flex-row lg:items-center lg:justify-between"
             >
               <div className="min-w-0 space-y-1">
                 <div className="flex flex-wrap items-center gap-2.5">
                   <span
                     className={`h-2 w-2 rounded-full ${
-                      s.lastError ? 'bg-[#F87171]' : s.enabled ? 'bg-[#34D399]' : 'bg-[#A1A1AA]'
+                      s.lastError ? 'bg-[var(--signal-err)]' : s.enabled ? 'bg-[var(--signal-live)]' : 'bg-[var(--fg-secondary)]'
                     }`}
                   />
-                  <span className="text-sm font-medium text-[#FAFAFA]">{s.name}</span>
-                  <span className="rounded border border-white/10 px-1.5 py-0.5 font-mono text-[10px] uppercase text-[#A1A1AA]">
+                  <span className="text-sm font-medium text-[var(--fg-primary)]">{s.name}</span>
+                  <span className="rounded border border-[var(--border-hairline)] px-1.5 py-0.5 font-mono text-[10px] uppercase text-[var(--fg-secondary)]">
                     {s.type}
                   </span>
                   {!s.enabled && (
-                    <span className="font-mono text-[11px] text-[#A1A1AA]">Dijeda</span>
+                    <span className="font-mono text-[11px] text-[var(--fg-secondary)]">Dijeda</span>
                   )}
                   {!s.seeded && (
-                    <span className="font-mono text-[11px] text-[#A1A1AA]">Seeding...</span>
+                    <span className="font-mono text-[11px] text-[var(--fg-secondary)]">Seeding...</span>
                   )}
                 </div>
-                <div className="flex flex-wrap gap-x-4 gap-y-1 font-mono text-xs tabular-nums text-[#A1A1AA]">
+                <div className="flex flex-wrap gap-x-4 gap-y-1 font-mono text-xs tabular-nums text-[var(--fg-secondary)]">
                   <span>Tiap {s.pollIntervalSec}d</span>
                   <span title={formatTime(s.lastPolledAt)}>
                     Cek: {formatRelativeTime(s.lastPolledAt)}
                   </span>
                 </div>
-                {s.lastError && <p className="text-xs text-[#F87171]">{s.lastError}</p>}
+                {s.lastError && <p className="text-xs text-[var(--signal-err)]">{s.lastError}</p>}
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
@@ -257,7 +257,7 @@ export function SourcesTab({
       >
         <form onSubmit={handleAdd} className="space-y-5">
           <div>
-            <p className="mb-2 text-xs font-medium text-[#A1A1AA]">Platform</p>
+            <p className="mb-2 text-xs font-medium text-[var(--fg-secondary)]">Platform</p>
             <div className="segmented-track w-full">
               <button
                 type="button"
@@ -280,7 +280,7 @@ export function SourcesTab({
 
           {type === 'x' ? (
             <div>
-              <label htmlFor="source-x-user" className="mb-1.5 block text-xs font-medium text-[#A1A1AA]">
+              <label htmlFor="source-x-user" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
                 Username atau URL profil X
               </label>
               <input
@@ -295,7 +295,7 @@ export function SourcesTab({
             </div>
           ) : (
             <div>
-              <label htmlFor="source-rss-url" className="mb-1.5 block text-xs font-medium text-[#A1A1AA]">
+              <label htmlFor="source-rss-url" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
                 URL RSS / Atom Feed
               </label>
               <input
@@ -311,7 +311,7 @@ export function SourcesTab({
           )}
 
           <div>
-            <label htmlFor="source-label" className="mb-1.5 block text-xs font-medium text-[#A1A1AA]">
+            <label htmlFor="source-label" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
               Label (Opsional)
             </label>
             <input
@@ -325,7 +325,7 @@ export function SourcesTab({
           </div>
 
           <div>
-            <label htmlFor="source-interval" className="mb-1.5 block text-xs font-medium text-[#A1A1AA]">
+            <label htmlFor="source-interval" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
               Interval Cek (detik)
             </label>
             <input
@@ -339,7 +339,7 @@ export function SourcesTab({
             />
           </div>
 
-          <div className="flex justify-end gap-2 border-t border-white/[0.08] pt-4">
+          <div className="flex justify-end gap-2 border-t border-[var(--border-hairline)] pt-4">
             <button type="button" onClick={() => setDrawerOpen(false)} className="btn-secondary">
               Batal
             </button>
@@ -358,7 +358,7 @@ export function SourcesTab({
       >
         {!preview || preview.posts.length === 0 ? (
           <div className="space-y-3 py-8 text-center">
-            <p className="text-sm text-[#A1A1AA]">Tidak ada postingan ditemukan.</p>
+            <p className="text-sm text-[var(--fg-secondary)]">Tidak ada postingan ditemukan.</p>
             {!xConfigured && (
               <button
                 type="button"
@@ -373,19 +373,19 @@ export function SourcesTab({
             )}
           </div>
         ) : (
-          <div className="divide-y divide-white/[0.08]">
+          <div className="divide-y divide-[var(--border-hairline)]">
             {preview.posts.map((p) => (
               <article key={p.externalId} className="py-4 text-sm first:pt-0">
-                <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-[#A1A1AA]">
-                  <span className="font-medium text-[#FAFAFA]">@{p.authorHandle}</span>
+                <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-[var(--fg-secondary)]">
+                  <span className="font-medium text-[var(--fg-primary)]">@{p.authorHandle}</span>
                   <span className="tabular-nums">{formatTime(p.publishedAt)}</span>
                   {p.media.length > 0 && (
-                    <span className="rounded border border-white/10 px-1.5 py-0.5 text-[#FAFAFA]">
+                    <span className="rounded border border-[var(--border-hairline)] px-1.5 py-0.5 text-[var(--fg-primary)]">
                       {p.media.map((m) => m.type).join(', ')}
                     </span>
                   )}
                 </div>
-                <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-[#FAFAFA]">
+                <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-[var(--fg-primary)]">
                   {p.text || '(hanya media)'}
                 </p>
                 {p.url && (
@@ -393,7 +393,7 @@ export function SourcesTab({
                     href={p.url}
                     target="_blank"
                     rel="noreferrer"
-                    className="mt-2 inline-block break-all font-mono text-[11px] text-[#A1A1AA] underline underline-offset-2 hover:text-[#FAFAFA]"
+                    className="mt-2 inline-block break-all font-mono text-[11px] text-[var(--fg-secondary)] underline underline-offset-2 hover:text-[var(--fg-primary)]"
                   >
                     {p.url}
                   </a>

@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="RelayHub">
+  <title>RelayHub</title>
+  <rect width="256" height="256" rx="56" fill="#09090B" />
+  <path
+    fill="#FAFAFA"
+    fill-rule="evenodd"
+    d="M 39 40 H 143 A 56 56 0 0 1 143 152 H 77 V 216 H 39 Z M 77 76 V 116 H 143 A 20 20 0 0 0 143 76 Z"
+  />
+  <path
+    fill="#34D399"
+    d="M 115 164 H 165 L 217 216 H 167 Z"
+  />
+</svg>

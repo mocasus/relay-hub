@@ -10,6 +10,7 @@ import type {
   ItemRecord,
   MediaAttachment,
   NormalizedPost,
+  RelayMode,
   RouteFilters,
   RouteRecord,
   SourceConfig,
@@ -143,9 +144,13 @@ export class RelayRepository {
 
     const driverRaw = map.get('waDriver') ?? envConfig.waDriver;
     const waDriver: WhatsAppDriver = driverRaw === 'baileys' ? 'baileys' : 'waha';
+    const modeRaw = map.get('relayMode');
+    const relayMode: RelayMode =
+      modeRaw === 'review' || modeRaw === 'paused' ? modeRaw : 'autopilot';
 
     return {
       waDriver,
+      relayMode,
       wahaBaseUrl: (map.get('wahaBaseUrl') ?? envConfig.wahaBaseUrl).replace(/\/+$/, ''),
       wahaApiKey: map.get('wahaApiKey') ?? envConfig.wahaApiKey,
       wahaSession: map.get('wahaSession') ?? envConfig.wahaSession,

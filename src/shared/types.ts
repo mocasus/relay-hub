@@ -1,6 +1,7 @@
 export type SourceType = 'x' | 'rss';
 export type DestinationType = 'whatsapp-channel' | 'telegram' | 'discord';
 export type WhatsAppDriver = 'waha' | 'baileys';
+export type RelayMode = 'autopilot' | 'review' | 'paused';
 export type DeliveryStatus =
   | 'DRAFT'
   | 'PENDING'
@@ -141,6 +142,7 @@ export interface DeliveryRecord {
 
 export interface AppSettings {
   waDriver: WhatsAppDriver;
+  relayMode: RelayMode;
   wahaBaseUrl: string;
   wahaApiKey: string;
   wahaSession: string;
@@ -165,6 +167,7 @@ export interface WhatsAppChannelInfo {
 
 export interface OverviewResponse {
   whatsapp: WhatsAppSessionStatus;
+  relayMode: RelayMode;
   xAuth: {
     configured: boolean;
     mode: 'cookie' | 'guest';
