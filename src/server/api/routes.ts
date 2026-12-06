@@ -1,19 +1,28 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import express, { type Request, type Response } from 'express';
 import { Rettiwt } from 'rettiwt-api';
 import { z } from 'zod';
-import type { DeliveryStatus, DestinationType, SourceType } from '../../shared/types.js';
+import type {
+  DeliveryStatus,
+  DestinationType,
+  MediaAttachment,
+  SourceType,
+} from '../../shared/types.js';
 import { parseXCookieInput } from '../../shared/x-cookie.js';
 import type { RelayRepository } from '../db/repositories.js';
 import type { SourcePoller } from '../engine/poller.js';
 import { getSourceAdapter, listSourceAdapters } from '../adapters/sources/registry.js';
 import { buildRettiwtApiKey, cleanUsername } from '../adapters/sources/x-rettiwt.js';
+import { normalizeYoutubeInput } from '../adapters/sources/youtube.js';
 import { getDestinationAdapter, listDestinationAdapters } from '../adapters/destinations/registry.js';
 import { WahaClient } from '../adapters/destinations/whatsapp-waha.js';
 import { localBaileys } from '../adapters/destinations/whatsapp-baileys.js';
 import { hubEvents, type HubEvent } from '../engine/events.js';
 
 const createSourceSchema = z.object({
-  type: z.enum(['x', 'rss']),
+  type: z.enum(['x', 'rss', 'youtube', 'webhook']),
   name: z.string().trim().min(1).max(120).optional(),
   config: z.record(z.unknown()),
   pollIntervalSec: z.number().int().min(30).max(86400).optional(),
@@ -45,6 +54,7 @@ const filtersSchema = z
     skipReplies: z.boolean().optional(),
     skipReposts: z.boolean().optional(),
     skipQuotes: z.boolean().optional(),
+    combineThreads: z.boolean().optional(),
     mediaOnly: z.boolean().optional(),
     mediaTypes: z.enum(['all', 'image', 'video']).optional(),
     includeKeywords: z.array(z.string()).optional(),
@@ -98,6 +108,11 @@ const updateSettingsSchema = z.object({
   xCt0: z.string().trim().optional(),
   xRawCookie: z.string().optional(),
   minSendDelayMs: z.number().int().min(0).max(300_000).optional(),
+  maxSendJitterMs: z.number().int().min(0).max(60_000).optional(),
+  maxDeliveryAttempts: z.number().int().min(1).max(10).optional(),
+  defaultPollIntervalSec: z.number().int().min(30).max(86_400).optional(),
+  retentionDays: z.number().int().min(1).max(365).optional(),
+  alertWebhookUrl: z.string().trim().max(500).optional(),
 });
 
 function errorMessage(err: unknown): string {
@@ -146,6 +161,17 @@ export function createApiRouter(deps: {
       .filter((s) => Boolean(s.lastError))
       .map((s) => ({ id: s.id, name: s.name, lastError: s.lastError! }));
 
+    const storageStats = repo.getStorageStats();
+    let dbSizeKb = 0;
+    try {
+      const dbPath = path.join(dataDir, 'relayhub.db');
+      if (fs.existsSync(dbPath)) {
+        dbSizeKb = Math.round(fs.statSync(dbPath).size / 1024);
+      }
+    } catch {
+      // Ignore stat error in in-memory test DB
+    }
+
     res.json({
       ok: true,
       nodeVersion: process.version,
@@ -158,6 +184,10 @@ export function createApiRouter(deps: {
         ct0Length: ct0.length,
         looksValid,
         hint,
+      },
+      storage: {
+        dbSizeKb,
+        ...storageStats,
       },
       sourceErrors,
     });
@@ -313,23 +343,34 @@ export function createApiRouter(deps: {
         defaultName = defaultName || `@${handle}`;
       } else if (body.type === 'rss') {
         defaultName = defaultName || String(normalizedConfig.feedUrl ?? 'RSS Feed');
+      } else if (body.type === 'youtube') {
+        const input = normalizeYoutubeInput(String(normalizedConfig.channelInput ?? normalizedConfig.channelId ?? ''));
+        normalizedConfig.channelInput = input;
+        defaultName = defaultName || `YouTube ${input}`;
+      } else if (body.type === 'webhook') {
+        const secret = String(normalizedConfig.secret ?? '').trim() || crypto.randomBytes(16).toString('hex');
+        normalizedConfig.secret = secret;
+        defaultName = defaultName || 'Custom Webhook';
       }
 
       adapter.validateConfig(normalizedConfig);
+      const settings = repo.getSettings();
       const created = repo.createSource({
         type: body.type,
         name: defaultName || body.type,
         config: normalizedConfig,
-        pollIntervalSec: body.pollIntervalSec,
+        pollIntervalSec: body.pollIntervalSec ?? settings.defaultPollIntervalSec,
         enabled: body.enabled,
       });
 
-      // Kick off initial baseline seed asynchronously
-      if (autoSeedOnCreate) {
+      if (body.type === 'webhook') {
+        repo.updateSource(created.id, { seeded: true });
+      } else if (autoSeedOnCreate) {
+        // Kick off initial baseline seed asynchronously
         void poller.pollSource(created.id).catch(() => {});
       }
 
-      res.status(201).json({ source: created });
+      res.status(201).json({ source: repo.getSource(created.id) ?? created });
     } catch (err) {
       res.status(400).json({ error: errorMessage(err) });
     }
@@ -445,6 +486,77 @@ export function createApiRouter(deps: {
     try {
       const posts = await poller.testFetch(req.params.id);
       res.json({ posts: posts.slice(-5).reverse(), totalFetched: posts.length });
+    } catch (err) {
+      res.status(400).json({ error: errorMessage(err) });
+    }
+  });
+
+  // Custom Inbound Webhook ingestion (n8n, Make, Zapier, IG/TikTok bridges, custom scripts)
+  router.post('/webhooks/in/:sourceId', async (req, res) => {
+    try {
+      const source = repo.getSource(req.params.sourceId);
+      if (!source || source.type !== 'webhook') {
+        return res.status(404).json({ error: 'Sumber webhook tidak ditemukan' });
+      }
+      if (!source.enabled) {
+        return res.status(403).json({ error: 'Sumber webhook sedang dijeda' });
+      }
+
+      const expectedSecret = String((source.config as { secret?: string }).secret ?? '').trim();
+      const providedToken = String(
+        req.headers['x-webhook-token'] ?? req.query.token ?? req.body?.token ?? ''
+      ).trim();
+
+      if (!expectedSecret || providedToken !== expectedSecret) {
+        return res.status(401).json({ error: 'Token webhook tidak valid' });
+      }
+
+      const title = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
+      const rawText = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+      const text = title && rawText && title !== rawText ? `${title}\n\n${rawText}` : rawText || title;
+      if (!text) {
+        return res.status(400).json({ error: 'Payload wajib menyertakan field "text" atau "title".' });
+      }
+
+      const rawMedia = Array.isArray(req.body?.media) ? req.body.media : [];
+      const media: MediaAttachment[] = rawMedia
+        .filter((m: unknown): m is Record<string, unknown> => Boolean(m && typeof m === 'object'))
+        .map((m: Record<string, unknown>) => ({
+          type: m.type === 'video' ? ('video' as const) : m.type === 'gif' ? ('gif' as const) : ('image' as const),
+          url: String(m.url ?? '').trim(),
+          mimeType: typeof m.mimeType === 'string' ? m.mimeType : undefined,
+        }))
+        .filter((m: MediaAttachment) => Boolean(m.url));
+
+      const defaultAuthor = String((source.config as { defaultAuthor?: string }).defaultAuthor ?? '').trim();
+      const authorName =
+        (typeof req.body?.author === 'string' && req.body.author.trim()) ||
+        defaultAuthor ||
+        source.name;
+      const authorHandle =
+        (typeof req.body?.authorHandle === 'string' && req.body.authorHandle.trim()) ||
+        authorName.replace(/\s+/g, '').toLowerCase();
+
+      const externalId =
+        (typeof req.body?.externalId === 'string' && req.body.externalId.trim()) ||
+        `wh-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+
+      const result = await poller.ingestExternalPost(source.id, {
+        externalId,
+        sourceType: 'webhook',
+        authorHandle,
+        authorName,
+        text,
+        url: typeof req.body?.url === 'string' ? req.body.url.trim() : '',
+        publishedAt:
+          typeof req.body?.publishedAt === 'string' && !Number.isNaN(Date.parse(req.body.publishedAt))
+            ? new Date(req.body.publishedAt).toISOString()
+            : new Date().toISOString(),
+        media,
+        metadata: {},
+      });
+
+      res.status(201).json({ ok: true, ...result });
     } catch (err) {
       res.status(400).json({ error: errorMessage(err) });
     }
@@ -643,6 +755,219 @@ export function createApiRouter(deps: {
         return res.status(400).json({ error: status.detail || 'WAHA tidak dapat dijangkau.' });
       }
       res.json({ ok: true, status });
+    } catch (err) {
+      res.status(400).json({ error: errorMessage(err) });
+    }
+  });
+
+  // Alert webhook test
+  router.post('/settings/test-alert', async (req, res) => {
+    try {
+      const url = String(req.body?.alertWebhookUrl ?? repo.getSettings().alertWebhookUrl ?? '').trim();
+      if (!url) {
+        return res.status(400).json({ error: 'Masukkan URL Webhook Alert terlebih dahulu.' });
+      }
+      const parsed = new URL(url);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        throw new Error('URL Webhook Alert harus diawali http:// atau https://');
+      }
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          content: `[RelayHub] Tes notifikasi kesehatan sistem berhasil (${new Date().toLocaleTimeString('id-ID')}).`,
+          event: 'alert.test',
+          time: new Date().toISOString(),
+        }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!response.ok) {
+        throw new Error(`Endpoint webhook merespons HTTP ${response.status}`);
+      }
+      res.json({ ok: true, detail: 'Notifikasi alert tes berhasil dikirim.' });
+    } catch (err) {
+      res.status(400).json({ error: errorMessage(err) });
+    }
+  });
+
+  // Maintenance & database cleanup
+  router.post('/maintenance/cleanup', (req, res) => {
+    try {
+      const settings = repo.getSettings();
+      const olderThanDays =
+        req.body?.olderThanDays !== undefined
+          ? Math.max(0, Math.min(365, Number(req.body.olderThanDays)))
+          : settings.retentionDays;
+      const includeFailed = Boolean(req.body?.includeFailed);
+      const result = repo.cleanupOldRecords({ olderThanDays, includeFailed });
+      hubEvents.publish('delivery.updated', { cleanup: true });
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      res.status(400).json({ error: errorMessage(err) });
+    }
+  });
+
+  // Config Backup Export / Import (secrets stripped by default)
+  router.get('/config/export', (_req, res) => {
+    const settings = repo.getSettings();
+    const sources = repo.listSources().map((s) => ({
+      type: s.type,
+      name: s.name,
+      config:
+        s.type === 'webhook'
+          ? { ...s.config, secret: '[REDACTED]' }
+          : s.config,
+      pollIntervalSec: s.pollIntervalSec,
+      enabled: s.enabled,
+    }));
+    const destinations = repo.listDestinations().map((d) => ({
+      type: d.type,
+      name: d.name,
+      config:
+        d.type === 'telegram'
+          ? { ...d.config, botToken: '[REDACTED]' }
+          : d.type === 'discord'
+            ? { webhookUrl: '[REDACTED]' }
+            : d.config,
+      enabled: d.enabled,
+    }));
+    const sourceNames = new Map(repo.listSources().map((s) => [s.id, s.name]));
+    const destNames = new Map(repo.listDestinations().map((d) => [d.id, d.name]));
+    const routes = repo.listRoutes().map((r) => ({
+      sourceName: sourceNames.get(r.sourceId) ?? r.sourceId,
+      destinationName: destNames.get(r.destinationId) ?? r.destinationId,
+      enabled: r.enabled,
+      autoPublish: r.autoPublish,
+      template: r.template,
+      filters: r.filters,
+    }));
+
+    res.json({
+      version: '1.3.0',
+      exportedAt: new Date().toISOString(),
+      settings: {
+        waDriver: settings.waDriver,
+        relayMode: settings.relayMode,
+        minSendDelayMs: settings.minSendDelayMs,
+        maxSendJitterMs: settings.maxSendJitterMs,
+        maxDeliveryAttempts: settings.maxDeliveryAttempts,
+        defaultPollIntervalSec: settings.defaultPollIntervalSec,
+        retentionDays: settings.retentionDays,
+      },
+      sources,
+      destinations,
+      routes,
+    });
+  });
+
+  router.post('/config/import', (req, res) => {
+    try {
+      const payload = req.body as {
+        settings?: Record<string, unknown>;
+        sources?: Array<{
+          type: SourceType;
+          name: string;
+          config: Record<string, unknown>;
+          pollIntervalSec?: number;
+          enabled?: boolean;
+        }>;
+        destinations?: Array<{
+          type: DestinationType;
+          name: string;
+          config: Record<string, unknown>;
+          enabled?: boolean;
+        }>;
+        routes?: Array<{
+          sourceName: string;
+          destinationName: string;
+          enabled?: boolean;
+          autoPublish?: boolean;
+          template?: string;
+          filters?: Record<string, unknown>;
+        }>;
+      };
+
+      if (payload.settings && typeof payload.settings === 'object') {
+        const parsedSettings = updateSettingsSchema.safeParse(payload.settings);
+        if (parsedSettings.success) {
+          const { xRawCookie: _ignored, ...cleanSettings } = parsedSettings.data;
+          repo.updateSettings(cleanSettings);
+        }
+      }
+
+      const existingSources = new Map(repo.listSources().map((s) => [s.name.toLowerCase(), s]));
+      let importedSources = 0;
+      for (const s of payload.sources ?? []) {
+        if (!s?.name || !s?.type || existingSources.has(s.name.toLowerCase())) continue;
+        const cfg = { ...(s.config ?? {}) };
+        if (s.type === 'webhook' && (!cfg.secret || cfg.secret === '[REDACTED]')) {
+          cfg.secret = crypto.randomBytes(16).toString('hex');
+        }
+        try {
+          getSourceAdapter(s.type).validateConfig(cfg);
+          const created = repo.createSource({
+            type: s.type,
+            name: s.name,
+            config: cfg,
+            pollIntervalSec: s.pollIntervalSec,
+            enabled: s.enabled,
+          });
+          existingSources.set(created.name.toLowerCase(), created);
+          importedSources += 1;
+        } catch {
+          // Skip invalid source entries
+        }
+      }
+
+      const existingDests = new Map(repo.listDestinations().map((d) => [d.name.toLowerCase(), d]));
+      let importedDestinations = 0;
+      for (const d of payload.destinations ?? []) {
+        if (!d?.name || !d?.type || existingDests.has(d.name.toLowerCase())) continue;
+        const rawStr = JSON.stringify(d.config ?? {});
+        if (rawStr.includes('[REDACTED]')) continue;
+        try {
+          getDestinationAdapter(d.type).validateConfig(d.config ?? {});
+          const created = repo.createDestination({
+            type: d.type,
+            name: d.name,
+            config: d.config ?? {},
+            enabled: d.enabled,
+          });
+          existingDests.set(created.name.toLowerCase(), created);
+          importedDestinations += 1;
+        } catch {
+          // Skip invalid destination entries
+        }
+      }
+
+      const existingRoutePairs = new Set(
+        repo.listRoutes().map((r) => `${r.sourceId}::${r.destinationId}`)
+      );
+      let importedRoutes = 0;
+      for (const r of payload.routes ?? []) {
+        const src = existingSources.get(String(r.sourceName ?? '').toLowerCase());
+        const dst = existingDests.get(String(r.destinationName ?? '').toLowerCase());
+        if (!src || !dst) continue;
+        const pairKey = `${src.id}::${dst.id}`;
+        if (existingRoutePairs.has(pairKey)) continue;
+        repo.createRoute({
+          sourceId: src.id,
+          destinationId: dst.id,
+          enabled: r.enabled,
+          autoPublish: r.autoPublish,
+          template: r.template,
+          filters: r.filters,
+        });
+        existingRoutePairs.add(pairKey);
+        importedRoutes += 1;
+      }
+
+      res.json({
+        ok: true,
+        importedSources,
+        importedDestinations,
+        importedRoutes,
+      });
     } catch (err) {
       res.status(400).json({ error: errorMessage(err) });
     }

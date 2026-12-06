@@ -44,7 +44,6 @@ interface OverviewTabProps {
   relayMode: RelayMode;
   privacyHidden: boolean;
   onTogglePrivacy: () => void;
-  onModeChange: (mode: RelayMode) => Promise<void>;
   onRefresh: () => Promise<void> | void;
   onOpenQr: () => void;
   onNavigate: (tab: 'sources' | 'destinations' | 'routes' | 'queue' | 'settings') => void;
@@ -130,7 +129,6 @@ export function OverviewTab({
   relayMode,
   privacyHidden,
   onTogglePrivacy,
-  onModeChange,
   onRefresh,
   onOpenQr,
   onNavigate,
@@ -643,22 +641,9 @@ export function OverviewTab({
             </span>
           </div>
 
-          <div className="hidden items-center gap-2 sm:flex">
-            {RELAY_MODES.map(({ key, label }) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => void onModeChange(key)}
-                className={`font-mono text-[11px] transition-colors ${
-                  relayMode === key
-                    ? 'font-medium text-[var(--fg-primary)] underline underline-offset-4'
-                    : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+          <span className="font-mono text-[11px] text-[var(--fg-secondary)]">
+            Sources → Routes → Destinations
+          </span>
         </div>
 
         <div className="surface-panel overflow-hidden">
@@ -695,7 +680,11 @@ export function OverviewTab({
                   {sources.slice(0, 4).map((s) => (
                     <li key={s.id} className="flex items-center justify-between gap-2 py-2 text-xs">
                       <span className="flex min-w-0 items-center gap-2">
-                        <PlatformIcon platform={s.type} size={13} branded={s.type === 'rss'} />
+                        <PlatformIcon
+                        platform={s.type}
+                        size={13}
+                        branded={s.type === 'rss' || s.type === 'youtube'}
+                      />
                         <span className="truncate font-medium text-[var(--fg-primary)]">{s.name}</span>
                       </span>
                       <span

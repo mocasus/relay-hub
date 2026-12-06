@@ -58,7 +58,8 @@ export class DeliveryWorker {
       if (!opts?.skipDelay && dest.type === 'whatsapp-channel') {
         const lastSent = this.lastSentByDest.get(dest.id) ?? 0;
         const minGap = Math.max(0, settings.minSendDelayMs);
-        const jitter = Math.floor(Math.random() * 5_000);
+        const maxJitter = Math.max(0, settings.maxSendJitterMs);
+        const jitter = maxJitter > 0 ? Math.floor(Math.random() * maxJitter) : 0;
         const waitMs = lastSent + minGap + jitter - Date.now();
         if (lastSent > 0 && waitMs > 0) {
           await sleep(waitMs);
@@ -96,6 +97,19 @@ export class DeliveryWorker {
         } else {
           this.repo.markDeliveryFailed(job.id, msg);
           hubEvents.publish('delivery.updated', { deliveryId: job.id, status: 'FAILED', error: msg });
+          if (settings.alertWebhookUrl.trim()) {
+            void fetch(settings.alertWebhookUrl.trim(), {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                content: `[RelayHub Alert] Pengiriman ke "${dest.name}" gagal permanen (${job.attempts}/${job.maxAttempts}): ${msg}`,
+                event: 'delivery.failed',
+                destination: dest.name,
+                error: msg,
+              }),
+              signal: AbortSignal.timeout(8_000),
+            }).catch(() => {});
+          }
         }
       }
 

@@ -1,16 +1,24 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   Activity,
+  BellRing,
   Check,
   ChevronDown,
   ClipboardPaste,
+  Database,
+  Download,
   Edit3,
+  Eye,
+  EyeOff,
   LogOut,
+  Moon,
   PlugZap,
   QrCode,
   RotateCcw,
   Save,
+  Sun,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import type {
   AppSettings,
@@ -247,7 +255,10 @@ export function QueueTab({
 
 interface SettingsTabProps {
   whatsappStatus: WhatsAppSessionStatus | null;
+  theme: 'dark' | 'light';
   privacyHidden: boolean;
+  onToggleTheme: () => void;
+  onTogglePrivacy: () => void;
   onOpenQr: () => void;
   onSaved: () => void;
   onNotify: (msg: string, isError?: boolean) => void;
@@ -255,7 +266,10 @@ interface SettingsTabProps {
 
 export function SettingsTab({
   whatsappStatus,
+  theme,
   privacyHidden,
+  onToggleTheme,
+  onTogglePrivacy,
   onOpenQr,
   onSaved,
   onNotify,
@@ -268,7 +282,12 @@ export function SettingsTab({
   const [savingX, setSavingX] = useState(false);
   const [testingX, setTestingX] = useState(false);
   const [testingWaha, setTestingWaha] = useState(false);
+  const [testingAlert, setTestingAlert] = useState(false);
+  const [cleaning, setCleaning] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [importing, setImporting] = useState(false);
   const [wipingWa, setWipingWa] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   async function refreshDiagnostics() {
     setLoadingDiag(true);
@@ -346,7 +365,7 @@ export function SettingsTab({
     try {
       const res = await api.updateSettings(form);
       setForm(res.settings);
-      onNotify('Pengaturan disimpan.');
+      onNotify('Semua pengaturan tersimpan.');
       onSaved();
       void refreshDiagnostics();
     } catch (err) {
@@ -390,10 +409,85 @@ export function SettingsTab({
     }
   }
 
+  async function handleTestAlert() {
+    if (!form) return;
+    setTestingAlert(true);
+    try {
+      const res = await api.testAlertWebhook(form.alertWebhookUrl);
+      onNotify(res.detail);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setTestingAlert(false);
+    }
+  }
+
+  async function handleCleanup(includeFailed: boolean) {
+    if (!form) return;
+    const msg = includeFailed
+      ? 'Bersihkan semua riwayat pengiriman lama termasuk job FAILED?'
+      : `Bersihkan riwayat pengiriman selesai yang lebih tua dari ${form.retentionDays} hari?`;
+    if (!window.confirm(msg)) return;
+    setCleaning(true);
+    try {
+      const res = await api.cleanupMaintenance({
+        olderThanDays: includeFailed ? 0 : form.retentionDays,
+        includeFailed,
+      });
+      onNotify(`Pembersihan selesai: ${res.deletedDeliveries} log pengiriman & ${res.deletedItems} item lama dihapus.`);
+      onSaved();
+      void refreshDiagnostics();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setCleaning(false);
+    }
+  }
+
+  async function handleExportConfig() {
+    setExporting(true);
+    try {
+      const data = await api.exportConfig();
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `relayhub-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      onNotify('Backup konfigurasi JSON berhasil diunduh (cookie & token otomatis disensor).');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  async function handleImportFile(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setImporting(true);
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as Record<string, unknown>;
+      const res = await api.importConfig(parsed);
+      onNotify(
+        `Restore selesai: +${res.importedSources} sumber, +${res.importedDestinations} tujuan, +${res.importedRoutes} route.`
+      );
+      onSaved();
+      void refreshDiagnostics();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'File JSON backup tidak valid.', true);
+    } finally {
+      setImporting(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  }
+
   async function handleWipeWaSession() {
     if (
       !window.confirm(
-        'Hapus sesi WhatsApp yang tersimpan dan scan QR ulang? Perangkat akan tersimpan sebagai "Relayhub mocasus".'
+        'Hapus sesi WhatsApp yang tersimpan dan scan QR ulang? Perangkat akan dikenali sebagai "Relayhub mocasus".'
       )
     ) {
       return;
@@ -420,7 +514,7 @@ export function SettingsTab({
       <div>
         <h1 className="text-2xl font-semibold tracking-[-0.03em] text-[var(--fg-primary)]">Settings</h1>
         <p className="mt-1 text-sm text-[var(--fg-secondary)]">
-          Cookie sesi X, driver WhatsApp, jeda anti-spam, dan diagnostik sistem.
+          Cookie sesi X, driver WhatsApp, kontrol anti-spam & retry, alert kesehatan, backup JSON, privasi, dan diagnostik.
         </p>
       </div>
 
@@ -475,7 +569,7 @@ export function SettingsTab({
           </div>
         </div>
 
-        <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
+        <div className="surface-panel p-4">
           <label htmlFor="smart-x-cookie" className="mb-2 block text-xs font-medium text-[var(--fg-secondary)]">
             Tempel Cookie-Editor JSON, Copy as cURL, Header Cookie, atau Base64
           </label>
@@ -520,7 +614,7 @@ export function SettingsTab({
           </div>
         </div>
 
-        <details className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+        <details className="surface-panel">
           <summary className="flex cursor-pointer list-none items-center justify-between px-4 py-2.5 text-xs text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]">
             <span>Input manual (auth_token & ct0)</span>
             <ChevronDown className="details-chevron h-3.5 w-3.5" />
@@ -556,13 +650,13 @@ export function SettingsTab({
         </details>
       </section>
 
-      {/* Section 2: WhatsApp & Anti-Spam */}
+      {/* Section 2: WhatsApp, Anti-Spam, Retry & Alert Webhook */}
       <form onSubmit={handleSave} className="space-y-6 border-t border-[var(--border-hairline)] pt-7">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
             <div className="flex items-center gap-2.5">
               <PlatformIcon platform="whatsapp-channel" size={16} branded />
-              <h2 className="text-base font-medium text-[var(--fg-primary)]">WhatsApp & Pengiriman</h2>
+              <h2 className="text-base font-medium text-[var(--fg-primary)]">WhatsApp, Anti-Spam & Pengiriman</h2>
             </div>
             <p className="mt-1 text-xs text-[var(--fg-secondary)]">
               Identitas perangkat Desktop otomatis:{' '}
@@ -601,15 +695,15 @@ export function SettingsTab({
           </div>
         </div>
 
-        <div className="grid gap-4 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 sm:grid-cols-2">
-          <div>
+        <div className="surface-panel grid gap-4 p-4 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="sm:col-span-2 lg:col-span-1">
             <p className="mb-1.5 text-xs font-medium text-[var(--fg-secondary)]">Driver WhatsApp</p>
             <div className="segmented-track w-full">
               <button
                 type="button"
                 data-active={form.waDriver === 'baileys'}
                 onClick={() => setForm({ ...form, waDriver: 'baileys' as WhatsAppDriver })}
-                className="segmented-item flex-1 justify-center"
+                className="segmented-item flex-1 justify-center !text-xs"
               >
                 Baileys Lokal
               </button>
@@ -617,7 +711,7 @@ export function SettingsTab({
                 type="button"
                 data-active={form.waDriver === 'waha'}
                 onClick={() => setForm({ ...form, waDriver: 'waha' as WhatsAppDriver })}
-                className="segmented-item flex-1 justify-center"
+                className="segmented-item flex-1 justify-center !text-xs"
               >
                 WAHA HTTP
               </button>
@@ -636,6 +730,67 @@ export function SettingsTab({
               step={1000}
               value={form.minSendDelayMs}
               onChange={(e) => setForm({ ...form, minSendDelayMs: Number(e.target.value) })}
+              className="field-input font-mono tabular-nums"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="set-jitter" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
+              Jitter Acak Maksimal (ms)
+            </label>
+            <input
+              id="set-jitter"
+              type="number"
+              min={0}
+              max={60000}
+              step={500}
+              value={form.maxSendJitterMs}
+              onChange={(e) => setForm({ ...form, maxSendJitterMs: Number(e.target.value) })}
+              className="field-input font-mono tabular-nums"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="set-retries" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
+              Maks Percobaan Ulang (Retry)
+            </label>
+            <input
+              id="set-retries"
+              type="number"
+              min={1}
+              max={10}
+              value={form.maxDeliveryAttempts}
+              onChange={(e) => setForm({ ...form, maxDeliveryAttempts: Number(e.target.value) })}
+              className="field-input font-mono tabular-nums"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="set-poll-default" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
+              Interval Cek Default (detik)
+            </label>
+            <input
+              id="set-poll-default"
+              type="number"
+              min={30}
+              max={86400}
+              value={form.defaultPollIntervalSec}
+              onChange={(e) => setForm({ ...form, defaultPollIntervalSec: Number(e.target.value) })}
+              className="field-input font-mono tabular-nums"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="set-retention" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
+              Retensi Riwayat Log (hari)
+            </label>
+            <input
+              id="set-retention"
+              type="number"
+              min={1}
+              max={365}
+              value={form.retentionDays}
+              onChange={(e) => setForm({ ...form, retentionDays: Number(e.target.value) })}
               className="field-input font-mono tabular-nums"
             />
           </div>
@@ -667,31 +822,66 @@ export function SettingsTab({
                   className="field-input font-mono text-xs"
                 />
               </div>
-              <div>
-                <label htmlFor="set-waha-session" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
-                  WAHA Session
-                </label>
-                <input
-                  id="set-waha-session"
-                  type="text"
-                  value={form.wahaSession}
-                  onChange={(e) => setForm({ ...form, wahaSession: e.target.value })}
-                  className="field-input font-mono text-xs"
-                />
-              </div>
-              <div className="flex items-end">
+              <div className="flex items-end gap-2">
+                <div className="flex-1">
+                  <label htmlFor="set-waha-session" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
+                    WAHA Session
+                  </label>
+                  <input
+                    id="set-waha-session"
+                    type="text"
+                    value={form.wahaSession}
+                    onChange={(e) => setForm({ ...form, wahaSession: e.target.value })}
+                    className="field-input font-mono text-xs"
+                  />
+                </div>
                 <button
                   type="button"
                   disabled={testingWaha}
                   onClick={() => void handleTestWaha()}
-                  className="btn-secondary w-full"
+                  className="btn-secondary shrink-0 !text-xs"
                 >
                   <PlugZap className="h-3.5 w-3.5" />
-                  {testingWaha ? 'Menguji WAHA...' : 'Tes Koneksi WAHA'}
+                  {testingWaha ? 'Cek...' : 'Tes'}
                 </button>
               </div>
             </>
           )}
+        </div>
+
+        {/* Health Alert Webhook */}
+        <div className="surface-panel space-y-3 p-4">
+          <div className="flex items-center gap-2">
+            <BellRing className="h-4 w-4 text-[var(--fg-secondary)]" />
+            <h3 className="text-sm font-medium text-[var(--fg-primary)]">Notifikasi Alert Error (Webhook)</h3>
+          </div>
+          <p className="text-xs text-[var(--fg-secondary)]">
+            Kirim peringatan otomatis ke Discord Webhook atau endpoint kustom saat ada pengiriman gagal permanen.
+          </p>
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <div className="flex-1">
+              <label htmlFor="set-alert-url" className="sr-only">
+                URL Webhook Alert
+              </label>
+              <input
+                id="set-alert-url"
+                type="url"
+                value={form.alertWebhookUrl}
+                onChange={(e) => setForm({ ...form, alertWebhookUrl: e.target.value })}
+                placeholder="https://discord.com/api/webhooks/..."
+                className="field-input font-mono text-xs"
+              />
+            </div>
+            <button
+              type="button"
+              disabled={testingAlert || !form.alertWebhookUrl.trim()}
+              onClick={() => void handleTestAlert()}
+              className="btn-secondary shrink-0 !text-xs"
+            >
+              <BellRing className="h-3.5 w-3.5" />
+              {testingAlert ? 'Mengirim...' : 'Kirim Alert Tes'}
+            </button>
+          </div>
         </div>
 
         <div className="flex justify-end">
@@ -702,20 +892,128 @@ export function SettingsTab({
         </div>
       </form>
 
-      {/* Section 3: Live System Diagnostics */}
+      {/* Section 3: Tampilan & Privasi */}
       <section className="space-y-4 border-t border-[var(--border-hairline)] pt-7">
-        <div className="flex items-center justify-between gap-2">
+        <h2 className="text-base font-medium text-[var(--fg-primary)]">Tampilan & Privasi</h2>
+        <div className="surface-panel hairline-divider overflow-hidden">
+          <div className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <p className="text-sm font-medium text-[var(--fg-primary)]">Mode Privasi (Blur Info Sensitif)</p>
+              <p className="mt-0.5 text-xs text-[var(--fg-secondary)]">
+                Menyamarkan nomor WhatsApp, JID saluran, dan URL token webhook dengan efek spoiler ala Telegram.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onTogglePrivacy}
+              aria-pressed={privacyHidden}
+              className="btn-secondary !min-h-8 shrink-0 !px-3 !text-xs"
+            >
+              {privacyHidden ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+              {privacyHidden ? 'Blur Aktif (Klik Matikan)' : 'Aktifkan Blur Privasi'}
+            </button>
+          </div>
+
+          <div className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <p className="text-sm font-medium text-[var(--fg-primary)]">Tema Antarmuka</p>
+              <p className="mt-0.5 text-xs text-[var(--fg-secondary)]">
+                Pilih tampilan True-Black Dark atau Clean Light sesuai kenyamanan layar.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              className="btn-secondary !min-h-8 shrink-0 !px-3 !text-xs"
+            >
+              {theme === 'dark' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+              {theme === 'dark' ? 'Ganti ke Terang' : 'Ganti ke Gelap'}
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* Section 4: Backup & Restore JSON */}
+      <section className="space-y-4 border-t border-[var(--border-hairline)] pt-7">
+        <div>
+          <h2 className="text-base font-medium text-[var(--fg-primary)]">Backup & Restore Konfigurasi</h2>
+          <p className="mt-1 text-xs text-[var(--fg-secondary)]">
+            Ekspor seluruh daftar Sources, Destinations, dan Routes ke JSON (cookie & token rahasia otomatis disensor) untuk migrasi cepat.
+          </p>
+        </div>
+
+        <div className="surface-panel flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={exporting}
+              onClick={() => void handleExportConfig()}
+              className="btn-secondary !min-h-8 !px-3 !text-xs"
+            >
+              <Download className="h-3.5 w-3.5" />
+              {exporting ? 'Menyiapkan...' : 'Unduh Backup JSON'}
+            </button>
+
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="application/json,.json"
+              onChange={(e) => void handleImportFile(e)}
+              className="hidden"
+              aria-label="Pilih file backup JSON"
+            />
+            <button
+              type="button"
+              disabled={importing}
+              onClick={() => fileInputRef.current?.click()}
+              className="btn-secondary !min-h-8 !px-3 !text-xs"
+            >
+              <Upload className="h-3.5 w-3.5" />
+              {importing ? 'Mengimpor...' : 'Impor JSON Backup'}
+            </button>
+          </div>
+
+          <span className="font-mono text-[11px] text-[var(--fg-secondary)]">
+            Format skema v1.3 · aman tanpa cookie
+          </span>
+        </div>
+      </section>
+
+      {/* Section 5: Pemeliharaan Database & Diagnostik Sistem */}
+      <section className="space-y-4 border-t border-[var(--border-hairline)] pt-7">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Activity className="h-4 w-4 text-[var(--fg-secondary)]" />
-            <h2 className="text-base font-medium text-[var(--fg-primary)]">Diagnostik Sistem</h2>
+            <h2 className="text-base font-medium text-[var(--fg-primary)]">Database & Diagnostik Sistem</h2>
           </div>
-          <RefreshButton
-            onClick={refreshDiagnostics}
-            loading={loadingDiag}
-            label="Cek Ulang"
-            doneLabel="Diperiksa"
-            className="btn-secondary !min-h-8 !px-3 !text-xs"
-          />
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={cleaning}
+              onClick={() => void handleCleanup(false)}
+              className="btn-secondary !min-h-8 !px-3 !text-xs"
+            >
+              <Database className="h-3.5 w-3.5" />
+              Bersihkan Log Lama
+            </button>
+            <button
+              type="button"
+              disabled={cleaning}
+              onClick={() => void handleCleanup(true)}
+              className="btn-danger !min-h-8 !px-3 !text-xs"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Hapus Semua Log
+            </button>
+            <RefreshButton
+              onClick={refreshDiagnostics}
+              loading={loadingDiag}
+              label="Cek Ulang"
+              doneLabel="Diperiksa"
+              className="btn-secondary !min-h-8 !px-3 !text-xs"
+            />
+          </div>
         </div>
 
         {diag && (
@@ -724,6 +1022,28 @@ export function SettingsTab({
               <span className="text-[var(--fg-secondary)]">Runtime & Uptime</span>
               <span className="font-mono tabular-nums text-[var(--fg-primary)]">
                 Node {diag.nodeVersion} · uptime {diag.uptimeSec}d · mode {diag.relayMode}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+              <span className="text-[var(--fg-secondary)]">Penyimpanan SQLite</span>
+              <span className="font-mono tabular-nums text-[var(--fg-primary)]">
+                {diag.storage.dbSizeKb} KB · {diag.storage.totalItems} item · {diag.storage.totalDeliveries} pengiriman
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+              <span className="text-[var(--fg-secondary)]">Sesi WhatsApp</span>
+              <span className="font-mono text-[var(--fg-primary)]">
+                {diag.whatsapp.status}
+                {diag.whatsapp.phone ? (
+                  <>
+                    {' · '}
+                    <PrivacyValue
+                      value={`+${diag.whatsapp.phone}`}
+                      hidden={privacyHidden}
+                      label="nomor WhatsApp"
+                    />
+                  </>
+                ) : null}
               </span>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">

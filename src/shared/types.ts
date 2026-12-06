@@ -1,4 +1,4 @@
-export type SourceType = 'x' | 'rss';
+export type SourceType = 'x' | 'rss' | 'youtube' | 'webhook';
 export type DestinationType = 'whatsapp-channel' | 'telegram' | 'discord';
 export type WhatsAppDriver = 'waha' | 'baileys';
 export type RelayMode = 'autopilot' | 'review' | 'paused';
@@ -31,6 +31,8 @@ export interface NormalizedPost {
     isRepost?: boolean;
     isQuote?: boolean;
     quotedText?: string;
+    replyToId?: string;
+    threadCount?: number;
   };
 }
 
@@ -43,7 +45,22 @@ export interface RssSourceConfig {
   feedUrl: string;
 }
 
-export type SourceConfig = XSourceConfig | RssSourceConfig | Record<string, unknown>;
+export interface YoutubeSourceConfig {
+  channelInput: string;
+  channelId?: string;
+}
+
+export interface WebhookSourceConfig {
+  secret: string;
+  defaultAuthor?: string;
+}
+
+export type SourceConfig =
+  | XSourceConfig
+  | RssSourceConfig
+  | YoutubeSourceConfig
+  | WebhookSourceConfig
+  | Record<string, unknown>;
 
 export interface WhatsAppChannelConfig {
   channelJid: string;
@@ -74,6 +91,7 @@ export interface RouteFilters {
   skipReplies: boolean;
   skipReposts: boolean;
   skipQuotes?: boolean;
+  combineThreads?: boolean;
   mediaOnly: boolean;
   mediaTypes?: 'all' | 'image' | 'video';
   includeKeywords: string[];
@@ -100,6 +118,11 @@ export interface DiagnosticsResponse {
     ct0Length: number;
     looksValid: boolean;
     hint: string;
+  };
+  storage: {
+    dbSizeKb: number;
+    totalItems: number;
+    totalDeliveries: number;
   };
   sourceErrors: Array<{ id: string; name: string; lastError: string }>;
 }
@@ -180,6 +203,11 @@ export interface AppSettings {
   xAuthToken: string;
   xCt0: string;
   minSendDelayMs: number;
+  maxSendJitterMs: number;
+  maxDeliveryAttempts: number;
+  defaultPollIntervalSec: number;
+  retentionDays: number;
+  alertWebhookUrl: string;
 }
 
 export interface WhatsAppSessionStatus {

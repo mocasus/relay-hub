@@ -2,6 +2,22 @@
 
 Catatan lengkap setiap pembaruan, perbaikan, dan fungsi pada RelayHub.
 
+## v1.3.0 — 2026-12-07
+
+### Sumber Baru & Auto-Thread X
+- **YouTube Channel Feed (`youtube`)**: Pantau channel YouTube cukup dengan menempel `@handle`, URL channel, atau Channel ID (`UC...`). Mengambil Atom Feed resmi YouTube tanpa perlu API key — lengkap dengan judul, deskripsi ringkas, tautan video, dan thumbnail.
+- **Custom Inbound Webhook (`webhook`, `POST /api/webhooks/in/:sourceId`)**: Buat endpoint webhook unik bertoken rahasia untuk menerima push JSON dari n8n, Make, Zapier, scraper Instagram/TikTok, atau skrip kustom langsung ke mesin filter, antrean, dan Saluran WhatsApp RelayHub. Dilengkapi tombol 1-klik **Salin URL** dan **Tes Push** serta dukungan RSSHub Bridge (Instagram/TikTok) di tab RSS.
+- **Auto-Thread Combiner (`combineThreads`)**: Opsi per-route untuk menggabungkan balasan beruntun dari penulis X yang sama (utas/thread) menjadi satu postingan utuh yang rapi beserta lampiran medianya, tanpa membanjiri saluran.
+
+### Tata Letak Mode & Suite Settings Lengkap
+- **Relokasi Mode Operasi yang Harmonis**: Pengendali **Autopilot / Kurasi / Standby** dipindahkan dari tengah topbar ke panel vertikal di **Sidebar Kiri** (dengan animasi thumb vertikal halus) serta dipadukan dengan pill dropdown seragam di sisi kanan topbar agar sejajar dengan pill WhatsApp dan X.
+- **Pengaturan Pengiriman & Anti-Spam Lanjutan**: Tambahan kontrol `maxSendJitterMs` (jitter acak maks), `maxDeliveryAttempts` (batas retry 1–10x), `defaultPollIntervalSec` (interval cek default sumber baru), dan `retentionDays` (masa retensi log).
+- **Notifikasi Alert Error (`alertWebhookUrl`)**: Kirim alert otomatis ke Discord Webhook atau endpoint kustom saat ada pengiriman gagal permanen, lengkap dengan tombol **Kirim Alert Tes**.
+- **Backup & Restore Konfigurasi JSON (`GET /api/config/export`, `POST /api/config/import`)**: Ekspor seluruh Sources, Destinations, dan Routes ke file JSON dengan sensor otomatis pada cookie/token rahasia, plus impor cepat lintas perangkat.
+- **Pemeliharaan Database & Diagnostik Diperkaya (`POST /api/maintenance/cleanup`)**: Menampilkan ukuran file SQLite (`KB`), total item, dan total pengiriman, ditambah tombol pembersihan log lama dan kontrol Tampilan & Mode Privasi langsung di Settings.
+
+---
+
 ## v1.2.0 — 2026-12-06
 
 ### Fitur Baru & Peningkatan UI/UX

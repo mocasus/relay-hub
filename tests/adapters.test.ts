@@ -5,6 +5,11 @@ import {
   normalizeRettiwtTweet,
 } from '../src/server/adapters/sources/x-rettiwt.js';
 import { parseRssFeedXml } from '../src/server/adapters/sources/rss.js';
+import {
+  extractYoutubeChannelIdFromInput,
+  parseYoutubeAtomXml,
+} from '../src/server/adapters/sources/youtube.js';
+import { combineSelfThreads } from '../src/server/engine/thread-combiner.js';
 import { WahaClient } from '../src/server/adapters/destinations/whatsapp-waha.js';
 import { parseXCookieInput } from '../src/shared/x-cookie.js';
 
@@ -128,5 +133,78 @@ describe('Source & Destination adapters', () => {
       ct0: 'csrf_b64654321',
       format: 'base64',
     });
+  });
+
+  it('parses YouTube Atom feeds and extracts channel IDs', () => {
+    expect(extractYoutubeChannelIdFromInput('UC_x5XG1OV2P6uZZ5FSM9Ttw')).toBe('UC_x5XG1OV2P6uZZ5FSM9Ttw');
+    expect(
+      extractYoutubeChannelIdFromInput('https://www.youtube.com/channel/UC_x5XG1OV2P6uZZ5FSM9Ttw')
+    ).toBe('UC_x5XG1OV2P6uZZ5FSM9Ttw');
+
+    const ytXml = `<?xml version="1.0" encoding="UTF-8"?>
+      <feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/">
+        <title>Kuliner TV</title>
+        <entry>
+          <yt:videoId>dQw4w9WgXcQ</yt:videoId>
+          <title>Review Bakso Enak</title>
+          <link rel="alternate" href="https://www.youtube.com/watch?v=dQw4w9WgXcQ"/>
+          <author><name>Kuliner TV</name></author>
+          <published>2026-12-06T10:00:00+00:00</published>
+          <media:group>
+            <media:thumbnail url="https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"/>
+            <media:description>Kuah kaldunya mantap banget.</media:description>
+          </media:group>
+        </entry>
+      </feed>`;
+
+    const videos = parseYoutubeAtomXml(ytXml, 'Fallback');
+    expect(videos).toHaveLength(1);
+    expect(videos[0].sourceType).toBe('youtube');
+    expect(videos[0].externalId).toBe('dQw4w9WgXcQ');
+    expect(videos[0].text).toContain('Review Bakso Enak');
+    expect(videos[0].media[0]?.url).toContain('hqdefault.jpg');
+  });
+
+  it('stitches sequential self-replies into a single combined thread post', () => {
+    const t1 = normalizeRettiwtTweet(
+      {
+        id: '100',
+        createdAt: '2026-12-06T10:00:00.000Z',
+        fullText: 'Utas kuliner 1/2: Bakso enak',
+        tweetBy: { userName: 'kuliner', fullName: 'Kuliner' },
+      },
+      'kuliner'
+    );
+    const t2 = normalizeRettiwtTweet(
+      {
+        id: '101',
+        createdAt: '2026-12-06T10:01:00.000Z',
+        fullText: 'Utas kuliner 2/2: Lokasi dekat kampus',
+        replyTo: '100',
+        tweetBy: { userName: 'kuliner', fullName: 'Kuliner' },
+        media: [{ type: 'photo', url: 'https://pbs.twimg.com/media/thread.jpg' }],
+      },
+      'kuliner'
+    );
+    const externalReply = normalizeRettiwtTweet(
+      {
+        id: '102',
+        createdAt: '2026-12-06T10:02:00.000Z',
+        fullText: 'Balasan ke orang lain',
+        replyTo: '99999',
+        tweetBy: { userName: 'kuliner', fullName: 'Kuliner' },
+      },
+      'kuliner'
+    );
+
+    const combined = combineSelfThreads([{ post: t1 }, { post: t2 }, { post: externalReply }]);
+    expect(combined).toHaveLength(2);
+    expect(combined[0].post.externalId).toBe('100');
+    expect(combined[0].post.text).toBe('Utas kuliner 1/2: Bakso enak\n\nUtas kuliner 2/2: Lokasi dekat kampus');
+    expect(combined[0].post.metadata.threadCount).toBe(2);
+    expect(combined[0].post.metadata.isReply).toBe(false);
+    expect(combined[0].post.media).toHaveLength(1);
+    expect(combined[1].post.externalId).toBe('102');
+    expect(combined[1].post.metadata.isReply).toBe(true);
   });
 });

@@ -3,6 +3,7 @@ import type { RelayRepository } from '../db/repositories.js';
 import { getSourceAdapter } from '../adapters/sources/registry.js';
 import type { SourceAdapter } from '../adapters/sources/types.js';
 import { computeQuietHoursDelaySec, passesRouteFilters, renderTemplate } from './template.js';
+import { combineSelfThreads } from './thread-combiner.js';
 import { hubEvents } from './events.js';
 import { logger } from '../logger.js';
 
@@ -40,7 +41,7 @@ export class SourcePoller {
 
   async tick(): Promise<void> {
     if (this.repo.getSettings().relayMode === 'paused') return;
-    const sources = this.repo.listSources().filter((s) => s.enabled);
+    const sources = this.repo.listSources().filter((s) => s.enabled && s.type !== 'webhook');
     const now = Date.now();
 
     for (const source of sources) {
@@ -68,6 +69,78 @@ export class SourcePoller {
         this.repo.updateSource(source.id, { config: { ...source.config, ...patch } });
       },
     });
+  }
+
+  async ingestExternalPost(
+    sourceId: string,
+    post: NormalizedPost
+  ): Promise<{ itemId: string; isNew: boolean; enqueuedCount: number }> {
+    const source = this.repo.getSource(sourceId);
+    if (!source) {
+      throw new Error('Source tidak ditemukan');
+    }
+
+    const { item, isNew } = this.repo.insertItemIfNew(source.id, post);
+    const settings = this.repo.getSettings();
+    const routes = this.repo.listRoutesForSource(source.id);
+    let enqueuedCount = 0;
+
+    if (isNew) {
+      for (const route of routes) {
+        const dest = this.repo.getDestination(route.destinationId);
+        if (!dest || !dest.enabled) continue;
+
+        const verdict = passesRouteFilters(post, route.filters);
+        const renderedText = renderTemplate(route.template, post, route.filters);
+
+        if (!verdict.allowed) {
+          this.repo.enqueueDelivery({
+            routeId: route.id,
+            itemId: item.id,
+            destinationId: dest.id,
+            status: 'SKIPPED',
+            renderedText,
+            lastError: verdict.reason ?? null,
+          });
+          continue;
+        }
+
+        const shouldAutoPublish = settings.relayMode !== 'review' && route.autoPublish;
+        const quietDelaySec = computeQuietHoursDelaySec(
+          route.filters.quietHoursStart,
+          route.filters.quietHoursEnd
+        );
+
+        const created = this.repo.enqueueDelivery({
+          routeId: route.id,
+          itemId: item.id,
+          destinationId: dest.id,
+          status: shouldAutoPublish ? 'PENDING' : 'DRAFT',
+          renderedText,
+          delaySec: quietDelaySec,
+        });
+
+        if (created) {
+          enqueuedCount += 1;
+          hubEvents.publish('delivery.updated', { deliveryId: created.id, status: created.status });
+        }
+      }
+    }
+
+    this.repo.updateSource(source.id, {
+      seeded: true,
+      lastPolledAt: new Date().toISOString(),
+      lastError: null,
+    });
+
+    hubEvents.publish('source.polled', {
+      sourceId: source.id,
+      fetchedCount: 1,
+      newItemsCount: isNew ? 1 : 0,
+      enqueuedCount,
+    });
+
+    return { itemId: item.id, isNew, enqueuedCount };
   }
 
   async pollSource(
@@ -146,15 +219,20 @@ export class SourcePoller {
 
       let enqueuedCount = 0;
 
-      const itemsToProcess = options?.forceEnqueueLatest
+      const rawItemsToProcess = options?.forceEnqueueLatest
         ? [allItems.at(-1)!]
         : newItems;
+      const combinedItemsToProcess = combineSelfThreads(rawItemsToProcess);
 
-      for (const { item, post } of itemsToProcess) {
-        for (const route of routes) {
-          const dest = this.repo.getDestination(route.destinationId);
-          if (!dest || !dest.enabled) continue;
+      for (const route of routes) {
+        const dest = this.repo.getDestination(route.destinationId);
+        if (!dest || !dest.enabled) continue;
 
+        const routeEntries = route.filters.combineThreads
+          ? combinedItemsToProcess
+          : rawItemsToProcess;
+
+        for (const { item, post } of routeEntries) {
           const verdict = passesRouteFilters(post, route.filters);
           const renderedText = renderTemplate(route.template, post, route.filters);
 

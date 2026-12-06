@@ -84,6 +84,7 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
   const [skipReplies, setSkipReplies] = useState(true);
   const [skipReposts, setSkipReposts] = useState(true);
   const [skipQuotes, setSkipQuotes] = useState(false);
+  const [combineThreads, setCombineThreads] = useState(false);
   const [mediaOnly, setMediaOnly] = useState(false);
   const [mediaTypes, setMediaTypes] = useState<'all' | 'image' | 'video'>('all');
   const [includeRaw, setIncludeRaw] = useState('');
@@ -114,6 +115,7 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
     setSkipReplies(route.filters.skipReplies);
     setSkipReposts(route.filters.skipReposts);
     setSkipQuotes(Boolean(route.filters.skipQuotes));
+    setCombineThreads(Boolean(route.filters.combineThreads));
     setMediaOnly(route.filters.mediaOnly);
     setMediaTypes(route.filters.mediaTypes ?? 'all');
     setIncludeRaw(route.filters.includeKeywords.join(', '));
@@ -138,6 +140,7 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
     setSkipReplies(true);
     setSkipReposts(true);
     setSkipQuotes(false);
+    setCombineThreads(false);
     setMediaOnly(false);
     setMediaTypes('all');
     setIncludeRaw('');
@@ -199,6 +202,7 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
       skipReplies,
       skipReposts,
       skipQuotes,
+      combineThreads,
       mediaOnly,
       mediaTypes,
       includeKeywords: splitKeywords(includeRaw),
@@ -314,7 +318,13 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
                   <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2.5">
                     {/* Source Pill */}
                     <span className="inline-flex max-w-[200px] items-center gap-2 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 py-1 text-xs font-medium text-[var(--fg-primary)]">
-                      {src && <PlatformIcon platform={src.type} size={13} branded={src.type === 'rss'} />}
+                      {src && (
+                        <PlatformIcon
+                          platform={src.type}
+                          size={13}
+                          branded={src.type === 'rss' || src.type === 'youtube' || src.type === 'webhook'}
+                        />
+                      )}
                       <span className="truncate">{src?.name || r.sourceId}</span>
                     </span>
 
@@ -424,6 +434,11 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
                     {f.skipQuotes && (
                       <span className="rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[var(--fg-secondary)]">
                         Skip quote
+                      </span>
+                    )}
+                    {f.combineThreads && (
+                      <span className="rounded border border-[var(--signal-live-border)] bg-[var(--signal-live-bg)] px-1.5 py-0.5 text-[var(--signal-live)]">
+                        Auto-Thread
                       </span>
                     )}
                     {f.mediaOnly && (
@@ -652,6 +667,15 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
                 className="h-4 w-4 accent-[var(--fg-primary)]"
               />
               Lewati quote tweet
+            </label>
+            <label className="flex cursor-pointer items-center gap-2.5 text-xs text-[var(--fg-primary)]">
+              <input
+                type="checkbox"
+                checked={combineThreads}
+                onChange={(e) => setCombineThreads(e.target.checked)}
+                className="h-4 w-4 accent-[var(--fg-primary)]"
+              />
+              Gabungkan utas (Auto-Thread X) menjadi satu caption rapi
             </label>
             <label className="flex cursor-pointer items-center gap-2.5 text-xs text-[var(--fg-primary)]">
               <input

@@ -1,17 +1,16 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
+  Check,
+  ChevronDown,
   Eye,
   EyeOff,
   GitBranch,
   ListChecks,
   Moon,
-  PauseCircle,
-  PlayCircle,
   Radio,
   Send,
   Settings,
-  ShieldCheck,
   Sun,
   X,
 } from 'lucide-react';
@@ -37,7 +36,7 @@ import { QueueTab, SettingsTab } from './components/QueueAndSettings';
 import { QrModal } from './components/QrModal';
 
 export type TabKey = 'overview' | 'sources' | 'destinations' | 'routes' | 'queue' | 'settings';
-type ThemeMode = 'dark' | 'light';
+export type ThemeMode = 'dark' | 'light';
 
 const NAV_ITEMS: Array<{ key: TabKey; label: string; icon: typeof Activity }> = [
   { key: 'overview', label: 'Overview', icon: Activity },
@@ -48,32 +47,28 @@ const NAV_ITEMS: Array<{ key: TabKey; label: string; icon: typeof Activity }> = 
   { key: 'settings', label: 'Settings', icon: Settings },
 ];
 
-const TOP_MODES: Array<{
+const ENGINE_MODES: Array<{
   key: RelayMode;
   label: string;
-  title: string;
-  icon: typeof PlayCircle;
+  shortDesc: string;
   dotColor: string;
 }> = [
   {
     key: 'autopilot',
     label: 'Autopilot',
-    title: 'Otomatis kirim sesuai filter dan jeda anti-spam',
-    icon: PlayCircle,
+    shortDesc: 'Terbit otomatis',
     dotColor: 'var(--signal-live)',
   },
   {
     key: 'review',
     label: 'Kurasi',
-    title: 'Masuk Draft dulu sebelum tayang ke saluran',
-    icon: ShieldCheck,
+    shortDesc: 'Masuk Draft dulu',
     dotColor: 'var(--signal-warn)',
   },
   {
     key: 'paused',
     label: 'Standby',
-    title: 'Jeda sementara polling dan pengiriman otomatis',
-    icon: PauseCircle,
+    shortDesc: 'Polling dijeda',
     dotColor: 'var(--fg-secondary)',
   },
 ];
@@ -97,8 +92,10 @@ export function App() {
   const [loading, setLoading] = useState(false);
   const [switchingMode, setSwitchingMode] = useState(false);
   const [optimisticMode, setOptimisticMode] = useState<RelayMode | null>(null);
+  const [modeMenuOpen, setModeMenuOpen] = useState(false);
   const [qrOpen, setQrOpen] = useState(false);
   const [notice, setNotice] = useState<{ text: string; isError: boolean } | null>(null);
+  const modeMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -115,6 +112,24 @@ export function App() {
   useEffect(() => {
     window.localStorage.setItem('relayhub-privacy', privacyHidden ? '1' : '0');
   }, [privacyHidden]);
+
+  useEffect(() => {
+    if (!modeMenuOpen) return;
+    function onClickOutside(e: MouseEvent) {
+      if (modeMenuRef.current && !modeMenuRef.current.contains(e.target as Node)) {
+        setModeMenuOpen(false);
+      }
+    }
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') setModeMenuOpen(false);
+    }
+    document.addEventListener('mousedown', onClickOutside);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onClickOutside);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [modeMenuOpen]);
 
   const notify = useCallback((text: string, isError = false) => {
     setNotice({ text, isError });
@@ -167,18 +182,20 @@ export function App() {
   const relayMode: RelayMode = optimisticMode ?? overview?.relayMode ?? 'autopilot';
   const modeIndex = Math.max(
     0,
-    TOP_MODES.findIndex((m) => m.key === relayMode)
+    ENGINE_MODES.findIndex((m) => m.key === relayMode)
   );
+  const activeModeMeta = ENGINE_MODES[modeIndex] ?? ENGINE_MODES[0];
   const activeNav = NAV_ITEMS.find((n) => n.key === tab) ?? NAV_ITEMS[0];
 
   const handleModeChange = useCallback(
     async (mode: RelayMode) => {
+      setModeMenuOpen(false);
       if (mode === relayMode || switchingMode) return;
       setOptimisticMode(mode);
       setSwitchingMode(true);
       try {
         await api.updateSettings({ relayMode: mode });
-        const label = TOP_MODES.find((m) => m.key === mode)?.label ?? mode;
+        const label = ENGINE_MODES.find((m) => m.key === mode)?.label ?? mode;
         notify(`Mode Relay diubah ke ${label}.`);
         await loadAll();
       } catch (err) {
@@ -208,7 +225,7 @@ export function App() {
 
   return (
     <div className="min-h-dvh bg-[var(--bg-canvas)] text-[var(--fg-primary)] lg:flex">
-      {/* Minimal Seamless Left Rail */}
+      {/* Left Navigation Rail with Integrated Engine Mode */}
       <aside className="hidden lg:sticky lg:top-0 lg:flex lg:h-dvh lg:w-56 lg:shrink-0 lg:flex-col lg:border-r lg:border-[var(--border-hairline)] lg:bg-[var(--bg-canvas)]">
         <div className="flex h-14 items-center border-b border-[var(--border-hairline)] px-5">
           <RelayHubLogo size={22} />
@@ -257,6 +274,46 @@ export function App() {
           })}
         </nav>
 
+        {/* Integrated Engine Mode Controller */}
+        <div className="px-3 pb-3">
+          <p className="mb-1.5 px-1 font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--fg-secondary)]">
+            Mode Operasi
+          </p>
+          <div className="mode-stack" role="group" aria-label="Pilih mode operasi RelayHub">
+            <span
+              aria-hidden="true"
+              className="mode-stack-thumb"
+              style={{ transform: `translateY(${modeIndex * 100}%)` }}
+            />
+            {ENGINE_MODES.map(({ key, label, shortDesc, dotColor }) => {
+              const active = relayMode === key;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  disabled={switchingMode}
+                  data-active={active}
+                  onClick={() => void handleModeChange(key)}
+                  className="mode-stack-btn"
+                >
+                  <span className="flex items-center gap-2">
+                    <span
+                      style={{ backgroundColor: dotColor }}
+                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                        active && key === 'autopilot' ? 'live-dot' : ''
+                      }`}
+                    />
+                    <span>{label}</span>
+                  </span>
+                  <span className="font-mono text-[10px] text-[var(--fg-secondary)]">
+                    {active ? shortDesc : ''}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         <div className="flex items-center justify-between border-t border-[var(--border-hairline)] px-4 py-3">
           <span className="truncate font-mono text-[11px] text-[var(--fg-secondary)]">
             Relayhub mocasus
@@ -275,7 +332,7 @@ export function App() {
 
       {/* Main Column */}
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Unified Top Bar */}
+        {/* Clean Unified Top Bar */}
         <header className="sticky top-0 z-30 border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)]/90 backdrop-blur-xs">
           <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-2 px-4 sm:gap-3 sm:px-8">
             <div className="flex min-w-0 items-center gap-3">
@@ -287,42 +344,71 @@ export function App() {
               </span>
             </div>
 
-            {/* Sliding Mode Switcher (Center on Desktop) */}
-            <div
-              className="mode-rail hidden sm:grid sm:w-[276px]"
-              role="group"
-              aria-label="Mode operasi RelayHub"
-            >
-              <span
-                aria-hidden="true"
-                className="mode-thumb"
-                style={{ transform: `translateX(${modeIndex * 100}%)` }}
-              />
-              {TOP_MODES.map(({ key, label, title, dotColor }) => {
-                const active = relayMode === key;
-                return (
-                  <button
-                    key={key}
-                    type="button"
-                    disabled={switchingMode}
-                    data-active={active}
-                    onClick={() => void handleModeChange(key)}
-                    title={title}
-                    className="mode-btn"
-                  >
-                    <span
-                      style={{ backgroundColor: dotColor }}
-                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                        active && key === 'autopilot' ? 'live-dot' : ''
-                      }`}
-                    />
-                    <span>{label}</span>
-                  </button>
-                );
-              })}
-            </div>
-
+            {/* Unified Pill Status Cluster */}
             <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+              {/* Compact Mode Pill Popover (harmonious with WA & X pills) */}
+              <div ref={modeMenuRef} className="relative">
+                <button
+                  type="button"
+                  disabled={switchingMode}
+                  aria-expanded={modeMenuOpen}
+                  aria-haspopup="menu"
+                  onClick={() => setModeMenuOpen((v) => !v)}
+                  className="inline-flex min-h-8 items-center gap-2 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--fg-primary)] transition-colors hover:border-[var(--border-strong)] sm:px-3"
+                  title="Ganti mode operasi RelayHub"
+                >
+                  <span
+                    style={{ backgroundColor: activeModeMeta.dotColor }}
+                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                      relayMode === 'autopilot' ? 'live-dot' : ''
+                    }`}
+                  />
+                  <span className="font-mono text-[11px]">{activeModeMeta.label}</span>
+                  <ChevronDown
+                    className={`h-3 w-3 text-[var(--fg-secondary)] transition-transform duration-150 ${
+                      modeMenuOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+
+                {modeMenuOpen && (
+                  <div
+                    role="menu"
+                    className="animate-modal absolute right-0 mt-2 w-52 overflow-hidden rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] p-1 shadow-xl"
+                  >
+                    {ENGINE_MODES.map(({ key, label, shortDesc, dotColor }) => {
+                      const active = relayMode === key;
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={active}
+                          onClick={() => void handleModeChange(key)}
+                          className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left text-xs transition-colors ${
+                            active
+                              ? 'bg-[var(--bg-active)] text-[var(--fg-primary)]'
+                              : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2">
+                            <span
+                              style={{ backgroundColor: dotColor }}
+                              className="h-1.5 w-1.5 shrink-0 rounded-full"
+                            />
+                            <span>
+                              <span className="block font-medium text-[var(--fg-primary)]">{label}</span>
+                              <span className="block text-[10px] text-[var(--fg-secondary)]">{shortDesc}</span>
+                            </span>
+                          </span>
+                          {active && <Check className="h-3.5 w-3.5 text-[var(--fg-primary)]" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
               <button
                 type="button"
                 onClick={() => (waConnected ? setTab('settings') : setQrOpen(true))}
@@ -402,38 +488,6 @@ export function App() {
             </div>
           </div>
 
-          {/* Mobile Mode Switcher + Tab Bar */}
-          <div className="border-t border-[var(--border-hairline)] px-3 py-2 sm:hidden">
-            <div className="mode-rail w-full" role="group" aria-label="Mode operasi mobile">
-              <span
-                aria-hidden="true"
-                className="mode-thumb"
-                style={{ transform: `translateX(${modeIndex * 100}%)` }}
-              />
-              {TOP_MODES.map(({ key, label, dotColor }) => {
-                const active = relayMode === key;
-                return (
-                  <button
-                    key={key}
-                    type="button"
-                    disabled={switchingMode}
-                    data-active={active}
-                    onClick={() => void handleModeChange(key)}
-                    className="mode-btn"
-                  >
-                    <span
-                      style={{ backgroundColor: dotColor }}
-                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                        active && key === 'autopilot' ? 'live-dot' : ''
-                      }`}
-                    />
-                    <span>{label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
           <nav
             aria-label="Navigasi mobile"
             className="flex gap-1 overflow-x-auto border-t border-[var(--border-hairline)] px-3 py-2 lg:hidden"
@@ -494,7 +548,6 @@ export function App() {
                 relayMode={relayMode}
                 privacyHidden={privacyHidden}
                 onTogglePrivacy={() => setPrivacyHidden((v) => !v)}
-                onModeChange={handleModeChange}
                 onRefresh={loadAll}
                 onOpenQr={() => setQrOpen(true)}
                 onNavigate={(target) => setTab(target)}
@@ -507,6 +560,7 @@ export function App() {
                 sources={sources}
                 destinations={destinations}
                 xConfigured={xConfigured}
+                privacyHidden={privacyHidden}
                 onOpenSettings={() => setTab('settings')}
                 onReload={() => void loadAll()}
                 onNotify={notify}
@@ -548,7 +602,10 @@ export function App() {
             {tab === 'settings' && (
               <SettingsTab
                 whatsappStatus={wa ?? null}
+                theme={theme}
                 privacyHidden={privacyHidden}
+                onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+                onTogglePrivacy={() => setPrivacyHidden((v) => !v)}
                 onOpenQr={() => setQrOpen(true)}
                 onSaved={() => void loadAll()}
                 onNotify={notify}

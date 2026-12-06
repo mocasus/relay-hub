@@ -55,4 +55,68 @@ describe('HTTP API smoke tests', () => {
     expect(overview.counts.destinations).toBe(1);
     expect(overview.counts.routes).toBe(1);
   });
+
+  it('supports custom inbound webhook ingestion, config export, and maintenance cleanup', async () => {
+    const whRes = await fetch(`${baseUrl}/api/sources`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type: 'webhook', name: 'IG Scraper', config: {} }),
+    });
+    expect(whRes.status).toBe(201);
+    const { source: whSource } = (await whRes.json()) as {
+      source: { id: string; config: { secret: string } };
+    };
+    expect(whSource.config.secret.length).toBeGreaterThanOrEqual(8);
+
+    const dests = (await fetch(`${baseUrl}/api/destinations`).then((r) => r.json())) as {
+      destinations: Array<{ id: string }>;
+    };
+    const destId = dests.destinations[0].id;
+
+    await fetch(`${baseUrl}/api/routes`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sourceId: whSource.id,
+        destinationId: destId,
+        autoPublish: true,
+        template: '{{text}}',
+      }),
+    });
+
+    const badToken = await fetch(`${baseUrl}/api/webhooks/in/${whSource.id}?token=wrong`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'Unauthorized' }),
+    });
+    expect(badToken.status).toBe(401);
+
+    const pushOk = await fetch(
+      `${baseUrl}/api/webhooks/in/${whSource.id}?token=${encodeURIComponent(whSource.config.secret)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: 'Promo IG', text: 'Diskon 30% hari ini!' }),
+      }
+    );
+    expect(pushOk.status).toBe(201);
+    const pushData = (await pushOk.json()) as { ok: boolean; enqueuedCount: number };
+    expect(pushData.ok).toBe(true);
+    expect(pushData.enqueuedCount).toBe(1);
+
+    const exported = (await fetch(`${baseUrl}/api/config/export`).then((r) => r.json())) as {
+      version: string;
+      sources: Array<{ type: string; config: { secret?: string } }>;
+    };
+    expect(exported.version).toBe('1.3.0');
+    const whExported = exported.sources.find((s) => s.type === 'webhook');
+    expect(whExported?.config.secret).toBe('[REDACTED]');
+
+    const cleanupRes = await fetch(`${baseUrl}/api/maintenance/cleanup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ olderThanDays: 30, includeFailed: false }),
+    });
+    expect(cleanupRes.status).toBe(200);
+  });
 });

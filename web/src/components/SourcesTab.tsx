@@ -1,5 +1,5 @@
 import { useMemo, useState, type FormEvent } from 'react';
-import { Eye, Layers, Pause, Play, Plus, RefreshCw, Send, Trash2 } from 'lucide-react';
+import { Check, Copy, Eye, Layers, Pause, Play, Plus, RefreshCw, Send, Trash2 } from 'lucide-react';
 import type {
   DestinationRecord,
   NormalizedPost,
@@ -9,11 +9,13 @@ import type {
 import { api, formatRelativeTime, formatTime } from '../api';
 import { Drawer } from './Drawer';
 import { PlatformIcon } from './PlatformIcon';
+import { PrivacyValue } from './PrivacyValue';
 
 interface SourcesTabProps {
   sources: SourceRecord[];
   destinations: DestinationRecord[];
   xConfigured: boolean;
+  privacyHidden: boolean;
   onOpenSettings: () => void;
   onReload: () => void;
   onNotify: (msg: string, isError?: boolean) => void;
@@ -23,6 +25,7 @@ export function SourcesTab({
   sources,
   destinations,
   xConfigured,
+  privacyHidden,
   onOpenSettings,
   onReload,
   onNotify,
@@ -31,8 +34,11 @@ export function SourcesTab({
   const [type, setType] = useState<SourceType>('x');
   const [username, setUsername] = useState('');
   const [feedUrl, setFeedUrl] = useState('');
+  const [ytChannel, setYtChannel] = useState('');
+  const [webhookAuthor, setWebhookAuthor] = useState('');
   const [name, setName] = useState('');
   const [pollIntervalSec, setPollIntervalSec] = useState(90);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
 
   // Bulk X import state
   const [bulkRaw, setBulkRaw] = useState('');
@@ -59,7 +65,14 @@ export function SourcesTab({
     e.preventDefault();
     setSubmitting(true);
     try {
-      const config = type === 'x' ? { username: username.trim() } : { feedUrl: feedUrl.trim() };
+      const config =
+        type === 'x'
+          ? { username: username.trim() }
+          : type === 'rss'
+            ? { feedUrl: feedUrl.trim() }
+            : type === 'youtube'
+              ? { channelInput: ytChannel.trim() }
+              : { defaultAuthor: webhookAuthor.trim() || undefined };
       await api.createSource({
         type,
         name: name.trim() || undefined,
@@ -68,14 +81,54 @@ export function SourcesTab({
       });
       setUsername('');
       setFeedUrl('');
+      setYtChannel('');
+      setWebhookAuthor('');
       setName('');
       setDrawerMode(null);
-      onNotify('Sumber ditambahkan. Baseline awal diambil otomatis.');
+      onNotify(
+        type === 'webhook'
+          ? 'Sumber Custom Webhook dibuat. Salin URL endpoint untuk menerima push eksternal.'
+          : 'Sumber ditambahkan. Baseline awal diambil otomatis.'
+      );
       onReload();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  function getWebhookUrl(source: SourceRecord): string {
+    const secret = String((source.config as { secret?: string }).secret ?? '');
+    const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3001';
+    return `${origin}/api/webhooks/in/${source.id}?token=${encodeURIComponent(secret)}`;
+  }
+
+  async function handleCopyWebhook(source: SourceRecord) {
+    const url = getWebhookUrl(source);
+    await navigator.clipboard?.writeText(url);
+    setCopiedId(source.id);
+    setTimeout(() => setCopiedId(null), 1800);
+    onNotify('URL Inbound Webhook disalin ke clipboard.');
+  }
+
+  async function handleTestWebhook(source: SourceRecord) {
+    const secret = String((source.config as { secret?: string }).secret ?? '');
+    setBusyId(source.id);
+    try {
+      const res = await api.triggerInboundWebhook(source.id, secret, {
+        title: `Tes Webhook (${source.name})`,
+        text: `Payload uji coba berhasil masuk ke RelayHub pada ${new Date().toLocaleTimeString('id-ID')}.`,
+        url: 'https://github.com/mocasus/relay-hub',
+      });
+      onNotify(
+        `Payload webhook diterima (${res.enqueuedCount} job masuk antrean sesuai route aktif).`
+      );
+      onReload();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setBusyId(null);
     }
   }
 
@@ -178,7 +231,7 @@ export function SourcesTab({
         <div>
           <h1 className="text-2xl font-semibold tracking-[-0.03em] text-[var(--fg-primary)]">Sources</h1>
           <p className="mt-1 text-sm text-[var(--fg-secondary)]">
-            Akun X dan RSS feed yang dipantau secara berkala — dukung impor satuan maupun bulk.
+            Akun X (satuan/bulk), YouTube Channel, RSS/IG/TikTok Bridge, dan Custom Inbound Webhook.
           </p>
         </div>
 
@@ -241,7 +294,11 @@ export function SourcesTab({
                           : 'bg-[var(--fg-secondary)]'
                     }`}
                   />
-                  <PlatformIcon platform={s.type} size={14} branded={s.type === 'rss'} />
+                  <PlatformIcon
+                    platform={s.type}
+                    size={14}
+                    branded={s.type === 'rss' || s.type === 'youtube' || s.type === 'webhook'}
+                  />
                   <span className="text-sm font-medium text-[var(--fg-primary)]">{s.name}</span>
                   <span className="rounded border border-[var(--border-hairline)] px-1.5 py-0.5 font-mono text-[10px] uppercase text-[var(--fg-secondary)]">
                     {s.type}
@@ -249,48 +306,87 @@ export function SourcesTab({
                   {!s.enabled && (
                     <span className="font-mono text-[11px] text-[var(--fg-secondary)]">Dijeda</span>
                   )}
-                  {!s.seeded && (
+                  {!s.seeded && s.type !== 'webhook' && (
                     <span className="font-mono text-[11px] text-[var(--fg-secondary)]">Seeding...</span>
                   )}
                 </div>
                 <div className="flex flex-wrap gap-x-4 gap-y-1 font-mono text-xs tabular-nums text-[var(--fg-secondary)]">
-                  <span>Tiap {s.pollIntervalSec}d</span>
+                  {s.type === 'webhook' ? (
+                    <span className="max-w-md truncate">
+                      <PrivacyValue
+                        value={getWebhookUrl(s)}
+                        hidden={privacyHidden}
+                        label="URL rahasia webhook"
+                      />
+                    </span>
+                  ) : (
+                    <span>Tiap {s.pollIntervalSec}d</span>
+                  )}
                   <span title={formatTime(s.lastPolledAt)}>
-                    Cek: {formatRelativeTime(s.lastPolledAt)}
+                    {s.type === 'webhook' ? 'Push terakhir: ' : 'Cek: '}
+                    {formatRelativeTime(s.lastPolledAt)}
                   </span>
                 </div>
                 {s.lastError && <p className="text-xs text-[var(--signal-err)]">{s.lastError}</p>}
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  disabled={busyId === s.id}
-                  onClick={() => void handleTest(s)}
-                  className="btn-secondary !min-h-8 !px-2.5 !text-xs"
-                >
-                  <Eye className="h-3.5 w-3.5" />
-                  Pratinjau
-                </button>
-                <button
-                  type="button"
-                  disabled={busyId === s.id}
-                  onClick={() => void handleSync(s, false)}
-                  className="btn-secondary !min-h-8 !px-2.5 !text-xs"
-                >
-                  <RefreshCw className={`h-3.5 w-3.5 ${busyId === s.id ? 'spin-refresh' : ''}`} />
-                  Sync
-                </button>
-                <button
-                  type="button"
-                  disabled={busyId === s.id}
-                  onClick={() => void handleSync(s, true)}
-                  className="btn-secondary !min-h-8 !px-2.5 !text-xs"
-                  title="Kirim paksa 1 postingan terbaru ke semua route aktif"
-                >
-                  <Send className="h-3.5 w-3.5" />
-                  Kirim Terbaru
-                </button>
+                {s.type === 'webhook' ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyWebhook(s)}
+                      className="btn-secondary !min-h-8 !px-2.5 !text-xs"
+                    >
+                      {copiedId === s.id ? (
+                        <Check className="h-3.5 w-3.5 text-[var(--signal-live)]" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" />
+                      )}
+                      {copiedId === s.id ? 'Disalin' : 'Salin URL'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyId === s.id}
+                      onClick={() => void handleTestWebhook(s)}
+                      className="btn-secondary !min-h-8 !px-2.5 !text-xs"
+                    >
+                      <Send className="h-3.5 w-3.5" />
+                      Tes Push
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      disabled={busyId === s.id}
+                      onClick={() => void handleTest(s)}
+                      className="btn-secondary !min-h-8 !px-2.5 !text-xs"
+                    >
+                      <Eye className="h-3.5 w-3.5" />
+                      Pratinjau
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyId === s.id}
+                      onClick={() => void handleSync(s, false)}
+                      className="btn-secondary !min-h-8 !px-2.5 !text-xs"
+                    >
+                      <RefreshCw className={`h-3.5 w-3.5 ${busyId === s.id ? 'spin-refresh' : ''}`} />
+                      Sync
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyId === s.id}
+                      onClick={() => void handleSync(s, true)}
+                      className="btn-secondary !min-h-8 !px-2.5 !text-xs"
+                      title="Kirim paksa 1 postingan terbaru ke semua route aktif"
+                    >
+                      <Send className="h-3.5 w-3.5" />
+                      Kirim Terbaru
+                    </button>
+                  </>
+                )}
                 <button
                   type="button"
                   disabled={busyId === s.id}
@@ -320,34 +416,35 @@ export function SourcesTab({
         open={drawerMode === 'single'}
         onClose={() => setDrawerMode(null)}
         title="Tambah Sumber"
-        subtitle="Pantau akun X atau RSS feed baru."
+        subtitle="Pantau akun X, YouTube Channel, RSS/IG/TikTok Bridge, atau Custom Webhook."
       >
         <form onSubmit={handleAdd} className="space-y-5">
           <div>
             <p className="mb-2 text-xs font-medium text-[var(--fg-secondary)]">Platform</p>
-            <div className="segmented-track w-full">
-              <button
-                type="button"
-                data-active={type === 'x'}
-                onClick={() => setType('x')}
-                className="segmented-item flex-1 justify-center"
-              >
-                <PlatformIcon platform="x" size={13} />
-                X / Twitter
-              </button>
-              <button
-                type="button"
-                data-active={type === 'rss'}
-                onClick={() => setType('rss')}
-                className="segmented-item flex-1 justify-center"
-              >
-                <PlatformIcon platform="rss" size={13} branded />
-                RSS / Atom
-              </button>
+            <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-1.5">
+              {(
+                [
+                  { id: 'x', label: 'X / Twitter', branded: false },
+                  { id: 'youtube', label: 'YouTube', branded: true },
+                  { id: 'rss', label: 'RSS / Bridge', branded: true },
+                  { id: 'webhook', label: 'Webhook', branded: true },
+                ] as const
+              ).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  data-active={type === item.id}
+                  onClick={() => setType(item.id)}
+                  className="segmented-item justify-center !text-xs"
+                >
+                  <PlatformIcon platform={item.id} size={13} branded={item.branded} />
+                  {item.label}
+                </button>
+              ))}
             </div>
           </div>
 
-          {type === 'x' ? (
+          {type === 'x' && (
             <div>
               <label htmlFor="source-x-user" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
                 Username atau URL profil X
@@ -362,10 +459,32 @@ export function SourcesTab({
                 className="field-input font-mono text-xs"
               />
             </div>
-          ) : (
+          )}
+
+          {type === 'youtube' && (
+            <div>
+              <label htmlFor="source-yt-channel" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
+                Handle YouTube, URL Channel, atau ID (UC...)
+              </label>
+              <input
+                id="source-yt-channel"
+                type="text"
+                required
+                value={ytChannel}
+                onChange={(e) => setYtChannel(e.target.value)}
+                placeholder="@nexcarlos atau https://www.youtube.com/@namachannel"
+                className="field-input font-mono text-xs"
+              />
+              <p className="mt-1.5 text-[11px] text-[var(--fg-secondary)]">
+                Menggunakan Atom Feed resmi YouTube tanpa perlu API key — lengkap dengan judul, deskripsi ringkas, link, dan thumbnail.
+              </p>
+            </div>
+          )}
+
+          {type === 'rss' && (
             <div>
               <label htmlFor="source-rss-url" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
-                URL RSS / Atom Feed
+                URL RSS / Atom Feed (termasuk IG/TikTok RSSHub Bridge)
               </label>
               <input
                 id="source-rss-url"
@@ -373,9 +492,33 @@ export function SourcesTab({
                 required
                 value={feedUrl}
                 onChange={(e) => setFeedUrl(e.target.value)}
-                placeholder="https://blog.example.org/rss.xml"
+                placeholder="https://rsshub.app/instagram/user/kulinersemarang"
                 className="field-input font-mono text-xs"
               />
+              <p className="mt-1.5 text-[11px] text-[var(--fg-secondary)]">
+                Mendukung blog/berita RSS standar maupun bridge Instagram/TikTok (RSSHub, RSS-Bridge, FetchRSS).
+              </p>
+            </div>
+          )}
+
+          {type === 'webhook' && (
+            <div className="space-y-3">
+              <div>
+                <label htmlFor="source-wh-author" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
+                  Nama Pengirim Default (Opsional)
+                </label>
+                <input
+                  id="source-wh-author"
+                  type="text"
+                  value={webhookAuthor}
+                  onChange={(e) => setWebhookAuthor(e.target.value)}
+                  placeholder="Contoh: Bot n8n / Scraper IG"
+                  className="field-input text-xs"
+                />
+              </div>
+              <p className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3 font-mono text-[11px] leading-relaxed text-[var(--fg-secondary)]">
+                POST JSON: {'{"title":"...", "text":"...", "url":"...", "media":[{"type":"image","url":"..."}]}'}
+              </p>
             </div>
           )}
 
@@ -388,25 +531,27 @@ export function SourcesTab({
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="Otomatis dari username"
+              placeholder={type === 'webhook' ? 'Contoh: Webhook IG Kuliner' : 'Otomatis dari sumber'}
               className="field-input"
             />
           </div>
 
-          <div>
-            <label htmlFor="source-interval" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
-              Interval Cek (detik)
-            </label>
-            <input
-              id="source-interval"
-              type="number"
-              min={30}
-              max={86400}
-              value={pollIntervalSec}
-              onChange={(e) => setPollIntervalSec(Number(e.target.value))}
-              className="field-input font-mono tabular-nums"
-            />
-          </div>
+          {type !== 'webhook' && (
+            <div>
+              <label htmlFor="source-interval" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
+                Interval Cek (detik)
+              </label>
+              <input
+                id="source-interval"
+                type="number"
+                min={30}
+                max={86400}
+                value={pollIntervalSec}
+                onChange={(e) => setPollIntervalSec(Number(e.target.value))}
+                className="field-input font-mono tabular-nums"
+              />
+            </div>
+          )}
 
           <div className="flex justify-end gap-2 border-t border-[var(--border-hairline)] pt-4">
             <button type="button" onClick={() => setDrawerMode(null)} className="btn-secondary">

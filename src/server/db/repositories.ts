@@ -24,6 +24,7 @@ export const DEFAULT_FILTERS: RouteFilters = {
   skipReplies: true,
   skipReposts: true,
   skipQuotes: false,
+  combineThreads: false,
   mediaOnly: false,
   mediaTypes: 'all',
   includeKeywords: [],
@@ -167,6 +168,11 @@ export class RelayRepository {
       xAuthToken: map.get('xAuthToken') ?? envConfig.xAuthToken,
       xCt0: map.get('xCt0') ?? envConfig.xCt0,
       minSendDelayMs: Number(map.get('minSendDelayMs') ?? envConfig.minSendDelayMs),
+      maxSendJitterMs: Number(map.get('maxSendJitterMs') ?? 5000),
+      maxDeliveryAttempts: Math.max(1, Math.min(10, Number(map.get('maxDeliveryAttempts') ?? 4))),
+      defaultPollIntervalSec: Math.max(30, Number(map.get('defaultPollIntervalSec') ?? 90)),
+      retentionDays: Math.max(1, Number(map.get('retentionDays') ?? 30)),
+      alertWebhookUrl: map.get('alertWebhookUrl') ?? '',
     };
   }
 
@@ -484,11 +490,12 @@ export class RelayRepository {
     }
 
     const id = crypto.randomUUID();
+    const maxAttempts = this.getSettings().maxDeliveryAttempts;
     this.db
       .prepare(
         `INSERT INTO deliveries (
-           id, route_id, item_id, destination_id, status, rendered_text, last_error, next_attempt_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now', '+' || ? || ' seconds'))`
+           id, route_id, item_id, destination_id, status, max_attempts, rendered_text, last_error, next_attempt_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now', '+' || ? || ' seconds'))`
       )
       .run(
         id,
@@ -496,6 +503,7 @@ export class RelayRepository {
         input.itemId,
         input.destinationId,
         input.status,
+        maxAttempts,
         input.renderedText,
         input.lastError ?? null,
         delaySec
@@ -694,6 +702,59 @@ export class RelayRepository {
       pending: Number(delivRow.pending ?? 0),
       failed: Number(delivRow.failed ?? 0),
       drafts: Number(delivRow.drafts ?? 0),
+    };
+  }
+
+  getStorageStats(): { totalItems: number; totalDeliveries: number } {
+    const itemsRow = this.db.prepare('SELECT COUNT(*) AS total FROM items').get() as { total: number };
+    const delivRow = this.db.prepare('SELECT COUNT(*) AS total FROM deliveries').get() as { total: number };
+    return {
+      totalItems: Number(itemsRow.total ?? 0),
+      totalDeliveries: Number(delivRow.total ?? 0),
+    };
+  }
+
+  cleanupOldRecords(opts: { olderThanDays: number; includeFailed?: boolean }): {
+    deletedDeliveries: number;
+    deletedItems: number;
+  } {
+    const days = Math.max(0, Math.floor(opts.olderThanDays));
+    const statuses = opts.includeFailed
+      ? `('DELIVERED', 'SKIPPED', 'FAILED')`
+      : `('DELIVERED', 'SKIPPED')`;
+
+    const delDeliv =
+      days === 0
+        ? this.db.prepare(`DELETE FROM deliveries WHERE status IN ${statuses}`).run()
+        : this.db
+            .prepare(
+              `DELETE FROM deliveries
+               WHERE status IN ${statuses}
+                 AND datetime(updated_at) <= datetime('now', '-' || ? || ' days')`
+            )
+            .run(days);
+
+    // Keep items that are still referenced by deliveries or recent source baselines
+    const delItems =
+      days === 0
+        ? this.db
+            .prepare(
+              `DELETE FROM items
+               WHERE id NOT IN (SELECT item_id FROM deliveries)
+                 AND datetime(fetched_at) <= datetime('now', '-7 days')`
+            )
+            .run()
+        : this.db
+            .prepare(
+              `DELETE FROM items
+               WHERE id NOT IN (SELECT item_id FROM deliveries)
+                 AND datetime(fetched_at) <= datetime('now', '-' || ? || ' days')`
+            )
+            .run(days);
+
+    return {
+      deletedDeliveries: Number(delDeliv.changes ?? 0),
+      deletedItems: Number(delItems.changes ?? 0),
     };
   }
 }

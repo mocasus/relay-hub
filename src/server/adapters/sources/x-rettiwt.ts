@@ -123,6 +123,7 @@ export function normalizeRettiwtTweet(
       isRepost: Boolean(tweet.retweetedTweet),
       isQuote: Boolean(tweet.quoted),
       quotedText: quotedText ? quotedText.trim() : undefined,
+      replyToId: tweet.replyTo ? String(tweet.replyTo) : undefined,
     },
   };
 }

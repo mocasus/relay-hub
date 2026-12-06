@@ -4,7 +4,7 @@
 
 # RelayHub
 
-Self-hosted multi-platform auto-post hub that monitors X (Twitter) accounts and RSS/Atom feeds, filters and transforms incoming posts, and publishes text, photos, and MP4 videos to WhatsApp Channels (`@newsletter`), Telegram Channels, and Discord Webhooks.
+Self-hosted multi-platform auto-post hub that monitors X (Twitter) accounts, YouTube Channels, RSS/Atom & Instagram/TikTok RSS bridges, and Custom Inbound Webhooks, filters and combines threads, and publishes text, photos, and MP4 videos to WhatsApp Channels (`@newsletter`), Telegram Channels, and Discord Webhooks.
 
 Runs on Node.js 24's built-in SQLite (`node:sqlite`), Express, and React—zero PostgreSQL or Redis infrastructure required.
 
@@ -20,15 +20,15 @@ Runs on Node.js 24's built-in SQLite (`node:sqlite`), Express, and React—zero 
 ## Architecture
 
 ```text
-  Sources (X single/bulk · RSS/Atom)
-         │  poll + baseline seed (no backfill spam)
+  Sources (X single/bulk · YouTube Channel · RSS/IG/TikTok Bridge · Custom Webhook)
+         │  poll + baseline seed (or instant push via /api/webhooks/in/:id)
          ▼
-   Route Engine   ──▶  Filters (replies, reposts, quotes, media type, length, keywords, regex)
+   Route Engine   ──▶  Auto-Thread X combiner + Filters (replies, reposts, quotes, media, length, regex)
          │              Transforms (strip URLs, find & replace, custom caption template)
          │              Quiet Hours scheduling (e.g. 23:00–06:00)
          ▼
    SQLite Queue   ──▶  Global Relay Mode: Autopilot · Review (Draft) · Standby (Paused)
-         │              Exponential retry backoff (30s → 2m → 10m → 30m) + jitter delay
+         │              Configurable retry attempts + anti-spam delay & jitter + error alert webhook
          ▼
   Destinations    ──▶  WhatsApp Channel (Baileys / WAHA) · Telegram · Discord
 ```
@@ -42,14 +42,19 @@ Runs on Node.js 24's built-in SQLite (`node:sqlite`), Express, and React—zero 
 - **Dual WhatsApp Drivers + Channel Auto-Discovery**:
   - **Baileys Embedded (`@whiskeysockets/baileys`)** — zero-Docker local driver with live WA Web version negotiation, automatic owned/admin `@newsletter` discovery (`xwa2_newsletter_subscribed`), invite link resolution, and custom linked-device label (`Relayhub mocasus`).
   - **WAHA (`devlikeapro/waha`)** — HTTP driver bundled in `docker-compose.yml` for production VPS stability.
-- **Navbar Sliding Mode Switcher & Dark/Light Theme**: Switch instantly from the top bar between **Autopilot** (auto-publish), **Kurasi** (global draft review queue), and **Standby** (pause polling & worker without disabling routes), plus **True-Black Dark** and **Clean Light** themes.
+- **YouTube Channel Feed, RSS/Bridge & Custom Inbound Webhook**: Monitor YouTube Channels via `@handle` or `UC...` ID (no API key needed), connect Instagram/TikTok RSSHub bridges, or push JSON directly from n8n/Make/Zapier/custom scripts via `POST /api/webhooks/in/:sourceId?token=...`.
+- **X Auto-Thread Combiner**: Automatically stitches sequential self-replies from the same X author into a single clean caption with combined media instead of fragmenting threads across separate messages.
+- **Integrated Sidebar Mode Controller & Topbar Pill**: Switch cleanly between **Autopilot**, **Kurasi (Draft)**, and **Standby** from the left sidebar controller or the unified pill dropdown in the top bar, plus **True-Black Dark** and **Clean Light** themes.
 - **One-Click Setup (`Persiapan 1-Klik`)**: Guided 3-step interactive setup panel right on Overview with 1-click WhatsApp QR pairing, automatic WA Channel import, 1-paste X Cookie drawer, and 1-click full pipeline creation (Source + Destination + Route).
-- **Telegram-Style Privacy Blur**: Toggle sensitive data masking from the top bar or Connections panel to blur WhatsApp phone numbers, session details, and `@newsletter` JIDs with an animated frosted shimmer overlay (click any individual masked item to peek temporarily).
-- **Complex Route Rules & Visual Pipeline Cards**: Filter by replies, reposts, quotes, media type (`image` / `video`), min/max text length, allow/block keywords, regex include/exclude, **Quiet Hours** overnight scheduling, URL stripping, and multi-line **Find & Replace** rules, with live channel bubble previews, 1-click route cloning, and tactile toggle switches.
-- **Live Diagnostics (`/api/diagnostics`)**: Real-time visibility into Node runtime, WhatsApp session state, X cookie format validation, and active source errors.
+- **Telegram-Style Privacy Blur**: Toggle sensitive data masking from the top bar, Connections panel, or Settings to blur WhatsApp phone numbers, session details, `@newsletter` JIDs, and webhook tokens with an animated frosted shimmer overlay (click any individual masked item to peek temporarily).
+- **Full Settings Suite**: Configure anti-spam delay, random jitter, max retries, default poll interval, log retention, failure alert webhooks (`alertWebhookUrl`), 1-click JSON config backup/restore (secrets auto-redacted), SQLite cleanup, and live diagnostics (`/api/diagnostics`).
 
 <p align="center">
-  <img src="./docs/screenshots/routes-dark.png" alt="RelayHub Routes & Complex Filtering Rules" width="100%" />
+  <img src="./docs/screenshots/routes-dark.png" alt="RelayHub Routes & Auto-Thread Filtering Rules" width="100%" />
+</p>
+
+<p align="center">
+  <img src="./docs/screenshots/settings-dark.png" alt="RelayHub Settings, Privacy Blur, Backup JSON & Diagnostics" width="100%" />
 </p>
 
 ---
@@ -93,7 +98,7 @@ Use the **Persiapan 1-Klik** panel directly on **Overview**, or follow the steps
 2. **Paste X Cookies (`Overview` → `Tempel Cookie X` or `Settings`)**: Log in to `x.com` on a secondary account, copy cookies with **Cookie-Editor (Export JSON)** or DevTools **Copy as cURL**, paste into the single box, and click **Simpan & Tes Cookie**.
 3. **Add Destinations & Routes (`Setup 1-Klik` / `Destinations` / `Sources`)**: Auto-import owned/admin WhatsApp Channels in 1 click, or run **Setup Jalur Auto-Post (1-Klik)** to create Sources, Destination, and Routes in one step. Telegram Bot and Discord Webhook are also supported.
 
-See [CHANGELOG.md](./CHANGELOG.md) for the complete version history and feature breakdown (`v1.0.0` – `v1.2.0`).
+See [CHANGELOG.md](./CHANGELOG.md) for the complete version history and feature breakdown (`v1.0.0` – `v1.3.0`).
 
 ---
 

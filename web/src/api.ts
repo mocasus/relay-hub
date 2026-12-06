@@ -169,6 +169,33 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload ?? {}),
     }),
+  testAlertWebhook: (alertWebhookUrl?: string) =>
+    apiRequest<{ ok: boolean; detail: string }>('/api/settings/test-alert', {
+      method: 'POST',
+      body: JSON.stringify({ alertWebhookUrl }),
+    }),
+  cleanupMaintenance: (payload: { olderThanDays?: number; includeFailed?: boolean }) =>
+    apiRequest<{ ok: boolean; deletedDeliveries: number; deletedItems: number }>(
+      '/api/maintenance/cleanup',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  exportConfig: () => apiRequest<Record<string, unknown>>('/api/config/export'),
+  importConfig: (payload: Record<string, unknown>) =>
+    apiRequest<{
+      ok: boolean;
+      importedSources: number;
+      importedDestinations: number;
+      importedRoutes: number;
+    }>('/api/config/import', { method: 'POST', body: JSON.stringify(payload) }),
+  triggerInboundWebhook: (
+    sourceId: string,
+    token: string,
+    payload: { title?: string; text: string; url?: string; author?: string }
+  ) =>
+    apiRequest<{ ok: boolean; itemId: string; isNew: boolean; enqueuedCount: number }>(
+      `/api/webhooks/in/${encodeURIComponent(sourceId)}?token=${encodeURIComponent(token)}`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
 };
 
 export function formatTime(iso: string | null | undefined): string {

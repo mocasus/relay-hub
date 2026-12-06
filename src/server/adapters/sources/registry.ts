@@ -2,10 +2,14 @@ import type { SourceType } from '../../../shared/types.js';
 import type { SourceAdapter } from './types.js';
 import { xRettiwtAdapter } from './x-rettiwt.js';
 import { rssAdapter } from './rss.js';
+import { youtubeAdapter } from './youtube.js';
+import { webhookAdapter } from './webhook.js';
 
 const registry = new Map<SourceType, SourceAdapter>([
   [xRettiwtAdapter.type, xRettiwtAdapter],
   [rssAdapter.type, rssAdapter],
+  [youtubeAdapter.type, youtubeAdapter],
+  [webhookAdapter.type, webhookAdapter],
 ]);
 
 export function getSourceAdapter(type: SourceType): SourceAdapter {
