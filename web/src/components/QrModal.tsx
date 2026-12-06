@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { QrCode, RefreshCw, X } from 'lucide-react';
+import { Check, Copy, QrCode, RefreshCw, X } from 'lucide-react';
 import type { WhatsAppSessionStatus } from '../../../src/shared/types';
 import { api } from '../api';
 
@@ -9,11 +9,14 @@ interface QrModalProps {
   onConnected: () => void;
 }
 
+const DEVICE_NAME = 'Relayhub mocasus';
+
 export function QrModal({ open, onClose, onConnected }: QrModalProps) {
   const [qrUrl, setQrUrl] = useState<string | null>(null);
   const [status, setStatus] = useState<WhatsAppSessionStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [copiedName, setCopiedName] = useState(false);
 
   const onCloseRef = useRef(onClose);
   const onConnectedRef = useRef(onConnected);
@@ -146,10 +149,30 @@ export function QrModal({ open, onClose, onConnected }: QrModalProps) {
             </p>
           )}
 
-          <p className="mt-4 text-center text-xs leading-relaxed text-[var(--fg-secondary)]">
-            Tersimpan di HP sebagai{' '}
-            <span className="font-mono text-[var(--fg-primary)]">Relayhub mocasus</span>.
-          </p>
+          <div className="mt-4 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3.5 py-3 text-left">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-[11px] text-[var(--fg-secondary)]">Identitas perangkat otomatis</p>
+                <p className="font-mono text-xs font-medium text-[var(--fg-primary)]">{DEVICE_NAME}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(DEVICE_NAME).then(() => {
+                    setCopiedName(true);
+                    setTimeout(() => setCopiedName(false), 1800);
+                  });
+                }}
+                className="btn-secondary !min-h-7 shrink-0 !px-2.5 !text-[11px]"
+              >
+                {copiedName ? <Check className="h-3 w-3 text-[var(--signal-live)]" /> : <Copy className="h-3 w-3" />}
+                {copiedName ? 'Disalin' : 'Salin'}
+              </button>
+            </div>
+            <p className="mt-2 text-[11px] leading-relaxed text-[var(--fg-secondary)]">
+              WhatsApp otomatis memakai identitas Desktop di atas. Jika HP kamu (khususnya WA Business) memunculkan kolom opsional "Beri nama perangkat", cukup tekan Simpan/Lewati atau tempel nama di atas.
+            </p>
+          </div>
         </div>
       </div>
     </div>

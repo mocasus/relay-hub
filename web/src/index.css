@@ -23,6 +23,9 @@
   --signal-live: #34D399;
   --signal-live-bg: rgba(52, 211, 153, 0.1);
   --signal-live-border: rgba(52, 211, 153, 0.28);
+  --signal-warn: #FBBF24;
+  --signal-warn-bg: rgba(251, 191, 36, 0.11);
+  --signal-warn-border: rgba(251, 191, 36, 0.3);
   --signal-err: #F87171;
   --signal-err-bg: rgba(248, 113, 113, 0.1);
   --signal-err-border: rgba(248, 113, 113, 0.28);
@@ -47,6 +50,9 @@ html.light {
   --signal-live: #059669;
   --signal-live-bg: rgba(5, 150, 105, 0.1);
   --signal-live-border: rgba(5, 150, 105, 0.28);
+  --signal-warn: #B45309;
+  --signal-warn-bg: rgba(180, 83, 9, 0.1);
+  --signal-warn-border: rgba(180, 83, 9, 0.28);
   --signal-err: #DC2626;
   --signal-err-bg: rgba(220, 38, 38, 0.08);
   --signal-err-border: rgba(220, 38, 38, 0.25);
@@ -229,7 +235,12 @@ textarea {
 .surface-panel {
   background-color: var(--bg-surface);
   border: 1px solid var(--border-hairline);
-  border-radius: 0.5rem;
+  border-radius: 0.625rem;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.035);
+}
+
+html.light .surface-panel {
+  box-shadow: 0 1px 2px rgba(9, 9, 11, 0.04);
 }
 
 .hairline-divider > :not(:first-child) {
@@ -244,6 +255,11 @@ textarea {
   border-radius: 0.5rem;
   background-color: var(--bg-elevated);
   border: 1px solid var(--border-hairline);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.14);
+}
+
+html.light .segmented-track {
+  box-shadow: inset 0 1px 2px rgba(9, 9, 11, 0.06);
 }
 
 .segmented-item {
@@ -257,17 +273,204 @@ textarea {
   font-weight: 500;
   color: var(--fg-secondary);
   cursor: pointer;
-  transition: background-color 130ms ease, color 130ms ease;
+  transition: background-color 140ms ease, color 140ms ease, transform 100ms ease;
 }
 
 .segmented-item:hover {
   color: var(--fg-primary);
 }
 
+.segmented-item:active {
+  transform: scale(0.98);
+}
+
 .segmented-item[data-active="true"] {
   background-color: var(--bg-thumb);
   color: var(--fg-primary);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 1px 2px rgba(0, 0, 0, 0.18);
+}
+
+/* Sliding Mode Switcher in Top Navbar */
+.mode-rail {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: center;
+  padding: 3px;
+  border-radius: 0.5625rem;
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-hairline);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.2);
+}
+
+html.light .mode-rail {
+  box-shadow: inset 0 1px 2px rgba(9, 9, 11, 0.07);
+}
+
+.mode-thumb {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 3px;
+  width: calc((100% - 6px) / 3);
+  border-radius: 0.375rem;
+  background-color: var(--bg-thumb);
+  border: 1px solid var(--border-strong);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    0 1px 3px rgba(0, 0, 0, 0.22);
+  pointer-events: none;
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1), border-color 200ms ease;
+}
+
+html.light .mode-thumb {
+  box-shadow: 0 1px 3px rgba(9, 9, 11, 0.1);
+}
+
+.mode-btn {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  min-height: 28px;
+  padding: 0 0.6rem;
+  border-radius: 0.375rem;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--fg-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 180ms ease;
+}
+
+.mode-btn:hover:not(:disabled) {
+  color: var(--fg-primary);
+}
+
+.mode-btn[data-active="true"] {
+  color: var(--fg-primary);
+}
+
+/* Telegram-style Privacy Spoiler Blur */
+.privacy-spoiler {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+  border-radius: 0.3125rem;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.privacy-spoiler-text {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: filter 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease;
+}
+
+.privacy-spoiler.is-masked {
+  padding: 0.05rem 0.35rem;
+  background-color: var(--bg-elevated);
+}
+
+.privacy-spoiler.is-masked .privacy-spoiler-text {
+  filter: blur(5.5px);
+  opacity: 0.55;
+  user-select: none;
+}
+
+.privacy-spoiler-veil {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    radial-gradient(circle at 20% 35%, rgba(250, 250, 250, 0.48) 0.75px, transparent 1.1px),
+    radial-gradient(circle at 72% 65%, rgba(250, 250, 250, 0.42) 0.75px, transparent 1.1px),
+    radial-gradient(circle at 46% 22%, rgba(250, 250, 250, 0.34) 0.65px, transparent 1px),
+    radial-gradient(circle at 86% 28%, rgba(250, 250, 250, 0.36) 0.7px, transparent 1px);
+  background-size: 14px 14px, 18px 18px, 12px 12px, 16px 16px;
+  opacity: 0.85;
+  animation: spoiler-shimmer 2.8s linear infinite;
+}
+
+html.light .privacy-spoiler-veil {
+  background-image:
+    radial-gradient(circle at 20% 35%, rgba(9, 9, 11, 0.36) 0.75px, transparent 1.1px),
+    radial-gradient(circle at 72% 65%, rgba(9, 9, 11, 0.3) 0.75px, transparent 1.1px),
+    radial-gradient(circle at 46% 22%, rgba(9, 9, 11, 0.25) 0.65px, transparent 1px),
+    radial-gradient(circle at 86% 28%, rgba(9, 9, 11, 0.28) 0.7px, transparent 1px);
+}
+
+/* Tactile Toggle Switch */
+.toggle-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 36px;
+  height: 20px;
+  padding: 2px;
+  border-radius: 9999px;
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-elevated);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 180ms ease, border-color 180ms ease;
+}
+
+.toggle-switch[data-checked="true"] {
+  background-color: var(--signal-live-bg);
+  border-color: var(--signal-live-border);
+}
+
+.toggle-switch-knob {
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background-color: var(--fg-secondary);
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), background-color 180ms ease;
+}
+
+.toggle-switch[data-checked="true"] .toggle-switch-knob {
+  transform: translateX(16px);
+  background-color: var(--signal-live);
+}
+
+/* Animated Pipeline Flow Track */
+.pipeline-beam {
+  position: relative;
+  height: 2px;
+  overflow: hidden;
+  border-radius: 9999px;
+  background-color: var(--border-hairline);
+}
+
+.pipeline-beam-runner {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 38%;
+  border-radius: 9999px;
+  animation: beam-travel 2.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+details .details-chevron {
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+details[open] .details-chevron {
+  transform: rotate(180deg);
 }
 }
 
@@ -342,8 +545,86 @@ textarea {
   }
 }
 
+@keyframes spoiler-shimmer {
+  0% {
+    background-position: 0 0, 0 0, 0 0, 0 0;
+    opacity: 0.75;
+  }
+  50% {
+    background-position: 10px -8px, -12px 6px, 6px 10px, -8px -6px;
+    opacity: 1;
+  }
+  100% {
+    background-position: 20px -16px, -24px 12px, 12px 20px, -16px -12px;
+    opacity: 0.75;
+  }
+}
+
+@keyframes beam-travel {
+  0% {
+    transform: translateX(-110%);
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(280%);
+    opacity: 0;
+  }
+}
+
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.75);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes stagger-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 .spin-safe {
   animation: spin-slow 0.9s linear infinite;
+}
+
+.spin-refresh {
+  animation: spin-slow 0.68s cubic-bezier(0.35, 0, 0.25, 1) infinite;
+}
+
+.animate-pop-in {
+  animation: pop-in 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.stagger-1 {
+  animation: stagger-rise 260ms cubic-bezier(0.22, 1, 0.36, 1) 20ms both;
+}
+
+.stagger-2 {
+  animation: stagger-rise 280ms cubic-bezier(0.22, 1, 0.36, 1) 70ms both;
+}
+
+.stagger-3 {
+  animation: stagger-rise 300ms cubic-bezier(0.22, 1, 0.36, 1) 120ms both;
+}
+
+.stagger-4 {
+  animation: stagger-rise 320ms cubic-bezier(0.22, 1, 0.36, 1) 170ms both;
 }
 
 .animate-view {

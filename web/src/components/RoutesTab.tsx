@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { ArrowRight, ChevronDown, Edit3, Pause, Play, Plus, Trash2 } from 'lucide-react';
+import { ArrowRight, ChevronDown, Copy, Edit3, Plus, SlidersHorizontal, Trash2 } from 'lucide-react';
 import type {
   DestinationRecord,
   RouteFilters,
@@ -22,6 +22,13 @@ interface RoutesTabProps {
 const DEFAULT_TEMPLATE = '{{text}}\n\nSumber: {{url}}';
 const TEMPLATE_TOKENS = ['{{text}}', '{{authorName}}', '{{authorHandle}}', '{{url}}', '{{publishedAt}}'];
 
+const TEMPLATE_PRESETS: Array<{ id: string; label: string; value: string }> = [
+  { id: 'std', label: 'Standar + Link', value: '{{text}}\n\nSumber: {{url}}' },
+  { id: 'clean', label: 'Teks Bersih', value: '{{text}}' },
+  { id: 'author', label: 'Dengan Akun', value: '@{{authorHandle}}\n\n{{text}}\n\n{{url}}' },
+  { id: 'info', label: 'Info Ringkas', value: '[{{authorName}}]\n{{text}}\n\nSelengkapnya: {{url}}' },
+];
+
 function serializeReplaceRules(rules?: TextReplaceRule[]): string {
   if (!rules || rules.length === 0) return '';
   return rules.map((r) => `${r.find} => ${r.replace}`).join('\n');
@@ -40,6 +47,29 @@ function parseReplaceRules(raw: string): TextReplaceRule[] {
       return find ? { find, replace } : null;
     })
     .filter((item): item is TextReplaceRule => Boolean(item));
+}
+
+function countComplexRules(f: {
+  mediaTypes: 'all' | 'image' | 'video';
+  minTextLength: number;
+  maxTextLength: number;
+  regexInclude: string;
+  regexExclude: string;
+  quietHoursStart: string;
+  quietHoursEnd: string;
+  stripUrls: boolean;
+  replaceCount: number;
+}): number {
+  let count = 0;
+  if (f.mediaTypes !== 'all') count += 1;
+  if (f.minTextLength > 0) count += 1;
+  if (f.maxTextLength > 0) count += 1;
+  if (f.regexInclude.trim()) count += 1;
+  if (f.regexExclude.trim()) count += 1;
+  if (f.quietHoursStart.trim() && f.quietHoursEnd.trim()) count += 1;
+  if (f.stripUrls) count += 1;
+  if (f.replaceCount > 0) count += 1;
+  return count;
 }
 
 export function RoutesTab({ routes, sources, destinations, onReload, onNotify }: RoutesTabProps) {
@@ -70,9 +100,34 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
   const [quietHoursEnd, setQuietHoursEnd] = useState('');
 
   const [submitting, setSubmitting] = useState(false);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
 
   const sourceMap = new Map(sources.map((s) => [s.id, s]));
   const destMap = new Map(destinations.map((d) => [d.id, d]));
+
+  function populateFromRoute(route: RouteRecord, asClone: boolean) {
+    setEditingRouteId(asClone ? null : route.id);
+    setSourceId(route.sourceId);
+    setDestinationId(route.destinationId);
+    setAutoPublish(route.autoPublish);
+    setTemplate(route.template);
+    setSkipReplies(route.filters.skipReplies);
+    setSkipReposts(route.filters.skipReposts);
+    setSkipQuotes(Boolean(route.filters.skipQuotes));
+    setMediaOnly(route.filters.mediaOnly);
+    setMediaTypes(route.filters.mediaTypes ?? 'all');
+    setIncludeRaw(route.filters.includeKeywords.join(', '));
+    setExcludeRaw(route.filters.excludeKeywords.join(', '));
+    setRegexInclude(route.filters.regexInclude ?? '');
+    setRegexExclude(route.filters.regexExclude ?? '');
+    setMinTextLength(route.filters.minTextLength ?? 0);
+    setMaxTextLength(route.filters.maxTextLength ?? 0);
+    setStripUrls(Boolean(route.filters.stripUrls));
+    setReplaceRaw(serializeReplaceRules(route.filters.replaceRules));
+    setQuietHoursStart(route.filters.quietHoursStart ?? '');
+    setQuietHoursEnd(route.filters.quietHoursEnd ?? '');
+    setDrawerOpen(true);
+  }
 
   function openCreateDrawer() {
     setEditingRouteId(null);
@@ -98,35 +153,24 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
     setDrawerOpen(true);
   }
 
-  function openEditDrawer(route: RouteRecord) {
-    setEditingRouteId(route.id);
-    setSourceId(route.sourceId);
-    setDestinationId(route.destinationId);
-    setAutoPublish(route.autoPublish);
-    setTemplate(route.template);
-    setSkipReplies(route.filters.skipReplies);
-    setSkipReposts(route.filters.skipReposts);
-    setSkipQuotes(Boolean(route.filters.skipQuotes));
-    setMediaOnly(route.filters.mediaOnly);
-    setMediaTypes(route.filters.mediaTypes ?? 'all');
-    setIncludeRaw(route.filters.includeKeywords.join(', '));
-    setExcludeRaw(route.filters.excludeKeywords.join(', '));
-    setRegexInclude(route.filters.regexInclude ?? '');
-    setRegexExclude(route.filters.regexExclude ?? '');
-    setMinTextLength(route.filters.minTextLength ?? 0);
-    setMaxTextLength(route.filters.maxTextLength ?? 0);
-    setStripUrls(Boolean(route.filters.stripUrls));
-    setReplaceRaw(serializeReplaceRules(route.filters.replaceRules));
-    setQuietHoursStart(route.filters.quietHoursStart ?? '');
-    setQuietHoursEnd(route.filters.quietHoursEnd ?? '');
-    setDrawerOpen(true);
-  }
+  const parsedReplaces = parseReplaceRules(replaceRaw);
+  const activeComplexCount = countComplexRules({
+    mediaTypes,
+    minTextLength,
+    maxTextLength,
+    regexInclude,
+    regexExclude,
+    quietHoursStart,
+    quietHoursEnd,
+    stripUrls,
+    replaceCount: parsedReplaces.length,
+  });
 
   let sampleBody = 'Rekomendasi ayam bakar baru dekat gerbang kampus https://t.co/demo123 mantap!';
   if (stripUrls) {
     sampleBody = sampleBody.replace(/https?:\/\/\S+/gi, '').replace(/[ \t]{2,}/g, ' ').trim();
   }
-  for (const rule of parseReplaceRules(replaceRaw)) {
+  for (const rule of parsedReplaces) {
     const escaped = rule.find.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     sampleBody = sampleBody.replace(new RegExp(escaped, 'gi'), rule.replace);
   }
@@ -164,7 +208,7 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
       minTextLength: Math.max(0, Number(minTextLength) || 0),
       maxTextLength: Math.max(0, Number(maxTextLength) || 0),
       stripUrls,
-      replaceRules: parseReplaceRules(replaceRaw),
+      replaceRules: parsedReplaces,
       quietHoursStart: quietHoursStart.trim(),
       quietHoursEnd: quietHoursEnd.trim(),
     };
@@ -188,11 +232,14 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
   }
 
   async function handleToggle(route: RouteRecord) {
+    setTogglingId(route.id);
     try {
       await api.updateRoute(route.id, { enabled: !route.enabled });
       onReload();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setTogglingId(null);
     }
   }
 
@@ -207,13 +254,22 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
     }
   }
 
+  const activeRoutesCount = routes.filter((r) => r.enabled).length;
+
   return (
     <div className="space-y-8">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-2xl font-semibold tracking-[-0.03em] text-[var(--fg-primary)]">Routes</h1>
+          <div className="flex items-center gap-2.5">
+            <h1 className="text-2xl font-semibold tracking-[-0.03em] text-[var(--fg-primary)]">Routes</h1>
+            {routes.length > 0 && (
+              <span className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-0.5 font-mono text-[11px] tabular-nums text-[var(--fg-secondary)]">
+                {activeRoutesCount}/{routes.length} aktif
+              </span>
+            )}
+          </div>
           <p className="mt-1 text-sm text-[var(--fg-secondary)]">
-            Pemetaan Source → Destination dengan filter media, regex, quiet hours, dan transformasi teks.
+            Alur otomatis Source → Destination lengkap dengan filter media, regex, quiet hours, dan transformasi teks.
           </p>
         </div>
 
@@ -228,93 +284,210 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
       </div>
 
       {routes.length === 0 ? (
-        <div className="border-t border-[var(--border-hairline)] py-14 text-center">
-          <p className="text-sm text-[var(--fg-primary)]">Belum ada route</p>
-          <p className="mt-1 text-xs text-[var(--fg-secondary)]">
-            Pastikan minimal 1 Source dan 1 Destination sudah ditambahkan, lalu klik "Buat Route".
+        <div className="surface-panel py-14 text-center">
+          <p className="text-sm font-medium text-[var(--fg-primary)]">Belum ada route</p>
+          <p className="mx-auto mt-1 max-w-md text-xs text-[var(--fg-secondary)]">
+            Pastikan minimal 1 Source dan 1 Destination sudah ditambahkan, lalu klik "Buat Route" atau pakai Setup 1-Klik di Overview.
           </p>
+          <button type="button" onClick={openCreateDrawer} className="btn-primary mt-4 !min-h-8 !text-xs">
+            <Plus className="h-3.5 w-3.5" />
+            Buat Route Pertama
+          </button>
         </div>
       ) : (
-        <div className="divide-y divide-[var(--border-hairline)] border-y border-[var(--border-hairline)]">
+        <div className="space-y-3">
           {routes.map((r) => {
             const src = sourceMap.get(r.sourceId);
             const dst = destMap.get(r.destinationId);
             const f = r.filters;
+            const replaceLen = f.replaceRules?.length ?? 0;
+
             return (
-              <div
+              <article
                 key={r.id}
-                className="flex flex-col gap-3 py-4 transition-colors hover:bg-[var(--bg-hover)] sm:flex-row sm:items-center sm:justify-between"
+                className={`surface-panel overflow-hidden transition-colors hover:border-[var(--border-strong)] ${
+                  !r.enabled ? 'opacity-75' : ''
+                }`}
               >
-                <div className="min-w-0 space-y-1.5">
-                  <div className="flex flex-wrap items-center gap-2 text-sm font-medium text-[var(--fg-primary)]">
-                    <span
-                      className={`h-2 w-2 rounded-full ${
-                        r.enabled ? 'bg-[var(--signal-live)]' : 'bg-[var(--fg-secondary)]'
-                      }`}
-                    />
-                    <span className="inline-flex items-center gap-1.5">
+                {/* Pipeline Header Row */}
+                <div className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2.5">
+                    {/* Source Pill */}
+                    <span className="inline-flex max-w-[200px] items-center gap-2 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 py-1 text-xs font-medium text-[var(--fg-primary)]">
                       {src && <PlatformIcon platform={src.type} size={13} branded={src.type === 'rss'} />}
-                      {src?.name || r.sourceId}
+                      <span className="truncate">{src?.name || r.sourceId}</span>
                     </span>
-                    <ArrowRight className="h-3.5 w-3.5 text-[var(--fg-secondary)]" />
-                    <span className="inline-flex items-center gap-1.5">
+
+                    {/* Live Flow Connector */}
+                    <div className="flex items-center gap-1.5">
+                      <div className="pipeline-beam w-8 sm:w-12" aria-hidden="true">
+                        {r.enabled && (
+                          <div
+                            className="pipeline-beam-runner"
+                            style={{
+                              background: r.autoPublish
+                                ? 'linear-gradient(90deg, transparent, var(--signal-live), transparent)'
+                                : 'linear-gradient(90deg, transparent, var(--signal-warn), transparent)',
+                            }}
+                          />
+                        )}
+                      </div>
+                      <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[var(--fg-secondary)]" />
+                    </div>
+
+                    {/* Destination Pill */}
+                    <span className="inline-flex max-w-[220px] items-center gap-2 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 py-1 text-xs font-medium text-[var(--fg-primary)]">
                       {dst && <PlatformIcon platform={dst.type} size={13} branded />}
-                      {dst?.name || r.destinationId}
+                      <span className="truncate">{dst?.name || r.destinationId}</span>
                     </span>
-                    <span className="rounded border border-[var(--border-hairline)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--fg-secondary)]">
-                      {r.enabled ? (r.autoPublish ? 'Auto' : 'Draft') : 'Off'}
+
+                    {/* Publish Mode Badge */}
+                    <span
+                      style={
+                        r.enabled
+                          ? r.autoPublish
+                            ? {
+                                color: 'var(--signal-live)',
+                                backgroundColor: 'var(--signal-live-bg)',
+                                borderColor: 'var(--signal-live-border)',
+                              }
+                            : {
+                                color: 'var(--signal-warn)',
+                                backgroundColor: 'var(--signal-warn-bg)',
+                                borderColor: 'var(--signal-warn-border)',
+                              }
+                          : undefined
+                      }
+                      className={`rounded-full border px-2 py-0.5 font-mono text-[10px] font-medium ${
+                        !r.enabled
+                          ? 'border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--fg-secondary)]'
+                          : ''
+                      }`}
+                    >
+                      {!r.enabled ? 'Dijeda' : r.autoPublish ? 'Auto-Publish' : 'Draft Review'}
                     </span>
                   </div>
-                  <div className="flex flex-wrap gap-2 font-mono text-[11px] text-[var(--fg-secondary)]">
-                    <span>{f.skipReplies ? 'Skip reply' : 'Incl reply'}</span>
-                    <span>{f.skipReposts ? 'Skip RT' : 'Incl RT'}</span>
-                    {f.skipQuotes && <span>Skip quote</span>}
-                    {f.mediaOnly && <span>Media only</span>}
-                    {f.mediaTypes && f.mediaTypes !== 'all' && <span>Only {f.mediaTypes}</span>}
-                    {f.minTextLength ? <span>Min {f.minTextLength}c</span> : null}
-                    {f.stripUrls && <span>Strip URLs</span>}
-                    {f.quietHoursStart && f.quietHoursEnd && (
-                      <span>
-                        Quiet {f.quietHoursStart}–{f.quietHoursEnd}
-                      </span>
-                    )}
-                    {f.regexInclude && <span className="text-[var(--signal-live)]">/{f.regexInclude}/</span>}
-                    {f.includeKeywords.length > 0 && (
-                      <span className="text-[var(--signal-live)]">+{f.includeKeywords.join(', ')}</span>
-                    )}
-                    {f.excludeKeywords.length > 0 && (
-                      <span className="text-[var(--signal-err)]">-{f.excludeKeywords.join(', ')}</span>
-                    )}
+
+                  {/* Action Controls */}
+                  <div className="flex shrink-0 items-center gap-2">
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={r.enabled}
+                      disabled={togglingId === r.id}
+                      data-checked={r.enabled}
+                      onClick={() => void handleToggle(r)}
+                      aria-label={r.enabled ? 'Jeda route ini' : 'Aktifkan route ini'}
+                      title={r.enabled ? 'Aktif — klik untuk jeda' : 'Dijeda — klik untuk aktifkan'}
+                      className="toggle-switch"
+                    >
+                      <span className="toggle-switch-knob" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => populateFromRoute(r, false)}
+                      className="btn-secondary !min-h-8 !px-2.5 !text-xs"
+                    >
+                      <Edit3 className="h-3.5 w-3.5" />
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => populateFromRoute(r, true)}
+                      className="btn-ghost !min-h-8 !px-2"
+                      aria-label="Duplikat aturan route"
+                      title="Duplikat aturan route"
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleDelete(r)}
+                      className="btn-danger !min-h-8 !px-2"
+                      aria-label="Hapus route"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => openEditDrawer(r)}
-                    className="btn-secondary !min-h-8 !px-2.5 !text-xs"
-                  >
-                    <Edit3 className="h-3.5 w-3.5" />
-                    Edit
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleToggle(r)}
-                    className="btn-secondary !min-h-8 !px-2.5 !text-xs"
-                  >
-                    {r.enabled ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-                    {r.enabled ? 'Jeda' : 'Aktifkan'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleDelete(r)}
-                    className="btn-danger !min-h-8 !px-2"
-                    aria-label="Hapus route"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
+                {/* Rule Chips & Template Footer */}
+                <div className="flex flex-col gap-2 border-t border-[var(--border-hairline)] bg-[var(--bg-canvas)]/55 px-4 py-2.5 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px]">
+                    <span className="rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[var(--fg-secondary)]">
+                      {f.skipReplies ? 'Skip reply' : 'Incl reply'}
+                    </span>
+                    <span className="rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[var(--fg-secondary)]">
+                      {f.skipReposts ? 'Skip RT' : 'Incl RT'}
+                    </span>
+                    {f.skipQuotes && (
+                      <span className="rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[var(--fg-secondary)]">
+                        Skip quote
+                      </span>
+                    )}
+                    {f.mediaOnly && (
+                      <span className="rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[var(--fg-primary)]">
+                        Media only
+                      </span>
+                    )}
+                    {f.mediaTypes && f.mediaTypes !== 'all' && (
+                      <span className="rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[var(--fg-primary)]">
+                        {f.mediaTypes === 'image' ? 'Khusus foto' : 'Khusus video'}
+                      </span>
+                    )}
+                    {f.minTextLength ? (
+                      <span className="rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[var(--fg-secondary)]">
+                        Min {f.minTextLength}c
+                      </span>
+                    ) : null}
+                    {f.maxTextLength ? (
+                      <span className="rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[var(--fg-secondary)]">
+                        Max {f.maxTextLength}c
+                      </span>
+                    ) : null}
+                    {f.stripUrls && (
+                      <span className="rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[var(--fg-secondary)]">
+                        Strip URL
+                      </span>
+                    )}
+                    {replaceLen > 0 && (
+                      <span className="rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[var(--fg-secondary)]">
+                        Replace x{replaceLen}
+                      </span>
+                    )}
+                    {f.quietHoursStart && f.quietHoursEnd && (
+                      <span className="rounded border border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)] px-1.5 py-0.5 text-[var(--signal-warn)]">
+                        Quiet {f.quietHoursStart}–{f.quietHoursEnd}
+                      </span>
+                    )}
+                    {f.regexInclude && (
+                      <span className="rounded border border-[var(--signal-live-border)] bg-[var(--signal-live-bg)] px-1.5 py-0.5 text-[var(--signal-live)]">
+                        /{f.regexInclude}/
+                      </span>
+                    )}
+                    {f.regexExclude && (
+                      <span className="rounded border border-[var(--signal-err-border)] bg-[var(--signal-err-bg)] px-1.5 py-0.5 text-[var(--signal-err)]">
+                        !/{f.regexExclude}/
+                      </span>
+                    )}
+                    {f.includeKeywords.length > 0 && (
+                      <span className="rounded border border-[var(--signal-live-border)] bg-[var(--signal-live-bg)] px-1.5 py-0.5 text-[var(--signal-live)]">
+                        +{f.includeKeywords.join(', ')}
+                      </span>
+                    )}
+                    {f.excludeKeywords.length > 0 && (
+                      <span className="rounded border border-[var(--signal-err-border)] bg-[var(--signal-err-bg)] px-1.5 py-0.5 text-[var(--signal-err)]">
+                        -{f.excludeKeywords.join(', ')}
+                      </span>
+                    )}
+                  </div>
+
+                  <span className="max-w-xs truncate font-mono text-[11px] text-[var(--fg-secondary)]">
+                    {r.template.replace(/\n+/g, ' ↵ ')}
+                  </span>
                 </div>
-              </div>
+              </article>
             );
           })}
         </div>
@@ -324,11 +497,11 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
         title={editingRouteId ? 'Edit Aturan Route' : 'Buat Route'}
-        subtitle="Atur template, filter konten, quiet hours, dan transformasi teks."
+        subtitle="Atur template caption, filter konten, quiet hours, dan transformasi teks."
       >
         <form onSubmit={handleSubmit} className="space-y-5">
           {!editingRouteId && (
-            <>
+            <div className="grid gap-3 sm:grid-cols-2">
               <div>
                 <label htmlFor="route-source" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
                   Dari Sumber
@@ -368,13 +541,32 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
                   ))}
                 </select>
               </div>
-            </>
+            </div>
           )}
 
           <div>
-            <label htmlFor="route-template" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
-              Template Caption
-            </label>
+            <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+              <label htmlFor="route-template" className="text-xs font-medium text-[var(--fg-secondary)]">
+                Template Caption
+              </label>
+              <div className="flex flex-wrap gap-1">
+                {TEMPLATE_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => setTemplate(preset.value)}
+                    className={`rounded border px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
+                      template === preset.value
+                        ? 'border-[var(--fg-primary)] bg-[var(--bg-active)] text-[var(--fg-primary)]'
+                        : 'border-[var(--border-hairline)] text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <div className="mb-2 flex flex-wrap gap-1.5">
               {TEMPLATE_TOKENS.map((tok) => (
                 <button
@@ -386,7 +578,7 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
                         `${prev}${prev.endsWith(' ') || prev.endsWith('\n') || !prev ? '' : ' '}${tok}`
                     )
                   }
-                  className="rounded border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2 py-0.5 font-mono text-[11px] text-[var(--fg-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]"
+                  className="rounded border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2 py-0.5 font-mono text-[11px] text-[var(--fg-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]"
                 >
                   +{tok}
                 </button>
@@ -401,10 +593,25 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
             />
           </div>
 
+          {/* Realistic Channel Preview Bubble */}
           <div>
-            <p className="mb-1.5 text-xs font-medium text-[var(--fg-secondary)]">Pratinjau</p>
-            <div className="whitespace-pre-wrap rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3 text-xs leading-relaxed text-[var(--fg-primary)]">
-              {livePreview}
+            <div className="mb-1.5 flex items-center justify-between">
+              <p className="text-xs font-medium text-[var(--fg-secondary)]">Pratinjau Saluran</p>
+              <span className="font-mono text-[10px] tabular-nums text-[var(--fg-secondary)]">
+                {livePreview.length} karakter
+              </span>
+            </div>
+            <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5">
+              <div className="mb-2 flex items-center justify-between text-[11px] text-[var(--fg-secondary)]">
+                <span className="inline-flex items-center gap-1.5 font-medium text-[var(--fg-primary)]">
+                  <PlatformIcon platform="whatsapp-channel" size={13} branded />
+                  {destMap.get(destinationId)?.name || 'Saluran Tujuan'}
+                </span>
+                <span className="font-mono text-[10px] tabular-nums">14:20</span>
+              </div>
+              <div className="whitespace-pre-wrap text-xs leading-relaxed text-[var(--fg-primary)]">
+                {livePreview}
+              </div>
             </div>
           </div>
 
@@ -487,10 +694,21 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
           </div>
 
           {/* Complex Rules Accordion */}
-          <details className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)]">
-            <summary className="flex cursor-pointer list-none items-center justify-between px-3.5 py-2.5 text-xs font-medium text-[var(--fg-primary)]">
-              <span>Aturan Kompleks (Media, Regex, Quiet Hours, Replace)</span>
-              <ChevronDown className="h-3.5 w-3.5 text-[var(--fg-secondary)]" />
+          <details
+            open={activeComplexCount > 0}
+            className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)]"
+          >
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3.5 py-2.5 text-xs font-medium text-[var(--fg-primary)]">
+              <span className="inline-flex items-center gap-2">
+                <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--fg-secondary)]" />
+                <span>Aturan Kompleks</span>
+                {activeComplexCount > 0 && (
+                  <span className="rounded-full border border-[var(--signal-live-border)] bg-[var(--signal-live-bg)] px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-[var(--signal-live)]">
+                    {activeComplexCount} aktif
+                  </span>
+                )}
+              </span>
+              <ChevronDown className="details-chevron h-3.5 w-3.5 text-[var(--fg-secondary)]" />
             </summary>
 
             <div className="space-y-4 border-t border-[var(--border-hairline)] p-3.5">

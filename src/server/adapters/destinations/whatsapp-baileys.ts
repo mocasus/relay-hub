@@ -17,7 +17,8 @@ import { hubEvents } from '../../engine/events.js';
 import { logger } from '../../logger.js';
 
 const MEX_QUERY_SUBSCRIBED_NEWSLETTERS = '6388546374527196';
-const DEVICE_BROWSER: [string, string, string] = ['Relayhub mocasus', 'Chrome', '14.4.1'];
+// PlatformType.DESKTOP surfaces `os` directly as the linked device label instead of "Google Chrome (...)"
+const DEVICE_BROWSER: [string, string, string] = ['Relayhub mocasus', 'Desktop', '1.2.0'];
 
 interface RawMexNewsletter {
   id?: string;

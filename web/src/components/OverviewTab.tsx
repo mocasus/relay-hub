@@ -1,9 +1,14 @@
-import { useState } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
   ArrowUpRight,
+  Check,
   CheckCircle2,
+  ChevronDown,
+  ClipboardPaste,
   Clock,
+  Eye,
+  EyeOff,
   LogOut,
   PauseCircle,
   PlayCircle,
@@ -11,6 +16,7 @@ import {
   QrCode,
   RefreshCw,
   ShieldCheck,
+  SlidersHorizontal,
 } from 'lucide-react';
 import type {
   DeliveryStatus,
@@ -19,10 +25,15 @@ import type {
   RelayMode,
   RouteRecord,
   SourceRecord,
+  WhatsAppChannelInfo,
   WhatsAppDriver,
 } from '../../../src/shared/types';
+import { parseXCookieInput } from '../../../src/shared/x-cookie';
 import { api, formatRelativeTime, formatTime } from '../api';
+import { Drawer } from './Drawer';
 import { PlatformIcon } from './PlatformIcon';
+import { PrivacyValue } from './PrivacyValue';
+import { RefreshButton } from './RefreshButton';
 
 interface OverviewTabProps {
   overview: OverviewResponse | null;
@@ -30,7 +41,11 @@ interface OverviewTabProps {
   destinations: DestinationRecord[];
   routes: RouteRecord[];
   loading: boolean;
-  onRefresh: () => void;
+  relayMode: RelayMode;
+  privacyHidden: boolean;
+  onTogglePrivacy: () => void;
+  onModeChange: (mode: RelayMode) => Promise<void>;
+  onRefresh: () => Promise<void> | void;
   onOpenQr: () => void;
   onNavigate: (tab: 'sources' | 'destinations' | 'routes' | 'queue' | 'settings') => void;
   onNotify: (msg: string, isError?: boolean) => void;
@@ -62,9 +77,16 @@ const RELAY_MODES: Array<{
   },
 ];
 
+const QUICK_TEMPLATES: Array<{ id: string; label: string; value: string }> = [
+  { id: 'standard', label: 'Ringkas + Link', value: '{{text}}\n\nSumber: {{url}}' },
+  { id: 'clean', label: 'Teks Bersih', value: '{{text}}' },
+  { id: 'author', label: 'Dengan Akun', value: '@{{authorHandle}}\n\n{{text}}\n\n{{url}}' },
+];
+
 export function StatusBadge({ status }: { status: DeliveryStatus }) {
   const isLive = status === 'DELIVERED';
   const isErr = status === 'FAILED';
+  const isDraft = status === 'DRAFT';
   return (
     <span
       style={
@@ -80,10 +102,16 @@ export function StatusBadge({ status }: { status: DeliveryStatus }) {
                 backgroundColor: 'var(--signal-err-bg)',
                 borderColor: 'var(--signal-err-border)',
               }
-            : undefined
+            : isDraft
+              ? {
+                  color: 'var(--signal-warn)',
+                  backgroundColor: 'var(--signal-warn-bg)',
+                  borderColor: 'var(--signal-warn-border)',
+                }
+              : undefined
       }
       className={`inline-flex items-center rounded border px-1.5 py-0.5 font-mono text-[10px] font-medium ${
-        !isLive && !isErr
+        !isLive && !isErr && !isDraft
           ? 'border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--fg-secondary)]'
           : ''
       }`}
@@ -99,12 +127,33 @@ export function OverviewTab({
   destinations,
   routes,
   loading,
+  relayMode,
+  privacyHidden,
+  onTogglePrivacy,
+  onModeChange,
   onRefresh,
   onOpenQr,
   onNavigate,
   onNotify,
 }: OverviewTabProps) {
   const [busyAction, setBusyAction] = useState(false);
+  const [setupExpanded, setSetupExpanded] = useState<boolean | null>(null);
+  const [cookieDrawerOpen, setCookieDrawerOpen] = useState(false);
+  const [rawCookiePaste, setRawCookiePaste] = useState('');
+  const [savingCookie, setSavingCookie] = useState(false);
+
+  // One-click quick pipeline drawer state
+  const [quickDrawerOpen, setQuickDrawerOpen] = useState(false);
+  const [quickHandles, setQuickHandles] = useState('');
+  const [quickDestId, setQuickDestId] = useState('');
+  const [quickChannelChoice, setQuickChannelChoice] = useState('');
+  const [quickChannels, setQuickChannels] = useState<WhatsAppChannelInfo[]>([]);
+  const [scanningQuickWa, setScanningQuickWa] = useState(false);
+  const [quickTemplate, setQuickTemplate] = useState(QUICK_TEMPLATES[0].value);
+  const [quickAutoPublish, setQuickAutoPublish] = useState(true);
+  const [runningQuickSetup, setRunningQuickSetup] = useState(false);
+
+  const parsedCookie = useMemo(() => parseXCookieInput(rawCookiePaste), [rawCookiePaste]);
 
   if (!overview) {
     return (
@@ -117,26 +166,14 @@ export function OverviewTab({
   const wa = overview.whatsapp;
   const isConnected = wa.status === 'CONNECTED';
   const xConfigured = overview.xAuth.configured;
-  const currentMode = overview.relayMode ?? 'autopilot';
-  const activeModeInfo = RELAY_MODES.find((m) => m.key === currentMode) ?? RELAY_MODES[0];
+  const pipelineReady = sources.length > 0 && destinations.length > 0 && routes.length > 0;
+  const completedSteps = Number(isConnected) + Number(xConfigured) + Number(pipelineReady);
+  const allReady = completedSteps === 3;
+  const showSetupBody = setupExpanded ?? !allReady;
 
+  const activeModeInfo = RELAY_MODES.find((m) => m.key === relayMode) ?? RELAY_MODES[0];
   const sourceMap = new Map(sources.map((s) => [s.id, s]));
   const destMap = new Map(destinations.map((d) => [d.id, d]));
-
-  async function handleModeChange(mode: RelayMode) {
-    if (mode === currentMode) return;
-    setBusyAction(true);
-    try {
-      await api.updateSettings({ relayMode: mode });
-      const label = RELAY_MODES.find((m) => m.key === mode)?.label ?? mode;
-      onNotify(`Mode Relay diubah ke ${label}.`);
-      onRefresh();
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : String(err), true);
-    } finally {
-      setBusyAction(false);
-    }
-  }
 
   async function handleSwitchDriver(driver: WhatsAppDriver) {
     if (driver === wa.driver) return;
@@ -144,7 +181,7 @@ export function OverviewTab({
     try {
       await api.switchWhatsAppDriver(driver);
       onNotify(`Driver WhatsApp diganti ke ${driver.toUpperCase()}.`);
-      onRefresh();
+      await onRefresh();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
@@ -154,14 +191,14 @@ export function OverviewTab({
 
   async function handleDisconnect(wipeAuth: boolean) {
     const promptText = wipeAuth
-      ? 'Hapus sesi WhatsApp dan scan QR ulang? Setelah tersambung kembali, nama perangkat di HP menjadi "Relayhub mocasus".'
+      ? 'Hapus sesi WhatsApp dan scan QR ulang? Setelah tersambung kembali, identitas perangkat menjadi "Relayhub mocasus".'
       : 'Putuskan sementara koneksi WhatsApp?';
     if (!window.confirm(promptText)) return;
     setBusyAction(true);
     try {
       await api.disconnectWhatsApp(wipeAuth);
       onNotify(wipeAuth ? 'Sesi dihapus. Silakan scan QR ulang.' : 'WhatsApp diputus.');
-      onRefresh();
+      await onRefresh();
       if (wipeAuth) onOpenQr();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
@@ -170,8 +207,167 @@ export function OverviewTab({
     }
   }
 
+  async function handleQuickSaveCookie(e: FormEvent) {
+    e.preventDefault();
+    if (!parsedCookie.authToken || !parsedCookie.ct0) {
+      onNotify('Belum terdeteksi auth_token dan ct0. Tempel Export JSON Cookie-Editor atau Copy as cURL.', true);
+      return;
+    }
+    setSavingCookie(true);
+    try {
+      await api.updateSettings({
+        xAuthToken: parsedCookie.authToken,
+        xCt0: parsedCookie.ct0,
+      });
+      const test = await api.testXConnection({
+        xAuthToken: parsedCookie.authToken,
+        xCt0: parsedCookie.ct0,
+      });
+      setRawCookiePaste('');
+      setCookieDrawerOpen(false);
+      onNotify(`Cookie X tersimpan & aktif (${test.mode}): ${test.detail}`);
+      await onRefresh();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setSavingCookie(false);
+    }
+  }
+
+  async function openQuickPipelineDrawer() {
+    setQuickDrawerOpen(true);
+    if (destinations.length > 0 && !quickDestId) {
+      setQuickDestId(destinations[0].id);
+    }
+    if (isConnected) {
+      setScanningQuickWa(true);
+      try {
+        const res = await api.listWhatsAppChannels();
+        setQuickChannels(res.channels);
+        if (destinations.length === 0 && res.channels.length > 0) {
+          setQuickChannelChoice(res.channels[0].id);
+        }
+      } catch {
+        // User can still choose saved destinations
+      } finally {
+        setScanningQuickWa(false);
+      }
+    }
+  }
+
+  async function handleOneClickImportChannels() {
+    if (!isConnected) {
+      onOpenQr();
+      return;
+    }
+    setBusyAction(true);
+    try {
+      const { channels } = await api.listWhatsAppChannels();
+      if (channels.length === 0) {
+        onNotify('Belum ditemukan saluran Owner/Admin otomatis. Tambahkan manual lewat tab Destinations.', true);
+        return;
+      }
+      const existingJids = new Set(
+        destinations
+          .filter((d) => d.type === 'whatsapp-channel')
+          .map((d) => String((d.config as { channelJid?: string }).channelJid ?? '').trim())
+      );
+      let added = 0;
+      for (const ch of channels) {
+        if (existingJids.has(ch.id)) continue;
+        await api.createDestination({
+          type: 'whatsapp-channel',
+          name: ch.name,
+          config: { channelJid: ch.id, channelName: ch.name },
+        });
+        added += 1;
+      }
+      if (added === 0) {
+        onNotify(`Semua ${channels.length} saluran WA kamu sudah tersimpan.`);
+      } else {
+        onNotify(`${added} Saluran WhatsApp otomatis diimpor ke Destinations.`);
+      }
+      await onRefresh();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setBusyAction(false);
+    }
+  }
+
+  async function handleRunQuickPipeline(e: FormEvent) {
+    e.preventDefault();
+    const handles = Array.from(
+      new Set(
+        quickHandles
+          .split(/[\n,;]+/)
+          .map((s) => s.trim())
+          .filter(Boolean)
+      )
+    );
+    if (handles.length === 0) {
+      onNotify('Masukkan minimal 1 username akun X (misal @kulinersemarang).', true);
+      return;
+    }
+
+    setRunningQuickSetup(true);
+    try {
+      let targetDestId = quickDestId;
+      if (!targetDestId && quickChannelChoice) {
+        const picked = quickChannels.find((c) => c.id === quickChannelChoice);
+        const createdDest = await api.createDestination({
+          type: 'whatsapp-channel',
+          name: picked?.name || 'Saluran WA',
+          config: { channelJid: quickChannelChoice, channelName: picked?.name },
+        });
+        targetDestId = createdDest.destination.id;
+      }
+
+      if (!targetDestId) {
+        onNotify('Pilih Saluran WhatsApp tujuan terlebih dahulu.', true);
+        return;
+      }
+
+      const bulk = await api.bulkCreateSources({
+        usernames: handles,
+        pollIntervalSec: 90,
+        destinationId: targetDestId,
+        autoPublish: quickAutoPublish,
+      });
+
+      if (quickTemplate !== QUICK_TEMPLATES[0].value && bulk.created.length > 0) {
+        const latestRoutes = await api.listRoutes();
+        const createdIds = new Set(bulk.created.map((s) => s.id));
+        const matchingRoutes = latestRoutes.routes.filter(
+          (r) => createdIds.has(r.sourceId) && r.destinationId === targetDestId
+        );
+        for (const r of matchingRoutes) {
+          await api.updateRoute(r.id, { template: quickTemplate });
+        }
+      }
+
+      setQuickHandles('');
+      setQuickDrawerOpen(false);
+      onNotify(
+        `Setup 1-Klik selesai: ${bulk.created.length} sumber X & ${bulk.routesCreated} route langsung aktif.`
+      );
+      await onRefresh();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setRunningQuickSetup(false);
+    }
+  }
+
+  const pipelineRunnerColor =
+    relayMode === 'autopilot'
+      ? 'var(--signal-live)'
+      : relayMode === 'review'
+        ? 'var(--signal-warn)'
+        : 'transparent';
+
   return (
-    <div className="space-y-10">
+    <div className="space-y-9">
       {/* Header */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
@@ -179,18 +375,15 @@ export function OverviewTab({
             Overview
           </h1>
           <p className="mt-1 text-sm text-[var(--fg-secondary)]">
-            Auto-post dari X & RSS ke Saluran WhatsApp, Telegram, dan Discord.
+            {activeModeInfo.desc}
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
-          <button type="button" onClick={onRefresh} className="btn-secondary">
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'spin-safe' : ''}`} />
-            Segarkan
-          </button>
-          <button type="button" onClick={() => onNavigate('routes')} className="btn-primary">
-            <Plus className="h-3.5 w-3.5" />
-            Buat Route
+        <div className="flex flex-wrap items-center gap-2">
+          <RefreshButton onClick={onRefresh} loading={loading} label="Segarkan" doneLabel="Tersinkron" />
+          <button type="button" onClick={() => void openQuickPipelineDrawer()} className="btn-primary">
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            Setup 1-Klik
           </button>
         </div>
       </div>
@@ -198,14 +391,17 @@ export function OverviewTab({
       {/* Open-Canvas KPI Metrics */}
       <section
         aria-label="Metrik pengiriman"
-        className="grid grid-cols-2 border-y border-[var(--border-hairline)] sm:grid-cols-4 sm:divide-x sm:divide-[var(--border-hairline)]"
+        className="stagger-1 grid grid-cols-2 border-y border-[var(--border-hairline)] sm:grid-cols-4 sm:divide-x sm:divide-[var(--border-hairline)]"
       >
         <button
           type="button"
           onClick={() => onNavigate('queue')}
-          className="px-0 py-5 text-left transition-colors hover:bg-[var(--bg-hover)] sm:px-5 sm:first:pl-0"
+          className="group px-0 py-5 text-left transition-colors hover:bg-[var(--bg-hover)] sm:px-5 sm:first:pl-0"
         >
-          <span className="block text-xs text-[var(--fg-secondary)]">Terkirim 24 jam</span>
+          <span className="flex items-center justify-between text-xs text-[var(--fg-secondary)]">
+            <span>Terkirim 24 jam</span>
+            <ArrowUpRight className="h-3.5 w-3.5 opacity-0 transition-[transform,opacity] duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:opacity-100" />
+          </span>
           <span className="mt-2 block font-mono text-3xl font-semibold tracking-tight tabular-nums text-[var(--fg-primary)]">
             {overview.counts.delivered24h}
           </span>
@@ -214,9 +410,12 @@ export function OverviewTab({
         <button
           type="button"
           onClick={() => onNavigate('sources')}
-          className="px-4 py-5 text-left transition-colors hover:bg-[var(--bg-hover)] sm:px-5"
+          className="group px-4 py-5 text-left transition-colors hover:bg-[var(--bg-hover)] sm:px-5"
         >
-          <span className="block text-xs text-[var(--fg-secondary)]">Sources aktif</span>
+          <span className="flex items-center justify-between text-xs text-[var(--fg-secondary)]">
+            <span>Sources aktif</span>
+            <ArrowUpRight className="h-3.5 w-3.5 opacity-0 transition-[transform,opacity] duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:opacity-100" />
+          </span>
           <span className="mt-2 block font-mono text-3xl font-semibold tracking-tight tabular-nums text-[var(--fg-primary)]">
             {overview.counts.activeSources}
             <span className="text-base font-normal text-[var(--fg-secondary)]">
@@ -228,9 +427,12 @@ export function OverviewTab({
         <button
           type="button"
           onClick={() => onNavigate('routes')}
-          className="border-t border-[var(--border-hairline)] px-0 py-5 text-left transition-colors hover:bg-[var(--bg-hover)] sm:border-t-0 sm:px-5"
+          className="group border-t border-[var(--border-hairline)] px-0 py-5 text-left transition-colors hover:bg-[var(--bg-hover)] sm:border-t-0 sm:px-5"
         >
-          <span className="block text-xs text-[var(--fg-secondary)]">Routes aktif</span>
+          <span className="flex items-center justify-between text-xs text-[var(--fg-secondary)]">
+            <span>Routes aktif</span>
+            <ArrowUpRight className="h-3.5 w-3.5 opacity-0 transition-[transform,opacity] duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:opacity-100" />
+          </span>
           <span className="mt-2 block font-mono text-3xl font-semibold tracking-tight tabular-nums text-[var(--fg-primary)]">
             {overview.counts.routes}
           </span>
@@ -239,9 +441,12 @@ export function OverviewTab({
         <button
           type="button"
           onClick={() => onNavigate('queue')}
-          className="border-t border-[var(--border-hairline)] px-4 py-5 text-left transition-colors hover:bg-[var(--bg-hover)] sm:border-t-0 sm:px-5"
+          className="group border-t border-[var(--border-hairline)] px-4 py-5 text-left transition-colors hover:bg-[var(--bg-hover)] sm:border-t-0 sm:px-5"
         >
-          <span className="block text-xs text-[var(--fg-secondary)]">Antrean / Gagal</span>
+          <span className="flex items-center justify-between text-xs text-[var(--fg-secondary)]">
+            <span>Antrean / Gagal</span>
+            <ArrowUpRight className="h-3.5 w-3.5 opacity-0 transition-[transform,opacity] duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:opacity-100" />
+          </span>
           <span className="mt-2 block font-mono text-3xl font-semibold tracking-tight tabular-nums text-[var(--fg-primary)]">
             {overview.counts.pending + overview.counts.drafts}
             <span className="mx-1.5 text-base font-normal text-[var(--fg-secondary)]">/</span>
@@ -258,147 +463,342 @@ export function OverviewTab({
         </button>
       </section>
 
-      {/* Operational Relay Modes Selector */}
-      <section>
-        <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h2 className="text-sm font-medium text-[var(--fg-primary)]">Mode Operasi</h2>
-            <p className="mt-0.5 text-xs text-[var(--fg-secondary)]">{activeModeInfo.desc}</p>
+      {/* One-Click Settings / Persiapan Cepat */}
+      <section aria-label="Persiapan cepat satu klik" className="stagger-2">
+        <div className="surface-panel overflow-hidden">
+          <div className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h2 className="text-sm font-medium text-[var(--fg-primary)]">Persiapan 1-Klik</h2>
+                <span
+                  style={
+                    allReady
+                      ? {
+                          color: 'var(--signal-live)',
+                          backgroundColor: 'var(--signal-live-bg)',
+                          borderColor: 'var(--signal-live-border)',
+                        }
+                      : undefined
+                  }
+                  className={`rounded-full border px-2 py-0.5 font-mono text-[10px] font-medium tabular-nums ${
+                    !allReady
+                      ? 'border-[var(--border-strong)] bg-[var(--bg-elevated)] text-[var(--fg-secondary)]'
+                      : ''
+                  }`}
+                >
+                  {completedSteps}/3 siap
+                </span>
+              </div>
+              <p className="mt-0.5 text-xs text-[var(--fg-secondary)]">
+                {allReady
+                  ? 'WhatsApp, Cookie X, dan Route sudah siap. Kamu bisa tambah jalur baru kapan saja dalam 1 klik.'
+                  : 'Ikuti 3 langkah ringkas di bawah — semua bisa langsung diatur dari sini tanpa bolak-balik menu.'}
+              </p>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-2">
+              <div className="hidden w-24 overflow-hidden rounded-full bg-[var(--bg-elevated)] sm:block">
+                <div
+                  style={{
+                    transform: `scaleX(${completedSteps / 3})`,
+                    backgroundColor: allReady ? 'var(--signal-live)' : 'var(--fg-primary)',
+                  }}
+                  className="h-1.5 origin-left transition-transform duration-300"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => setSetupExpanded(!showSetupBody)}
+                aria-expanded={showSetupBody}
+                className="btn-ghost !min-h-8 !px-2.5 !text-xs"
+              >
+                <span>{showSetupBody ? 'Ringkas' : 'Buka Checklist'}</span>
+                <ChevronDown
+                  className={`h-3.5 w-3.5 transition-transform duration-200 ${showSetupBody ? 'rotate-180' : ''}`}
+                />
+              </button>
+            </div>
           </div>
 
-          <div className="segmented-track self-start sm:self-auto" role="group" aria-label="Pilih mode operasi RelayHub">
-            {RELAY_MODES.map(({ key, label, icon: Icon }) => (
+          {showSetupBody && (
+            <div className="grid divide-y divide-[var(--border-hairline)] border-t border-[var(--border-hairline)] md:grid-cols-3 md:divide-x md:divide-y-0">
+              {/* Step 1: WhatsApp */}
+              <div className="flex flex-col justify-between gap-3 p-4">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-2 text-xs font-medium text-[var(--fg-primary)]">
+                      <span className="font-mono text-[11px] text-[var(--fg-secondary)]">01</span>
+                      <PlatformIcon platform="whatsapp-channel" size={14} branded />
+                      WhatsApp
+                    </span>
+                    {isConnected ? (
+                      <CheckCircle2 className="h-4 w-4 text-[var(--signal-live)]" />
+                    ) : (
+                      <span className="font-mono text-[10px] text-[var(--fg-secondary)]">Belum</span>
+                    )}
+                  </div>
+                  <p className="text-xs leading-relaxed text-[var(--fg-secondary)]">
+                    {isConnected
+                      ? 'WhatsApp terhubung. Kamu bisa impor semua saluran Owner/Admin sekaligus.'
+                      : 'Scan QR dari HP agar RelayHub bisa mengirim ke Saluran WhatsApp kamu.'}
+                  </p>
+                </div>
+
+                {!isConnected ? (
+                  <button type="button" onClick={onOpenQr} className="btn-primary !min-h-8 w-full !text-xs">
+                    <QrCode className="h-3.5 w-3.5" />
+                    Hubungkan via QR
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={busyAction}
+                    onClick={() => void handleOneClickImportChannels()}
+                    className="btn-secondary !min-h-8 w-full !text-xs"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${busyAction ? 'spin-refresh' : ''}`} />
+                    Auto-Impor Saluran WA
+                  </button>
+                )}
+              </div>
+
+              {/* Step 2: Cookie X */}
+              <div className="flex flex-col justify-between gap-3 p-4">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-2 text-xs font-medium text-[var(--fg-primary)]">
+                      <span className="font-mono text-[11px] text-[var(--fg-secondary)]">02</span>
+                      <PlatformIcon platform="x" size={13} />
+                      Cookie X
+                    </span>
+                    {xConfigured ? (
+                      <CheckCircle2 className="h-4 w-4 text-[var(--signal-live)]" />
+                    ) : (
+                      <span className="font-mono text-[10px] text-[var(--fg-secondary)]">Guest</span>
+                    )}
+                  </div>
+                  <p className="text-xs leading-relaxed text-[var(--fg-secondary)]">
+                    {xConfigured
+                      ? 'Sesi Cookie X aktif. Timeline, foto, dan video MP4 siap diambil stabil.'
+                      : 'Tempel Export JSON Cookie-Editor atau Copy as cURL sekali saja agar stabil.'}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setCookieDrawerOpen(true)}
+                  className={`!min-h-8 w-full !text-xs ${xConfigured ? 'btn-secondary' : 'btn-primary'}`}
+                >
+                  <ClipboardPaste className="h-3.5 w-3.5" />
+                  {xConfigured ? 'Ganti Cookie X' : 'Tempel Cookie X (1-Klik)'}
+                </button>
+              </div>
+
+              {/* Step 3: Pipeline */}
+              <div className="flex flex-col justify-between gap-3 p-4">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-2 text-xs font-medium text-[var(--fg-primary)]">
+                      <span className="font-mono text-[11px] text-[var(--fg-secondary)]">03</span>
+                      Jalur Auto-Post
+                    </span>
+                    {pipelineReady ? (
+                      <CheckCircle2 className="h-4 w-4 text-[var(--signal-live)]" />
+                    ) : (
+                      <span className="font-mono text-[10px] text-[var(--fg-secondary)]">Perlu</span>
+                    )}
+                  </div>
+                  <p className="text-xs leading-relaxed text-[var(--fg-secondary)]">
+                    {pipelineReady
+                      ? `${routes.length} route aktif menghubungkan ${sources.length} sumber ke ${destinations.length} tujuan.`
+                      : 'Isi username X + pilih Saluran WA — otomatis buat Source, Tujuan, dan Route sekaligus.'}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => void openQuickPipelineDrawer()}
+                  className={`!min-h-8 w-full !text-xs ${pipelineReady ? 'btn-secondary' : 'btn-primary'}`}
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  {pipelineReady ? 'Tambah Jalur Cepat' : 'Buat Jalur 1-Klik'}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Unified Pipeline Strip with Live Flow Signal */}
+      <section className="stagger-3">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <h2 className="text-sm font-medium text-[var(--fg-primary)]">Alur Relay</h2>
+            <span className="font-mono text-[11px] text-[var(--fg-secondary)]">
+              {relayMode === 'autopilot'
+                ? 'Live Autopilot'
+                : relayMode === 'review'
+                  ? 'Mode Kurasi'
+                  : 'Standby'}
+            </span>
+          </div>
+
+          <div className="hidden items-center gap-2 sm:flex">
+            {RELAY_MODES.map(({ key, label }) => (
               <button
                 key={key}
                 type="button"
-                disabled={busyAction}
-                data-active={currentMode === key}
-                onClick={() => void handleModeChange(key)}
-                className="segmented-item"
+                onClick={() => void onModeChange(key)}
+                className={`font-mono text-[11px] transition-colors ${
+                  relayMode === key
+                    ? 'font-medium text-[var(--fg-primary)] underline underline-offset-4'
+                    : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
+                }`}
               >
-                <Icon className="h-3.5 w-3.5" />
-                <span>{label}</span>
+                {label}
               </button>
             ))}
           </div>
         </div>
+
+        <div className="surface-panel overflow-hidden">
+          <div className="pipeline-beam" aria-hidden="true">
+            {relayMode !== 'paused' && (
+              <div
+                className="pipeline-beam-runner"
+                style={{
+                  background: `linear-gradient(90deg, transparent, ${pipelineRunnerColor}, transparent)`,
+                }}
+              />
+            )}
+          </div>
+
+          <div className="grid divide-y divide-[var(--border-hairline)] sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+            <div className="flex flex-col p-4">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-[var(--fg-secondary)]">
+                  Sources ({sources.length})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('sources')}
+                  className="inline-flex items-center gap-1 text-xs text-[var(--fg-primary)] hover:underline"
+                >
+                  Kelola
+                  <ArrowUpRight className="h-3 w-3 text-[var(--fg-secondary)]" />
+                </button>
+              </div>
+              {sources.length === 0 ? (
+                <p className="mt-4 text-xs text-[var(--fg-secondary)]">Belum ada akun X atau RSS.</p>
+              ) : (
+                <ul className="mt-3 divide-y divide-[var(--border-hairline)]">
+                  {sources.slice(0, 4).map((s) => (
+                    <li key={s.id} className="flex items-center justify-between gap-2 py-2 text-xs">
+                      <span className="flex min-w-0 items-center gap-2">
+                        <PlatformIcon platform={s.type} size={13} branded={s.type === 'rss'} />
+                        <span className="truncate font-medium text-[var(--fg-primary)]">{s.name}</span>
+                      </span>
+                      <span
+                        className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                          s.lastError
+                            ? 'bg-[var(--signal-err)]'
+                            : s.enabled
+                              ? 'bg-[var(--signal-live)]'
+                              : 'bg-[var(--fg-secondary)]'
+                        }`}
+                      />
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            <div className="flex flex-col p-4">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-[var(--fg-secondary)]">
+                  Routes ({routes.length})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('routes')}
+                  className="inline-flex items-center gap-1 text-xs text-[var(--fg-primary)] hover:underline"
+                >
+                  Kelola
+                  <ArrowUpRight className="h-3 w-3 text-[var(--fg-secondary)]" />
+                </button>
+              </div>
+              {routes.length === 0 ? (
+                <p className="mt-4 text-xs text-[var(--fg-secondary)]">Belum ada jalur terhubung.</p>
+              ) : (
+                <ul className="mt-3 divide-y divide-[var(--border-hairline)]">
+                  {routes.slice(0, 4).map((r) => (
+                    <li key={r.id} className="flex items-center justify-between gap-2 py-2 font-mono text-[11px] text-[var(--fg-primary)]">
+                      <span className="truncate">
+                        {sourceMap.get(r.sourceId)?.name ?? 'Source'} →{' '}
+                        {destMap.get(r.destinationId)?.name ?? 'Dest'}
+                      </span>
+                      <span
+                        className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                          r.enabled ? 'bg-[var(--signal-live)]' : 'bg-[var(--fg-secondary)]'
+                        }`}
+                      />
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            <div className="flex flex-col p-4">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-[var(--fg-secondary)]">
+                  Destinations ({destinations.length})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('destinations')}
+                  className="inline-flex items-center gap-1 text-xs text-[var(--fg-primary)] hover:underline"
+                >
+                  Kelola
+                  <ArrowUpRight className="h-3 w-3 text-[var(--fg-secondary)]" />
+                </button>
+              </div>
+              {destinations.length === 0 ? (
+                <p className="mt-4 text-xs text-[var(--fg-secondary)]">Belum ada Saluran WA tujuan.</p>
+              ) : (
+                <ul className="mt-3 divide-y divide-[var(--border-hairline)]">
+                  {destinations.slice(0, 4).map((d) => (
+                    <li key={d.id} className="flex items-center justify-between gap-2 py-2 text-xs">
+                      <span className="flex min-w-0 items-center gap-2">
+                        <PlatformIcon platform={d.type} size={13} branded />
+                        <span className="truncate font-medium text-[var(--fg-primary)]">{d.name}</span>
+                      </span>
+                      <span className="shrink-0 font-mono text-[10px] text-[var(--fg-secondary)]">
+                        {d.type === 'whatsapp-channel' ? 'WA' : d.type === 'telegram' ? 'TG' : 'DC'}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+        </div>
       </section>
 
-      {/* Unified Pipeline Strip */}
-      <section>
-        <div className="mb-3 flex items-center justify-between">
-          <h2 className="text-sm font-medium text-[var(--fg-primary)]">Alur Relay</h2>
-          <span className="font-mono text-xs text-[var(--fg-secondary)]">
-            Sources → Routes → Destinations
-          </span>
+      {/* Connections 2-row List with Telegram-Style Privacy Blur */}
+      <section className="stagger-4">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-medium text-[var(--fg-primary)]">Koneksi</h2>
+          <button
+            type="button"
+            onClick={onTogglePrivacy}
+            aria-pressed={privacyHidden}
+            className="btn-ghost !min-h-7 !px-2.5 !text-xs"
+          >
+            {privacyHidden ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+            <span>{privacyHidden ? 'Info sensitif diblur (klik teks untuk intip)' : 'Sembunyikan info sensitif'}</span>
+          </button>
         </div>
 
-        <div className="surface-panel grid divide-y divide-[var(--border-hairline)] overflow-hidden sm:grid-cols-3 sm:divide-x sm:divide-y-0">
-          <div className="flex flex-col p-4">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-[var(--fg-secondary)]">
-                Sources ({sources.length})
-              </span>
-              <button
-                type="button"
-                onClick={() => onNavigate('sources')}
-                className="inline-flex items-center gap-1 text-xs text-[var(--fg-primary)] hover:underline"
-              >
-                Kelola
-                <ArrowUpRight className="h-3 w-3 text-[var(--fg-secondary)]" />
-              </button>
-            </div>
-            {sources.length === 0 ? (
-              <p className="mt-4 text-xs text-[var(--fg-secondary)]">Belum ada akun X atau RSS.</p>
-            ) : (
-              <ul className="mt-3 divide-y divide-[var(--border-hairline)]">
-                {sources.slice(0, 4).map((s) => (
-                  <li key={s.id} className="flex items-center justify-between gap-2 py-2 text-xs">
-                    <span className="flex min-w-0 items-center gap-2">
-                      <PlatformIcon platform={s.type} size={13} branded={s.type === 'rss'} />
-                      <span className="truncate font-medium text-[var(--fg-primary)]">{s.name}</span>
-                    </span>
-                    <span
-                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                        s.lastError
-                          ? 'bg-[var(--signal-err)]'
-                          : s.enabled
-                            ? 'bg-[var(--signal-live)]'
-                            : 'bg-[var(--fg-secondary)]'
-                      }`}
-                    />
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-
-          <div className="flex flex-col p-4">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-[var(--fg-secondary)]">
-                Routes ({routes.length})
-              </span>
-              <button
-                type="button"
-                onClick={() => onNavigate('routes')}
-                className="inline-flex items-center gap-1 text-xs text-[var(--fg-primary)] hover:underline"
-              >
-                Kelola
-                <ArrowUpRight className="h-3 w-3 text-[var(--fg-secondary)]" />
-              </button>
-            </div>
-            {routes.length === 0 ? (
-              <p className="mt-4 text-xs text-[var(--fg-secondary)]">Belum ada jalur terhubung.</p>
-            ) : (
-              <ul className="mt-3 divide-y divide-[var(--border-hairline)]">
-                {routes.slice(0, 4).map((r) => (
-                  <li key={r.id} className="truncate py-2 font-mono text-[11px] text-[var(--fg-primary)]">
-                    {sourceMap.get(r.sourceId)?.name ?? 'Source'} →{' '}
-                    {destMap.get(r.destinationId)?.name ?? 'Dest'}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-
-          <div className="flex flex-col p-4">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-[var(--fg-secondary)]">
-                Destinations ({destinations.length})
-              </span>
-              <button
-                type="button"
-                onClick={() => onNavigate('destinations')}
-                className="inline-flex items-center gap-1 text-xs text-[var(--fg-primary)] hover:underline"
-              >
-                Kelola
-                <ArrowUpRight className="h-3 w-3 text-[var(--fg-secondary)]" />
-              </button>
-            </div>
-            {destinations.length === 0 ? (
-              <p className="mt-4 text-xs text-[var(--fg-secondary)]">Belum ada Saluran WA tujuan.</p>
-            ) : (
-              <ul className="mt-3 divide-y divide-[var(--border-hairline)]">
-                {destinations.slice(0, 4).map((d) => (
-                  <li key={d.id} className="flex items-center justify-between gap-2 py-2 text-xs">
-                    <span className="flex min-w-0 items-center gap-2">
-                      <PlatformIcon platform={d.type} size={13} branded />
-                      <span className="truncate font-medium text-[var(--fg-primary)]">{d.name}</span>
-                    </span>
-                    <span className="shrink-0 font-mono text-[10px] text-[var(--fg-secondary)]">
-                      {d.type === 'whatsapp-channel' ? 'WA' : d.type === 'telegram' ? 'TG' : 'DC'}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        </div>
-      </section>
-
-      {/* Connections 2-row List */}
-      <section>
-        <h2 className="mb-3 text-sm font-medium text-[var(--fg-primary)]">Koneksi</h2>
         <div className="surface-panel hairline-divider overflow-hidden">
           <div className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0">
@@ -415,11 +815,27 @@ export function OverviewTab({
                 <PlatformIcon platform="whatsapp-channel" size={15} branded />
                 <span className="text-sm font-medium text-[var(--fg-primary)]">WhatsApp</span>
                 <span className="font-mono text-xs text-[var(--fg-secondary)]">
-                  {isConnected && wa.phone ? `+${wa.phone}` : wa.status}
+                  {isConnected && wa.phone ? (
+                    <PrivacyValue
+                      value={`+${wa.phone}`}
+                      hidden={privacyHidden}
+                      label="nomor WhatsApp"
+                    />
+                  ) : (
+                    wa.status
+                  )}
                 </span>
               </div>
-              <p className="mt-0.5 text-xs text-[var(--fg-secondary)]">
-                {wa.detail || 'Siap mengirim ke Saluran WA.'}
+              <p className="mt-1 text-xs text-[var(--fg-secondary)]">
+                {isConnected ? (
+                  <PrivacyValue
+                    value={wa.detail || 'Siap mengirim ke Saluran WA.'}
+                    hidden={privacyHidden}
+                    label="detail sesi WhatsApp"
+                  />
+                ) : (
+                  wa.detail || 'Siap mengirim ke Saluran WA.'
+                )}
               </p>
             </div>
 
@@ -485,19 +901,23 @@ export function OverviewTab({
                 <PlatformIcon platform="x" size={14} />
                 <span className="text-sm font-medium text-[var(--fg-primary)]">X (Twitter)</span>
                 <span className="font-mono text-xs text-[var(--fg-secondary)]">
-                  {xConfigured ? 'Cookie aktif' : 'Guest Mode'}
+                  {xConfigured ? (
+                    <PrivacyValue value="Cookie aktif (SQLite lokal)" hidden={privacyHidden} label="status sesi X" />
+                  ) : (
+                    'Guest Mode'
+                  )}
                 </span>
               </div>
-              <p className="mt-0.5 text-xs text-[var(--fg-secondary)]">
+              <p className="mt-1 text-xs text-[var(--fg-secondary)]">
                 {xConfigured
                   ? 'Timeline, foto, dan video MP4 diambil memakai sesi cookie.'
-                  : 'X membatasi timeline pada Guest Mode. Tempel cookie 1 langkah di Settings.'}
+                  : 'X membatasi timeline pada Guest Mode. Tempel cookie 1 langkah langsung dari sini.'}
               </p>
             </div>
 
             <button
               type="button"
-              onClick={() => onNavigate('settings')}
+              onClick={() => setCookieDrawerOpen(true)}
               className={`shrink-0 !min-h-8 !px-3 !text-xs ${xConfigured ? 'btn-secondary' : 'btn-primary'}`}
             >
               {xConfigured ? 'Kelola Cookie' : 'Pasang Cookie X'}
@@ -573,6 +993,161 @@ export function OverviewTab({
           </div>
         )}
       </section>
+
+      {/* Quick Cookie X Drawer */}
+      <Drawer
+        open={cookieDrawerOpen}
+        onClose={() => setCookieDrawerOpen(false)}
+        title="Pasang Cookie X (1-Klik)"
+        subtitle="Tempel Export JSON Cookie-Editor atau Copy as cURL dari x.com. Otomatis diekstrak, disimpan, dan dites."
+      >
+        <form onSubmit={handleQuickSaveCookie} className="space-y-4">
+          <div>
+            <label htmlFor="overview-x-cookie" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
+              Tempel Cookie X (JSON / cURL / Header Cookie)
+            </label>
+            <textarea
+              id="overview-x-cookie"
+              rows={5}
+              value={rawCookiePaste}
+              onChange={(e) => setRawCookiePaste(e.target.value)}
+              placeholder='[{"name":"auth_token","value":"..."},{"name":"ct0","value":"..."}]'
+              className="field-input font-mono text-xs"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 font-mono text-xs">
+            <span className={parsedCookie.authToken ? 'text-[var(--signal-live)]' : 'text-[var(--fg-secondary)]'}>
+              auth_token {parsedCookie.authToken ? 'terdeteksi' : 'menunggu'}
+            </span>
+            <span className={parsedCookie.ct0 ? 'text-[var(--signal-live)]' : 'text-[var(--fg-secondary)]'}>
+              ct0 {parsedCookie.ct0 ? 'terdeteksi' : 'menunggu'}
+            </span>
+          </div>
+
+          <div className="flex justify-end gap-2 border-t border-[var(--border-hairline)] pt-4">
+            <button type="button" onClick={() => setCookieDrawerOpen(false)} className="btn-secondary">
+              Batal
+            </button>
+            <button
+              type="submit"
+              disabled={savingCookie || !parsedCookie.authToken || !parsedCookie.ct0}
+              className="btn-primary"
+            >
+              <Check className="h-3.5 w-3.5" />
+              {savingCookie ? 'Menyimpan & Menguji...' : 'Simpan & Tes Cookie'}
+            </button>
+          </div>
+        </form>
+      </Drawer>
+
+      {/* One-Click Pipeline Setup Drawer */}
+      <Drawer
+        open={quickDrawerOpen}
+        onClose={() => setQuickDrawerOpen(false)}
+        title="Setup Jalur Auto-Post (1-Klik)"
+        subtitle="Buat Sumber X, Tujuan Saluran WA, dan Route sekaligus dalam satu langkah."
+      >
+        <form onSubmit={handleRunQuickPipeline} className="space-y-5">
+          <div>
+            <label htmlFor="quick-handles" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
+              Akun X yang Dipantau (1 per baris atau pisahkan koma)
+            </label>
+            <textarea
+              id="quick-handles"
+              rows={3}
+              required
+              value={quickHandles}
+              onChange={(e) => setQuickHandles(e.target.value)}
+              placeholder={'@kulinersemarang\n@jajanangunpat'}
+              className="field-input font-mono text-xs"
+            />
+          </div>
+
+          {destinations.length > 0 ? (
+            <div>
+              <label htmlFor="quick-dest-select" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
+                Tujuan Pengiriman
+              </label>
+              <select
+                id="quick-dest-select"
+                value={quickDestId}
+                onChange={(e) => setQuickDestId(e.target.value)}
+                className="field-input"
+              >
+                {destinations.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    [{d.type}] {d.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : (
+            <div>
+              <label htmlFor="quick-wa-channel" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
+                Saluran WhatsApp Terdeteksi
+              </label>
+              {scanningQuickWa ? (
+                <p className="text-xs text-[var(--fg-secondary)]">Memindai saluran WA dari HP...</p>
+              ) : quickChannels.length > 0 ? (
+                <select
+                  id="quick-wa-channel"
+                  value={quickChannelChoice}
+                  onChange={(e) => setQuickChannelChoice(e.target.value)}
+                  className="field-input"
+                >
+                  {quickChannels.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name} ({c.role || 'ADMIN'})
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <p className="text-xs text-[var(--fg-secondary)]">
+                  Belum ada tujuan tersimpan. Hubungkan WhatsApp via QR atau tambahkan tujuan di tab Destinations dulu.
+                </p>
+              )}
+            </div>
+          )}
+
+          <div>
+            <p className="mb-2 text-xs font-medium text-[var(--fg-secondary)]">Preset Format Caption</p>
+            <div className="segmented-track w-full">
+              {QUICK_TEMPLATES.map((tpl) => (
+                <button
+                  key={tpl.id}
+                  type="button"
+                  data-active={quickTemplate === tpl.value}
+                  onClick={() => setQuickTemplate(tpl.value)}
+                  className="segmented-item flex-1 justify-center !text-xs"
+                >
+                  {tpl.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <label className="flex cursor-pointer items-center gap-2.5 text-xs text-[var(--fg-primary)]">
+            <input
+              type="checkbox"
+              checked={quickAutoPublish}
+              onChange={(e) => setQuickAutoPublish(e.target.checked)}
+              className="h-4 w-4 accent-[var(--fg-primary)]"
+            />
+            Langsung auto-publish (matikan untuk masuk antrean Draft Review)
+          </label>
+
+          <div className="flex justify-end gap-2 border-t border-[var(--border-hairline)] pt-4">
+            <button type="button" onClick={() => setQuickDrawerOpen(false)} className="btn-secondary">
+              Batal
+            </button>
+            <button type="submit" disabled={runningQuickSetup} className="btn-primary">
+              <Check className="h-3.5 w-3.5" />
+              {runningQuickSetup ? 'Menyiapkan...' : 'Aktifkan Auto-Post'}
+            </button>
+          </div>
+        </form>
+      </Drawer>
     </div>
   );
 }

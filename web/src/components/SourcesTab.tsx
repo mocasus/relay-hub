@@ -278,7 +278,7 @@ export function SourcesTab({
                   onClick={() => void handleSync(s, false)}
                   className="btn-secondary !min-h-8 !px-2.5 !text-xs"
                 >
-                  <RefreshCw className={`h-3.5 w-3.5 ${busyId === s.id ? 'spin-safe' : ''}`} />
+                  <RefreshCw className={`h-3.5 w-3.5 ${busyId === s.id ? 'spin-refresh' : ''}`} />
                   Sync
                 </button>
                 <button

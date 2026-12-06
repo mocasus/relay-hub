@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { Check, Link2, Plus, QrCode, RefreshCw, Send, Trash2 } from 'lucide-react';
+import { Check, Link2, Plus, QrCode, Send, Trash2 } from 'lucide-react';
 import type {
   DestinationRecord,
   DestinationType,
@@ -9,10 +9,13 @@ import type {
 import { api } from '../api';
 import { Drawer } from './Drawer';
 import { PlatformIcon } from './PlatformIcon';
+import { PrivacyValue } from './PrivacyValue';
+import { RefreshButton } from './RefreshButton';
 
 interface DestinationsTabProps {
   destinations: DestinationRecord[];
   whatsappStatus: WhatsAppSessionStatus | null;
+  privacyHidden: boolean;
   onOpenQr: () => void;
   onReload: () => void;
   onNotify: (msg: string, isError?: boolean) => void;
@@ -21,6 +24,7 @@ interface DestinationsTabProps {
 export function DestinationsTab({
   destinations,
   whatsappStatus,
+  privacyHidden,
   onOpenQr,
   onReload,
   onNotify,
@@ -189,15 +193,12 @@ export function DestinationsTab({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void discoverChannels(false)}
-            disabled={discovering}
-            className="btn-secondary"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${discovering ? 'spin-safe' : ''}`} />
-            {discovering ? 'Memindai...' : 'Pindai Saluran WA'}
-          </button>
+          <RefreshButton
+            onClick={() => discoverChannels(false)}
+            loading={discovering}
+            label={discovering ? 'Memindai...' : 'Pindai Saluran WA'}
+            doneLabel="Terpindai"
+          />
           <button type="button" onClick={() => setDrawerOpen(true)} className="btn-primary">
             <Plus className="h-3.5 w-3.5" />
             Tambah Tujuan
@@ -250,7 +251,9 @@ export function DestinationsTab({
                         </span>
                       )}
                     </div>
-                    <p className="truncate font-mono text-xs text-[var(--fg-secondary)]">{ch.id}</p>
+                    <p className="truncate font-mono text-xs text-[var(--fg-secondary)]">
+                      <PrivacyValue value={ch.id} hidden={privacyHidden} label="JID saluran WhatsApp" />
+                    </p>
                   </div>
 
                   <div className="shrink-0">
@@ -320,7 +323,9 @@ export function DestinationsTab({
                         {typeLabel}
                       </span>
                     </div>
-                    <p className="truncate font-mono text-xs text-[var(--fg-secondary)]">{targetSummary}</p>
+                    <p className="truncate font-mono text-xs text-[var(--fg-secondary)]">
+                      <PrivacyValue value={targetSummary} hidden={privacyHidden} label="ID tujuan" />
+                    </p>
                   </div>
 
                   <div className="flex items-center gap-1.5">

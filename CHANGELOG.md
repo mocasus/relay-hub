@@ -1,0 +1,44 @@
+# Changelog
+
+Catatan lengkap setiap pembaruan, perbaikan, dan fungsi pada RelayHub.
+
+## v1.2.0 — 2026-12-06
+
+### Fitur Baru & Peningkatan UI/UX
+- **Navbar Sliding Mode Switcher**: Pemilih mode operasi (`Autopilot`, `Kurasi`, `Standby`) dipindahkan langsung ke top navbar dengan indikator geser (*sliding pill*) beranimasi spring dan update optimistik sehingga perpindahan mode terasa instan dari halaman mana pun.
+- **Mode Privasi Ala Telegram Spoiler (`PrivacyValue`)**: Tombol sembunyikan info sensitif di top navbar dan bagian Koneksi. Otomatis mem-blur nomor WhatsApp (`+62...`), detail sesi, JID saluran `@newsletter`, dan ID tujuan dengan efek shimmer frosted-glass; klik teks mana pun untuk mengintip sementara tanpa membuka semua data.
+- **Persiapan 1-Klik (`One-Click Setup`) di Overview**: Checklist interaktif 3 langkah (`WhatsApp` -> `Cookie X` -> `Jalur Auto-Post`) lengkap dengan progress bar, tombol **Auto-Impor Saluran WA**, drawer tempel Cookie X 1-klik, dan wizard **Setup Jalur Auto-Post 1-Klik** yang membuat Sumber X, Tujuan Saluran WA, dan Route sekaligus dalam satu aksi.
+- **Polish Halaman Routes**: Tampilan setiap route ditingkatkan menjadi kartu alur visual (`[Logo Sumber] ──▶ [Logo Tujuan]`) dengan indikator aliran animasi, saklar toggle aktif/jeda langsung, tombol **Duplikat** aturan route, preset template caption 1-klik, serta pratinjau gelembung pesan ala Saluran WhatsApp.
+- **Animasi Segarkan (`RefreshButton`) & Mikro-Interaksi**: Tombol `Segarkan`, `Pindai Saluran WA`, dan `Cek Ulang` kini memutar ikon secara halus selama minimal 520ms lalu berubah ke tanda centang hijau konfirmasi. Ditambahkan juga animasi masuk bertahap (*staggered entrance*) dan aliran sinyal live pada panel **Alur Relay**.
+
+### Perbaikan Perangkat WhatsApp
+- **Identitas Perangkat Desktop (`Relayhub mocasus`)**: Konfigurasi `DEVICE_BROWSER` di adapter Baileys diubah ke `['Relayhub mocasus', 'Desktop', '1.2.0']` (`PlatformType.DESKTOP`) sehingga WhatsApp langsung menampilkan `Relayhub mocasus` tanpa membungkusnya di dalam `Google Chrome (...)`.
+- **Bantuan QR Modal**: Ditambahkan tombol 1-klik **Salin `Relayhub mocasus`** dan panduan singkat apabila aplikasi WhatsApp Business di HP menampilkan layar opsional "Beri nama perangkat".
+
+---
+
+## v1.1.0 — 2026-12-06
+
+### Fitur Baru
+- **Logo Platform Resmi (`PlatformIcon`)**: Ikon SVG resmi untuk X, WhatsApp, Telegram, Discord, dan RSS di seluruh navbar, pipeline, sumber, tujuan, dan rute.
+- **Bulk Import Akun X (`POST /api/sources/bulk`)**: Impor hingga 100 akun X sekaligus (per baris atau pisah koma), deduplikasi otomatis, baseline seeding bertahap (jeda 2,5 detik per akun agar aman dari rate-limit), serta opsi otomatis membuat route ke satu tujuan.
+- **Edit Route & Aturan Kompleks (`RouteFilters`)**:
+  - Edit route yang sudah berjalan tanpa menghapus dan membuat ulang.
+  - Filter jenis media (`Semua`, `Khusus Foto`, `Khusus Video`), lewati quote tweet (`skipQuotes`), batas panjang karakter min/maks, serta filter `Regex Wajib` & `Regex Blokir`.
+  - Transformasi teks otomatis: hapus tautan URL di isi teks (`stripUrls`) dan **Find & Replace** (`lama => baru`) dengan pratinjau langsung.
+  - **Quiet Hours** (termasuk rentang lintas malam seperti `23:00` – `06:00`) yang menunda pengiriman hingga jam tenang selesai.
+- **Diagnostik Sistem (`GET /api/diagnostics`)**: Endpoint dan panel Settings untuk memeriksa versi runtime, uptime, status WhatsApp, validitas format Cookie X (`auth_token` & `ct0`), serta daftar error sumber aktif.
+
+### Perbaikan & Ketahanan
+- **Perbaikan Auth Cookie X (`rettiwt-api` v7)**: Format cookie dinormalisasi menjadi `auth_token=...;ct0=...;twid=u%3D0;` tanpa spasi setelah titik koma dan otomatis membersihkan tanda kutip/spasi berlebih untuk menghilangkan error `Invalid authentication data` dan `403 CSRF mismatch`.
+- **Guard Timeout & Auto-Retry**: Guard timeout 15 detik pada query MEX Baileys serta retry otomatis 1x (450ms) dan pesan error ramah bahasa Indonesia di klien API untuk mencegah error `Failed to fetch`.
+
+---
+
+## v1.0.0 — 2026-12-06
+
+### Rilis Awal
+- **Engine Auto-Post Self-Hosted**: Backend TypeScript + Express + Node.js built-in SQLite (`node:sqlite`) dengan poller sumber, mesin filter/template, antrean persisten dengan retry backoff, dan jeda anti-spam.
+- **Multi-Sumber & Multi-Tujuan**: Mendukung sumber akun X (`rettiwt-api` Guest & Cookie 1x paste) dan RSS/Atom Feed; tujuan Saluran WhatsApp (`@newsletter` via Baileys lokal tanpa Docker maupun WAHA HTTP), Telegram Bot Channel, dan Discord Webhook.
+- **Auto-Discovery Saluran WhatsApp**: Pemindaian otomatis daftar Saluran WA di mana akun kamu menjadi Owner/Admin melalui query MEX GraphQL WhatsApp.
+- **Mode Operasi & Dashboard Minimal**: Mode `Autopilot`, `Kurasi (Draft)`, dan `Standby (Jeda)` dengan tema gelap True-Black Minimal dan tema terang, logo kustom RelayHub SVG, serta update real-time lewat Server-Sent Events (SSE).

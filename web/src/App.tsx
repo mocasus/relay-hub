@@ -1,12 +1,17 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   Activity,
+  Eye,
+  EyeOff,
   GitBranch,
   ListChecks,
   Moon,
+  PauseCircle,
+  PlayCircle,
   Radio,
   Send,
   Settings,
+  ShieldCheck,
   Sun,
   X,
 } from 'lucide-react';
@@ -22,6 +27,8 @@ import type {
 import { api } from './api';
 import { RelayHubLogo } from './components/RelayHubLogo';
 import { PlatformIcon } from './components/PlatformIcon';
+import { PrivacyValue } from './components/PrivacyValue';
+import { RefreshButton } from './components/RefreshButton';
 import { OverviewTab } from './components/OverviewTab';
 import { SourcesTab } from './components/SourcesTab';
 import { DestinationsTab } from './components/DestinationsTab';
@@ -41,17 +48,45 @@ const NAV_ITEMS: Array<{ key: TabKey; label: string; icon: typeof Activity }> = 
   { key: 'settings', label: 'Settings', icon: Settings },
 ];
 
-const MODE_LABEL: Record<RelayMode, string> = {
-  autopilot: 'Autopilot',
-  review: 'Kurasi',
-  paused: 'Standby',
-};
+const TOP_MODES: Array<{
+  key: RelayMode;
+  label: string;
+  title: string;
+  icon: typeof PlayCircle;
+  dotColor: string;
+}> = [
+  {
+    key: 'autopilot',
+    label: 'Autopilot',
+    title: 'Otomatis kirim sesuai filter dan jeda anti-spam',
+    icon: PlayCircle,
+    dotColor: 'var(--signal-live)',
+  },
+  {
+    key: 'review',
+    label: 'Kurasi',
+    title: 'Masuk Draft dulu sebelum tayang ke saluran',
+    icon: ShieldCheck,
+    dotColor: 'var(--signal-warn)',
+  },
+  {
+    key: 'paused',
+    label: 'Standby',
+    title: 'Jeda sementara polling dan pengiriman otomatis',
+    icon: PauseCircle,
+    dotColor: 'var(--fg-secondary)',
+  },
+];
 
 export function App() {
   const [tab, setTab] = useState<TabKey>('overview');
   const [theme, setTheme] = useState<ThemeMode>(() => {
     if (typeof window === 'undefined') return 'dark';
     return window.localStorage.getItem('relayhub-theme') === 'light' ? 'light' : 'dark';
+  });
+  const [privacyHidden, setPrivacyHidden] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return window.localStorage.getItem('relayhub-privacy') === '1';
   });
   const [overview, setOverview] = useState<OverviewResponse | null>(null);
   const [sources, setSources] = useState<SourceRecord[]>([]);
@@ -60,6 +95,8 @@ export function App() {
   const [deliveries, setDeliveries] = useState<DeliveryRecord[]>([]);
   const [queueFilter, setQueueFilter] = useState<DeliveryStatus | ''>('');
   const [loading, setLoading] = useState(false);
+  const [switchingMode, setSwitchingMode] = useState(false);
+  const [optimisticMode, setOptimisticMode] = useState<RelayMode | null>(null);
   const [qrOpen, setQrOpen] = useState(false);
   const [notice, setNotice] = useState<{ text: string; isError: boolean } | null>(null);
 
@@ -74,6 +111,10 @@ export function App() {
     }
     window.localStorage.setItem('relayhub-theme', theme);
   }, [theme]);
+
+  useEffect(() => {
+    window.localStorage.setItem('relayhub-privacy', privacyHidden ? '1' : '0');
+  }, [privacyHidden]);
 
   const notify = useCallback((text: string, isError = false) => {
     setNotice({ text, isError });
@@ -96,6 +137,7 @@ export function App() {
         api.listDeliveries(queueFilter || undefined),
       ]);
       setOverview(ov);
+      setOptimisticMode(null);
       setSources(src.sources);
       setDestinations(dst.destinations);
       setRoutes(rts.routes);
@@ -122,8 +164,32 @@ export function App() {
   const wa = overview?.whatsapp;
   const waConnected = wa?.status === 'CONNECTED';
   const xConfigured = Boolean(overview?.xAuth?.configured);
-  const relayMode: RelayMode = overview?.relayMode ?? 'autopilot';
+  const relayMode: RelayMode = optimisticMode ?? overview?.relayMode ?? 'autopilot';
+  const modeIndex = Math.max(
+    0,
+    TOP_MODES.findIndex((m) => m.key === relayMode)
+  );
   const activeNav = NAV_ITEMS.find((n) => n.key === tab) ?? NAV_ITEMS[0];
+
+  const handleModeChange = useCallback(
+    async (mode: RelayMode) => {
+      if (mode === relayMode || switchingMode) return;
+      setOptimisticMode(mode);
+      setSwitchingMode(true);
+      try {
+        await api.updateSettings({ relayMode: mode });
+        const label = TOP_MODES.find((m) => m.key === mode)?.label ?? mode;
+        notify(`Mode Relay diubah ke ${label}.`);
+        await loadAll();
+      } catch (err) {
+        setOptimisticMode(null);
+        notify(err instanceof Error ? err.message : String(err), true);
+      } finally {
+        setSwitchingMode(false);
+      }
+    },
+    [relayMode, switchingMode, notify, loadAll]
+  );
 
   function getCount(key: TabKey): { text: string; danger?: boolean } | null {
     if (!overview) return null;
@@ -158,14 +224,23 @@ export function App() {
                 type="button"
                 onClick={() => setTab(key)}
                 aria-current={active ? 'page' : undefined}
-                className={`flex min-h-9 w-full items-center justify-between rounded-md px-2.5 py-1.5 text-[13px] font-medium transition-colors ${
+                className={`group relative flex min-h-9 w-full items-center justify-between rounded-md px-2.5 py-1.5 text-[13px] font-medium transition-colors ${
                   active
                     ? 'bg-[var(--bg-active)] text-[var(--fg-primary)]'
                     : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
                 }`}
               >
+                <span
+                  aria-hidden="true"
+                  className={`absolute left-0 top-2 bottom-2 w-0.5 rounded-r-full bg-[var(--fg-primary)] transition-[transform,opacity] duration-200 ${
+                    active ? 'scale-y-100 opacity-100' : 'scale-y-0 opacity-0'
+                  }`}
+                />
                 <span className="flex items-center gap-2.5">
-                  <Icon className="h-4 w-4" strokeWidth={1.7} />
+                  <Icon
+                    className="h-4 w-4 transition-transform duration-150 group-hover:translate-x-0.5"
+                    strokeWidth={1.7}
+                  />
                   <span>{label}</span>
                 </span>
                 {badge && (
@@ -202,34 +277,60 @@ export function App() {
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Unified Top Bar */}
         <header className="sticky top-0 z-30 border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)]/90 backdrop-blur-xs">
-          <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-3 px-4 sm:px-8">
-            <div className="flex items-center gap-3">
-              <span className="lg:hidden">
+          <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-2 px-4 sm:gap-3 sm:px-8">
+            <div className="flex min-w-0 items-center gap-3">
+              <span className="shrink-0 lg:hidden">
                 <RelayHubLogo size={20} />
               </span>
-              <span className="hidden text-sm font-medium text-[var(--fg-primary)] lg:inline">
+              <span className="hidden truncate text-sm font-medium text-[var(--fg-primary)] lg:inline">
                 {activeNav.label}
               </span>
-              {relayMode !== 'autopilot' && (
-                <button
-                  type="button"
-                  onClick={() => setTab('overview')}
-                  className="rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 py-0.5 font-mono text-[11px] text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]"
-                >
-                  Mode: {MODE_LABEL[relayMode]}
-                </button>
-              )}
             </div>
 
-            <div className="flex items-center gap-2">
+            {/* Sliding Mode Switcher (Center on Desktop) */}
+            <div
+              className="mode-rail hidden sm:grid sm:w-[276px]"
+              role="group"
+              aria-label="Mode operasi RelayHub"
+            >
+              <span
+                aria-hidden="true"
+                className="mode-thumb"
+                style={{ transform: `translateX(${modeIndex * 100}%)` }}
+              />
+              {TOP_MODES.map(({ key, label, title, dotColor }) => {
+                const active = relayMode === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    disabled={switchingMode}
+                    data-active={active}
+                    onClick={() => void handleModeChange(key)}
+                    title={title}
+                    className="mode-btn"
+                  >
+                    <span
+                      style={{ backgroundColor: dotColor }}
+                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                        active && key === 'autopilot' ? 'live-dot' : ''
+                      }`}
+                    />
+                    <span>{label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
               <button
                 type="button"
                 onClick={() => (waConnected ? setTab('settings') : setQrOpen(true))}
-                className="inline-flex min-h-8 items-center gap-2 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs text-[var(--fg-primary)] transition-colors hover:border-[var(--border-strong)]"
+                className="inline-flex min-h-8 items-center gap-2 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--fg-primary)] transition-colors hover:border-[var(--border-strong)] sm:px-3"
                 title={wa?.detail || 'Status koneksi WhatsApp'}
               >
                 <span
-                  className={`h-1.5 w-1.5 rounded-full ${
+                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${
                     waConnected
                       ? 'live-dot bg-[var(--signal-live)]'
                       : wa?.status === 'ERROR'
@@ -238,15 +339,24 @@ export function App() {
                   }`}
                 />
                 <PlatformIcon platform="whatsapp-channel" size={13} branded />
-                <span className="font-mono text-[11px]">
-                  {waConnected && wa?.phone ? `+${wa.phone}` : wa?.status ?? '...'}
+                <span className="max-w-[110px] truncate font-mono text-[11px]">
+                  {waConnected && wa?.phone ? (
+                    <PrivacyValue
+                      value={`+${wa.phone}`}
+                      hidden={privacyHidden}
+                      interactive={false}
+                      label="nomor WhatsApp"
+                    />
+                  ) : (
+                    wa?.status ?? '...'
+                  )}
                 </span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setTab('settings')}
-                className="inline-flex min-h-8 items-center gap-2 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs text-[var(--fg-primary)] transition-colors hover:border-[var(--border-strong)]"
+                className="hidden min-h-8 items-center gap-2 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs text-[var(--fg-primary)] transition-colors hover:border-[var(--border-strong)] md:inline-flex"
                 title={xConfigured ? 'Cookie X aktif' : 'Guest Mode — klik untuk tempel Cookie X'}
               >
                 <span
@@ -260,6 +370,29 @@ export function App() {
 
               <button
                 type="button"
+                onClick={() => setPrivacyHidden((v) => !v)}
+                className={`inline-flex min-h-8 items-center justify-center rounded-full border px-2 text-xs transition-colors ${
+                  privacyHidden
+                    ? 'border-[var(--border-strong)] bg-[var(--bg-active)] text-[var(--fg-primary)]'
+                    : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--fg-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]'
+                }`}
+                aria-pressed={privacyHidden}
+                aria-label={privacyHidden ? 'Tampilkan nomor & info sensitif' : 'Sembunyikan nomor & info sensitif'}
+                title={privacyHidden ? 'Mode Privasi Aktif (klik untuk tampilkan)' : 'Sembunyikan nomor WA & info sensitif'}
+              >
+                {privacyHidden ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+              </button>
+
+              <RefreshButton
+                onClick={loadAll}
+                loading={loading}
+                iconOnly
+                ariaLabel="Segarkan semua data"
+                className="inline-flex min-h-8 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[var(--fg-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]"
+              />
+
+              <button
+                type="button"
                 onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
                 className="btn-ghost !min-h-8 !px-2 lg:hidden"
                 aria-label={theme === 'dark' ? 'Ganti ke tema terang' : 'Ganti ke tema gelap'}
@@ -269,7 +402,38 @@ export function App() {
             </div>
           </div>
 
-          {/* Mobile Tab Bar */}
+          {/* Mobile Mode Switcher + Tab Bar */}
+          <div className="border-t border-[var(--border-hairline)] px-3 py-2 sm:hidden">
+            <div className="mode-rail w-full" role="group" aria-label="Mode operasi mobile">
+              <span
+                aria-hidden="true"
+                className="mode-thumb"
+                style={{ transform: `translateX(${modeIndex * 100}%)` }}
+              />
+              {TOP_MODES.map(({ key, label, dotColor }) => {
+                const active = relayMode === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    disabled={switchingMode}
+                    data-active={active}
+                    onClick={() => void handleModeChange(key)}
+                    className="mode-btn"
+                  >
+                    <span
+                      style={{ backgroundColor: dotColor }}
+                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                        active && key === 'autopilot' ? 'live-dot' : ''
+                      }`}
+                    />
+                    <span>{label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           <nav
             aria-label="Navigasi mobile"
             className="flex gap-1 overflow-x-auto border-t border-[var(--border-hairline)] px-3 py-2 lg:hidden"
@@ -327,7 +491,11 @@ export function App() {
                 destinations={destinations}
                 routes={routes}
                 loading={loading}
-                onRefresh={() => void loadAll()}
+                relayMode={relayMode}
+                privacyHidden={privacyHidden}
+                onTogglePrivacy={() => setPrivacyHidden((v) => !v)}
+                onModeChange={handleModeChange}
+                onRefresh={loadAll}
                 onOpenQr={() => setQrOpen(true)}
                 onNavigate={(target) => setTab(target)}
                 onNotify={notify}
@@ -349,6 +517,7 @@ export function App() {
               <DestinationsTab
                 destinations={destinations}
                 whatsappStatus={wa ?? null}
+                privacyHidden={privacyHidden}
                 onOpenQr={() => setQrOpen(true)}
                 onReload={() => void loadAll()}
                 onNotify={notify}
@@ -369,8 +538,9 @@ export function App() {
               <QueueTab
                 deliveries={deliveries}
                 filterStatus={queueFilter}
+                loading={loading}
                 onFilterChange={setQueueFilter}
-                onReload={() => void loadAll()}
+                onReload={loadAll}
                 onNotify={notify}
               />
             )}
@@ -378,6 +548,7 @@ export function App() {
             {tab === 'settings' && (
               <SettingsTab
                 whatsappStatus={wa ?? null}
+                privacyHidden={privacyHidden}
                 onOpenQr={() => setQrOpen(true)}
                 onSaved={() => void loadAll()}
                 onNotify={notify}

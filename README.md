@@ -42,8 +42,10 @@ Runs on Node.js 24's built-in SQLite (`node:sqlite`), Express, and React—zero 
 - **Dual WhatsApp Drivers + Channel Auto-Discovery**:
   - **Baileys Embedded (`@whiskeysockets/baileys`)** — zero-Docker local driver with live WA Web version negotiation, automatic owned/admin `@newsletter` discovery (`xwa2_newsletter_subscribed`), invite link resolution, and custom linked-device label (`Relayhub mocasus`).
   - **WAHA (`devlikeapro/waha`)** — HTTP driver bundled in `docker-compose.yml` for production VPS stability.
-- **Global Relay Modes & Dark/Light Theme**: Switch instantly between **Autopilot** (auto-publish), **Kurasi** (global draft review queue), and **Standby** (pause polling & worker without disabling routes), plus **True-Black Dark** and **Clean Light** themes.
-- **Complex Route Rules**: Filter by replies, reposts, quotes, media type (`image` / `video`), min/max text length, allow/block keywords, regex include/exclude, **Quiet Hours** overnight scheduling, URL stripping, and multi-line **Find & Replace** rules.
+- **Navbar Sliding Mode Switcher & Dark/Light Theme**: Switch instantly from the top bar between **Autopilot** (auto-publish), **Kurasi** (global draft review queue), and **Standby** (pause polling & worker without disabling routes), plus **True-Black Dark** and **Clean Light** themes.
+- **One-Click Setup (`Persiapan 1-Klik`)**: Guided 3-step interactive setup panel right on Overview with 1-click WhatsApp QR pairing, automatic WA Channel import, 1-paste X Cookie drawer, and 1-click full pipeline creation (Source + Destination + Route).
+- **Telegram-Style Privacy Blur**: Toggle sensitive data masking from the top bar or Connections panel to blur WhatsApp phone numbers, session details, and `@newsletter` JIDs with an animated frosted shimmer overlay (click any individual masked item to peek temporarily).
+- **Complex Route Rules & Visual Pipeline Cards**: Filter by replies, reposts, quotes, media type (`image` / `video`), min/max text length, allow/block keywords, regex include/exclude, **Quiet Hours** overnight scheduling, URL stripping, and multi-line **Find & Replace** rules, with live channel bubble previews, 1-click route cloning, and tactile toggle switches.
 - **Live Diagnostics (`/api/diagnostics`)**: Real-time visibility into Node runtime, WhatsApp session state, X cookie format validation, and active source errors.
 
 <p align="center">
@@ -85,10 +87,13 @@ The dashboard runs on `http://<server-ip>:3001` connected to the bundled `waha` 
 
 ## First-Time Setup
 
-1. **Pair WhatsApp (`Overview` → `Scan QR`)**: Link your phone via *Perangkat Tertaut*. In Baileys mode, the linked device saves as **`Relayhub mocasus`**.
-2. **Paste X Cookies (`Settings` → `Cookie X`)**: Log in to `x.com` on a secondary account, copy cookies with **Cookie-Editor (Export JSON)** or DevTools **Copy as cURL**, paste into the single box, and click **Simpan & Tes Cookie**.
-3. **Add Destinations (`Destinations`)**: Owned/admin WhatsApp Channels appear automatically—click **Tambahkan** (1 click), or paste any `https://whatsapp.com/channel/...` invite link and click **Cek Link**. Telegram Bot and Discord Webhook are also supported.
-4. **Add Sources & Routes (`Sources` / `Routes`)**: Add one account or use **Bulk Akun X** to import many accounts and attach them to your destination in one step.
+Use the **Persiapan 1-Klik** panel directly on **Overview**, or follow the steps manually:
+
+1. **Pair WhatsApp (`Overview` → `Hubungkan via QR`)**: Link your phone via *Perangkat Tertaut*. In Baileys mode, RelayHub identifies itself as a Desktop device named **`Relayhub mocasus`** (a 1-click copy helper is included in the QR modal for WhatsApp Business's optional device-nickname screen).
+2. **Paste X Cookies (`Overview` → `Tempel Cookie X` or `Settings`)**: Log in to `x.com` on a secondary account, copy cookies with **Cookie-Editor (Export JSON)** or DevTools **Copy as cURL**, paste into the single box, and click **Simpan & Tes Cookie**.
+3. **Add Destinations & Routes (`Setup 1-Klik` / `Destinations` / `Sources`)**: Auto-import owned/admin WhatsApp Channels in 1 click, or run **Setup Jalur Auto-Post (1-Klik)** to create Sources, Destination, and Routes in one step. Telegram Bot and Discord Webhook are also supported.
+
+See [CHANGELOG.md](./CHANGELOG.md) for the complete version history and feature breakdown (`v1.0.0` – `v1.2.0`).
 
 ---
 

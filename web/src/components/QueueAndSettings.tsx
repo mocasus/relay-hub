@@ -8,7 +8,6 @@ import {
   LogOut,
   PlugZap,
   QrCode,
-  RefreshCw,
   RotateCcw,
   Save,
   Trash2,
@@ -25,12 +24,15 @@ import { parseXCookieInput } from '../../../src/shared/x-cookie';
 import { api, formatRelativeTime, formatTime } from '../api';
 import { StatusBadge } from './OverviewTab';
 import { PlatformIcon } from './PlatformIcon';
+import { PrivacyValue } from './PrivacyValue';
+import { RefreshButton } from './RefreshButton';
 
 interface QueueTabProps {
   deliveries: DeliveryRecord[];
   filterStatus: DeliveryStatus | '';
+  loading?: boolean;
   onFilterChange: (s: DeliveryStatus | '') => void;
-  onReload: () => void;
+  onReload: () => Promise<void> | void;
   onNotify: (msg: string, isError?: boolean) => void;
 }
 
@@ -46,6 +48,7 @@ const QUEUE_FILTERS: Array<{ value: DeliveryStatus | ''; label: string }> = [
 export function QueueTab({
   deliveries,
   filterStatus,
+  loading = false,
   onFilterChange,
   onReload,
   onNotify,
@@ -91,14 +94,13 @@ export function QueueTab({
           </p>
         </div>
 
-        <button
-          type="button"
+        <RefreshButton
           onClick={onReload}
+          loading={loading}
+          label="Segarkan"
+          doneLabel="Tersinkron"
           className="btn-secondary self-start sm:self-auto"
-        >
-          <RefreshCw className="h-3.5 w-3.5" />
-          Muat Ulang
-        </button>
+        />
       </div>
 
       <div className="overflow-x-auto pb-1">
@@ -245,12 +247,19 @@ export function QueueTab({
 
 interface SettingsTabProps {
   whatsappStatus: WhatsAppSessionStatus | null;
+  privacyHidden: boolean;
   onOpenQr: () => void;
   onSaved: () => void;
   onNotify: (msg: string, isError?: boolean) => void;
 }
 
-export function SettingsTab({ whatsappStatus, onOpenQr, onSaved, onNotify }: SettingsTabProps) {
+export function SettingsTab({
+  whatsappStatus,
+  privacyHidden,
+  onOpenQr,
+  onSaved,
+  onNotify,
+}: SettingsTabProps) {
   const [form, setForm] = useState<AppSettings | null>(null);
   const [diag, setDiag] = useState<DiagnosticsResponse | null>(null);
   const [loadingDiag, setLoadingDiag] = useState(false);
@@ -514,7 +523,7 @@ export function SettingsTab({ whatsappStatus, onOpenQr, onSaved, onNotify }: Set
         <details className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
           <summary className="flex cursor-pointer list-none items-center justify-between px-4 py-2.5 text-xs text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]">
             <span>Input manual (auth_token & ct0)</span>
-            <ChevronDown className="h-3.5 w-3.5" />
+            <ChevronDown className="details-chevron h-3.5 w-3.5" />
           </summary>
           <div className="grid gap-4 border-t border-[var(--border-hairline)] p-4 sm:grid-cols-2">
             <div>
@@ -556,8 +565,19 @@ export function SettingsTab({ whatsappStatus, onOpenQr, onSaved, onNotify }: Set
               <h2 className="text-base font-medium text-[var(--fg-primary)]">WhatsApp & Pengiriman</h2>
             </div>
             <p className="mt-1 text-xs text-[var(--fg-secondary)]">
-              Saat menautkan QR baru, nama perangkat tersimpan di HP sebagai{' '}
-              <span className="font-mono text-[var(--fg-primary)]">Relayhub mocasus</span>.
+              Identitas perangkat Desktop otomatis:{' '}
+              <span className="font-mono text-[var(--fg-primary)]">Relayhub mocasus</span>
+              {whatsappStatus?.phone ? (
+                <>
+                  {' · '}
+                  <PrivacyValue
+                    value={`+${whatsappStatus.phone}`}
+                    hidden={privacyHidden}
+                    label="nomor WhatsApp"
+                    className="font-mono text-[var(--fg-primary)]"
+                  />
+                </>
+              ) : null}
             </p>
           </div>
 
@@ -689,15 +709,13 @@ export function SettingsTab({ whatsappStatus, onOpenQr, onSaved, onNotify }: Set
             <Activity className="h-4 w-4 text-[var(--fg-secondary)]" />
             <h2 className="text-base font-medium text-[var(--fg-primary)]">Diagnostik Sistem</h2>
           </div>
-          <button
-            type="button"
-            disabled={loadingDiag}
-            onClick={() => void refreshDiagnostics()}
+          <RefreshButton
+            onClick={refreshDiagnostics}
+            loading={loadingDiag}
+            label="Cek Ulang"
+            doneLabel="Diperiksa"
             className="btn-secondary !min-h-8 !px-3 !text-xs"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${loadingDiag ? 'spin-safe' : ''}`} />
-            Cek Ulang
-          </button>
+          />
         </div>
 
         {diag && (
