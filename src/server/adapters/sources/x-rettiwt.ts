@@ -31,11 +31,13 @@ export interface RawRettiwtTweet {
   media?: RawRettiwtMedia[];
 }
 
-export function buildRettiwtApiKey(authToken: string, ct0: string): string | undefined {
+export function buildRettiwtApiKey(authToken: string, ct0: string, twid?: string): string | undefined {
   const token = authToken.trim();
   const csrf = ct0.trim();
   if (!token || !csrf) return undefined;
-  return Buffer.from(`auth_token=${token}; ct0=${csrf};`, 'utf8').toString('base64');
+  const digits = twid?.match(/\d+/)?.[0] ?? '0';
+  // rettiwt-api v7 requires a `twid=u%3D<digits>;` entry to pass AuthService.getUserId validation
+  return Buffer.from(`auth_token=${token}; ct0=${csrf}; twid=u%3D${digits};`, 'utf8').toString('base64');
 }
 
 export function cleanUsername(raw: string): string {
