@@ -119,6 +119,7 @@ const watermarkSchema = z
   .object({
     enabled: z.boolean().optional(),
     text: z.string().max(80).optional(),
+    fontFamily: z.enum(['sans', 'mono', 'serif', 'display', 'rounded', 'signature']).optional(),
     position: z.enum(['top-left', 'top-right', 'bottom-left', 'bottom-right', 'center', 'tile']).optional(),
     opacity: z.number().min(0.1).max(1).optional(),
     size: z.number().int().min(1).max(10).optional(),

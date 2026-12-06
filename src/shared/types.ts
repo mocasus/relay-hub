@@ -219,9 +219,18 @@ export type WatermarkPosition =
   | 'center'
   | 'tile';
 
+export type WatermarkFontFamily =
+  | 'sans'
+  | 'mono'
+  | 'serif'
+  | 'display'
+  | 'rounded'
+  | 'signature';
+
 export interface WatermarkConfig {
   enabled: boolean;
   text: string;
+  fontFamily: WatermarkFontFamily;
   position: WatermarkPosition;
   opacity: number;
   size: number;

@@ -1,5 +1,10 @@
 import sharp from 'sharp';
-import type { MediaAttachment, WatermarkConfig, WatermarkPosition } from '../../shared/types.js';
+import type {
+  MediaAttachment,
+  WatermarkConfig,
+  WatermarkFontFamily,
+  WatermarkPosition,
+} from '../../shared/types.js';
 import type { PreparedMediaAttachment } from '../adapters/destinations/types.js';
 import { logger } from '../logger.js';
 
@@ -12,9 +17,67 @@ const VALID_POSITIONS: ReadonlySet<WatermarkPosition> = new Set([
   'tile',
 ]);
 
+const VALID_FONTS: ReadonlySet<WatermarkFontFamily> = new Set([
+  'sans',
+  'mono',
+  'serif',
+  'display',
+  'rounded',
+  'signature',
+]);
+
+const FONT_SPECS: Record<
+  WatermarkFontFamily,
+  { family: string; weight: string; style: string; charWidthFactor: number; letterSpacing: string }
+> = {
+  sans: {
+    family: 'Segoe UI, DejaVu Sans, Arial, Helvetica, sans-serif',
+    weight: '700',
+    style: 'normal',
+    charWidthFactor: 0.6,
+    letterSpacing: '0',
+  },
+  mono: {
+    family: 'Consolas, DejaVu Sans Mono, Courier New, monospace',
+    weight: '700',
+    style: 'normal',
+    charWidthFactor: 0.62,
+    letterSpacing: '0.02em',
+  },
+  serif: {
+    family: 'Georgia, Times New Roman, DejaVu Serif, serif',
+    weight: '700',
+    style: 'normal',
+    charWidthFactor: 0.58,
+    letterSpacing: '0.01em',
+  },
+  display: {
+    family: 'Impact, Arial Black, DejaVu Sans, sans-serif',
+    weight: '800',
+    style: 'normal',
+    charWidthFactor: 0.62,
+    letterSpacing: '0.04em',
+  },
+  rounded: {
+    family: 'Trebuchet MS, Segoe UI, DejaVu Sans, sans-serif',
+    weight: '700',
+    style: 'normal',
+    charWidthFactor: 0.59,
+    letterSpacing: '0.02em',
+  },
+  signature: {
+    family: 'Georgia, Palatino Linotype, DejaVu Serif, serif',
+    weight: '600',
+    style: 'italic',
+    charWidthFactor: 0.56,
+    letterSpacing: '0.02em',
+  },
+};
+
 export const DEFAULT_WATERMARK_CONFIG: WatermarkConfig = {
   enabled: false,
   text: '@relayhub',
+  fontFamily: 'sans',
   position: 'bottom-right',
   opacity: 0.72,
   size: 4,
@@ -50,12 +113,17 @@ function isDarkHexColor(hex: string): boolean {
 
 export function sanitizeWatermarkConfig(input?: Partial<WatermarkConfig> | null): WatermarkConfig {
   const pos = input?.position && VALID_POSITIONS.has(input.position) ? input.position : DEFAULT_WATERMARK_CONFIG.position;
+  const fontFamily =
+    input?.fontFamily && VALID_FONTS.has(input.fontFamily)
+      ? input.fontFamily
+      : DEFAULT_WATERMARK_CONFIG.fontFamily;
   const rawColor = typeof input?.color === 'string' ? input.color.trim() : '';
   const color = /^#[0-9a-fA-F]{6}$/.test(rawColor) ? rawColor.toUpperCase() : DEFAULT_WATERMARK_CONFIG.color;
 
   return {
     enabled: Boolean(input?.enabled),
     text: typeof input?.text === 'string' ? input.text.slice(0, 80) : DEFAULT_WATERMARK_CONFIG.text,
+    fontFamily,
     position: pos,
     opacity: clamp(typeof input?.opacity === 'number' ? input.opacity : DEFAULT_WATERMARK_CONFIG.opacity, 0.1, 1),
     size: Math.round(clamp(typeof input?.size === 'number' ? input.size : DEFAULT_WATERMARK_CONFIG.size, 1, 10)),
@@ -68,13 +136,14 @@ export function sanitizeWatermarkConfig(input?: Partial<WatermarkConfig> | null)
 
 export function buildWatermarkSvg(width: number, height: number, rawConfig: WatermarkConfig): Buffer {
   const cfg = sanitizeWatermarkConfig(rawConfig);
+  const font = FONT_SPECS[cfg.fontFamily] ?? FONT_SPECS.sans;
   const text = cfg.text.trim();
   const safeText = escapeXml(text);
   const minDim = Math.min(width, height);
   const fontSize = Math.max(12, Math.round((minDim * (2.2 + cfg.size * 0.72)) / 100));
   const padX = Math.round(fontSize * 0.65);
   const padY = Math.round(fontSize * 0.36);
-  const estTextWidth = Math.max(fontSize * 2, Math.round(text.length * fontSize * 0.6));
+  const estTextWidth = Math.max(fontSize * 2, Math.round(text.length * fontSize * font.charWidthFactor));
   const boxWidth = estTextWidth + padX * 2;
   const boxHeight = fontSize + padY * 2;
   const margin = Math.min(Math.round((cfg.padding / 720) * Math.max(width, 480)), Math.floor(minDim * 0.25));
@@ -108,9 +177,11 @@ export function buildWatermarkSvg(width: number, height: number, rawConfig: Wate
               y="0"
               text-anchor="middle"
               dominant-baseline="central"
-              font-family="DejaVu Sans, Arial, Helvetica, sans-serif"
+              font-family="${font.family}"
               font-size="${fontSize}"
-              font-weight="700"
+              font-weight="${font.weight}"
+              font-style="${font.style}"
+              letter-spacing="${font.letterSpacing}"
               fill="${cfg.color}"
               filter="url(#wm-shadow)"
             >${safeText}</text>
@@ -168,9 +239,11 @@ export function buildWatermarkSvg(width: number, height: number, rawConfig: Wate
         y="0"
         text-anchor="middle"
         dominant-baseline="central"
-        font-family="DejaVu Sans, Arial, Helvetica, sans-serif"
+        font-family="${font.family}"
         font-size="${fontSize}"
-        font-weight="700"
+        font-weight="${font.weight}"
+        font-style="${font.style}"
+        letter-spacing="${font.letterSpacing}"
         fill="${cfg.color}"${textFilter}
       >${safeText}</text>
     </g>

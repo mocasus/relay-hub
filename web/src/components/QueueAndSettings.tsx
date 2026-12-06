@@ -13,12 +13,15 @@ import {
   Eye,
   EyeOff,
   Film,
+  LayoutGrid,
   LogOut,
   Moon,
+  Palette,
   PlugZap,
   QrCode,
   RotateCcw,
   Save,
+  Shield,
   Sun,
   Trash2,
   Upload,
@@ -1145,117 +1148,227 @@ export function SettingsTab({
 
       {/* Section 3: Tampilan & Privasi */}
       <section className="space-y-4 border-t border-[var(--border-hairline)] pt-7">
-        <h2 className="text-base font-medium text-[var(--fg-primary)]">Tampilan & Privasi</h2>
-        <div className="surface-panel hairline-divider overflow-hidden">
-          <div className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <p className="text-sm font-medium text-[var(--fg-primary)]">Mode Privasi (Blur Info Sensitif)</p>
-              <p className="mt-0.5 text-xs text-[var(--fg-secondary)]">
-                Menyamarkan nomor WhatsApp, JID saluran, dan URL token webhook dengan efek spoiler ala Telegram.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={onTogglePrivacy}
-              aria-pressed={privacyHidden}
-              className="btn-secondary !min-h-8 shrink-0 !px-3 !text-xs"
-            >
-              {privacyHidden ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-              {privacyHidden ? 'Blur Aktif (Klik Matikan)' : 'Aktifkan Blur Privasi'}
-            </button>
-          </div>
+        <div>
+          <h2 className="text-base font-semibold text-[var(--fg-primary)]">Tampilan & Privasi</h2>
+          <p className="mt-1 text-xs text-[var(--fg-secondary)]">
+            Lindungi info sensitif saat berbagi layar serta sesuaikan tema, kerapatan, dan warna aksen dashboard.
+          </p>
+        </div>
 
-          <div className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <p className="text-sm font-medium text-[var(--fg-primary)]">Tema Antarmuka</p>
-              <p className="mt-0.5 text-xs text-[var(--fg-secondary)]">
-                Pilih tampilan True-Black Dark atau Clean Light sesuai kenyamanan layar.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={onToggleTheme}
-              className="btn-secondary !min-h-8 shrink-0 !px-3 !text-xs"
-            >
-              {theme === 'dark' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-              {theme === 'dark' ? 'Ganti ke Terang' : 'Ganti ke Gelap'}
-            </button>
+        {/* Sub-card A: Privasi & Keamanan Layar */}
+        <div className="surface-panel overflow-hidden">
+          <div className="border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)]/60 px-4 py-2">
+            <span className="font-mono text-[10px] font-medium uppercase tracking-[0.07em] text-[var(--fg-secondary)]">
+              Privasi Layar
+            </span>
           </div>
-
-          <div className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <p className="text-sm font-medium text-[var(--fg-primary)]">Auto-Blur Saat Pindah Tab</p>
-              <p className="mt-0.5 text-xs text-[var(--fg-secondary)]">
-                Otomatis menyalakan Mode Privasi saat kamu pindah tab atau minimize browser (aman saat screen-share).
-              </p>
-            </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={autoPrivacy}
-              data-checked={autoPrivacy}
-              aria-label="Aktifkan Auto-Blur saat pindah tab"
-              onClick={onToggleAutoPrivacy}
-              className="toggle-switch"
-            >
-              <span className="toggle-switch-knob" />
-            </button>
-          </div>
-
-          <div className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <p className="text-sm font-medium text-[var(--fg-primary)]">Kerapatan Tampilan</p>
-              <p className="mt-0.5 text-xs text-[var(--fg-secondary)]">
-                Gunakan mode Kompak agar lebih banyak daftar sumber, route, dan antrean muat di satu layar.
-              </p>
-            </div>
-            <div className="segmented-track shrink-0">
+          <div className="hairline-divider">
+            <div className="flex items-center justify-between gap-4 px-4 py-4">
+              <div className="flex min-w-0 items-start gap-3">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--fg-primary)]">
+                  {privacyHidden ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </div>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-sm font-medium text-[var(--fg-primary)]">
+                      Mode Privasi (Blur Info Sensitif)
+                    </p>
+                    <span
+                      style={
+                        privacyHidden
+                          ? {
+                              color: 'var(--signal-live)',
+                              backgroundColor: 'var(--signal-live-bg)',
+                              borderColor: 'var(--signal-live-border)',
+                            }
+                          : undefined
+                      }
+                      className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2 py-0.5 font-mono text-[10px] text-[var(--fg-secondary)]"
+                    >
+                      {privacyHidden ? 'Aktif' : 'Nonaktif'}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-xs text-[var(--fg-secondary)]">
+                    Menyamarkan nomor WhatsApp, JID saluran, dan URL token webhook dengan efek spoiler ala Telegram.
+                  </p>
+                </div>
+              </div>
               <button
                 type="button"
-                data-active={density === 'comfortable'}
-                onClick={() => onChangeDensity('comfortable')}
-                className="segmented-item !min-h-7 !px-2.5 !text-xs"
+                role="switch"
+                aria-checked={privacyHidden}
+                data-checked={privacyHidden}
+                aria-label="Aktifkan Blur Privasi"
+                onClick={onTogglePrivacy}
+                className="toggle-switch"
               >
-                Nyaman
+                <span className="toggle-switch-knob" />
               </button>
+            </div>
+
+            <div className="flex items-center justify-between gap-4 px-4 py-4">
+              <div className="flex min-w-0 items-start gap-3">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--fg-primary)]">
+                  <Shield className="h-4 w-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-sm font-medium text-[var(--fg-primary)]">
+                      Auto-Blur Saat Pindah Tab
+                    </p>
+                    <span
+                      style={
+                        autoPrivacy
+                          ? {
+                              color: 'var(--signal-live)',
+                              backgroundColor: 'var(--signal-live-bg)',
+                              borderColor: 'var(--signal-live-border)',
+                            }
+                          : undefined
+                      }
+                      className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2 py-0.5 font-mono text-[10px] text-[var(--fg-secondary)]"
+                    >
+                      {autoPrivacy ? 'Aktif' : 'Nonaktif'}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-xs text-[var(--fg-secondary)]">
+                    Otomatis menyalakan Mode Privasi saat kamu pindah tab atau minimize browser (aman saat screen-share).
+                  </p>
+                </div>
+              </div>
               <button
                 type="button"
-                data-active={density === 'compact'}
-                onClick={() => onChangeDensity('compact')}
-                className="segmented-item !min-h-7 !px-2.5 !text-xs"
+                role="switch"
+                aria-checked={autoPrivacy}
+                data-checked={autoPrivacy}
+                aria-label="Aktifkan Auto-Blur saat pindah tab"
+                onClick={onToggleAutoPrivacy}
+                className="toggle-switch"
               >
-                Kompak
+                <span className="toggle-switch-knob" />
               </button>
             </div>
           </div>
+        </div>
 
-          <div className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <p className="text-sm font-medium text-[var(--fg-primary)]">Warna Aksen Dashboard</p>
-              <p className="mt-0.5 text-xs text-[var(--fg-secondary)]">
-                Sesuaikan warna indikator aktif, tombol switch, dan batang analitik (tetap kontras tinggi di mode gelap & terang).
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {ACCENT_CHOICES.map((opt) => (
+        {/* Sub-card B: Personalisasi Antarmuka */}
+        <div className="surface-panel overflow-hidden">
+          <div className="border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)]/60 px-4 py-2">
+            <span className="font-mono text-[10px] font-medium uppercase tracking-[0.07em] text-[var(--fg-secondary)]">
+              Personalisasi Antarmuka
+            </span>
+          </div>
+          <div className="hairline-divider">
+            <div className="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex min-w-0 items-start gap-3">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--fg-primary)]">
+                  {theme === 'dark' ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
+                </div>
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-[var(--fg-primary)]">Tema Antarmuka</p>
+                  <p className="mt-0.5 text-xs text-[var(--fg-secondary)]">
+                    Pilih tampilan True-Black Dark atau Clean Light kontras tinggi sesuai kenyamanan layar.
+                  </p>
+                </div>
+              </div>
+              <div className="segmented-track shrink-0 self-start sm:self-auto">
                 <button
-                  key={opt.id}
                   type="button"
-                  onClick={() => onChangeAccent(opt.id)}
-                  aria-pressed={accent === opt.id}
-                  className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
-                    accent === opt.id
-                      ? 'border-[var(--fg-primary)] bg-[var(--bg-active)] text-[var(--fg-primary)]'
-                      : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
-                  }`}
+                  data-active={theme === 'dark'}
+                  onClick={() => {
+                    if (theme !== 'dark') onToggleTheme();
+                  }}
+                  className="segmented-item !min-h-7 !px-3 !text-xs"
                 >
-                  <span
-                    className="h-2.5 w-2.5 rounded-full"
-                    style={{ backgroundColor: opt.swatch }}
-                  />
-                  {opt.label}
+                  <Moon className="h-3.5 w-3.5" />
+                  Gelap
                 </button>
-              ))}
+                <button
+                  type="button"
+                  data-active={theme === 'light'}
+                  onClick={() => {
+                    if (theme !== 'light') onToggleTheme();
+                  }}
+                  className="segmented-item !min-h-7 !px-3 !text-xs"
+                >
+                  <Sun className="h-3.5 w-3.5" />
+                  Terang
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex min-w-0 items-start gap-3">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--fg-primary)]">
+                  <LayoutGrid className="h-4 w-4" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-[var(--fg-primary)]">Kerapatan Tampilan</p>
+                  <p className="mt-0.5 text-xs text-[var(--fg-secondary)]">
+                    Gunakan mode Kompak agar lebih banyak daftar sumber, route, dan antrean muat di satu layar.
+                  </p>
+                </div>
+              </div>
+              <div className="segmented-track shrink-0 self-start sm:self-auto">
+                <button
+                  type="button"
+                  data-active={density === 'comfortable'}
+                  onClick={() => onChangeDensity('comfortable')}
+                  className="segmented-item !min-h-7 !px-3 !text-xs"
+                >
+                  Nyaman
+                </button>
+                <button
+                  type="button"
+                  data-active={density === 'compact'}
+                  onClick={() => onChangeDensity('compact')}
+                  className="segmented-item !min-h-7 !px-3 !text-xs"
+                >
+                  Kompak
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-3 px-4 py-4">
+              <div className="flex items-start gap-3">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--fg-primary)]">
+                  <Palette className="h-4 w-4" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-[var(--fg-primary)]">Warna Aksen Dashboard</p>
+                  <p className="mt-0.5 text-xs text-[var(--fg-secondary)]">
+                    Sesuaikan warna indikator aktif, tombol switch, dan batang analitik (tetap kontras tinggi di mode gelap & terang).
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+                {ACCENT_CHOICES.map((opt) => {
+                  const selected = accent === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => onChangeAccent(opt.id)}
+                      aria-pressed={selected}
+                      className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2.5 text-xs font-medium transition-colors ${
+                        selected
+                          ? 'border-[var(--fg-primary)] bg-[var(--bg-active)] text-[var(--fg-primary)]'
+                          : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--fg-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]'
+                      }`}
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <span
+                          className="h-3 w-3 shrink-0 rounded-full ring-1 ring-white/20"
+                          style={{ backgroundColor: opt.swatch }}
+                        />
+                        {opt.label}
+                      </span>
+                      {selected && <Check className="h-3.5 w-3.5 shrink-0 text-[var(--fg-primary)]" />}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
         </div>

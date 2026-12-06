@@ -244,6 +244,7 @@ describe('HTTP API smoke tests', () => {
         watermark: {
           enabled: true,
           text: '@relayhub_test',
+          fontFamily: 'signature',
           position: 'bottom-right',
           opacity: 0.8,
           size: 5,
@@ -256,17 +257,18 @@ describe('HTTP API smoke tests', () => {
     });
     expect(wmSaveRes.status).toBe(200);
     const wmSaved = (await wmSaveRes.json()) as {
-      settings: { watermark: { enabled: boolean; text: string; opacity: number; size: number } };
+      settings: { watermark: { enabled: boolean; text: string; fontFamily: string; opacity: number; size: number } };
     };
     expect(wmSaved.settings.watermark.enabled).toBe(true);
     expect(wmSaved.settings.watermark.text).toBe('@relayhub_test');
+    expect(wmSaved.settings.watermark.fontFamily).toBe('signature');
     expect(wmSaved.settings.watermark.size).toBe(5);
 
     const wmPreviewRes = await fetch(`${baseUrl}/api/watermark/preview`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        watermark: { text: '@relayhub_test', position: 'tile', opacity: 0.65, size: 4 },
+        watermark: { text: '@relayhub_test', fontFamily: 'mono', position: 'tile', opacity: 0.65, size: 4 },
         tone: 'dark',
       }),
     });

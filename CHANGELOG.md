@@ -2,6 +2,15 @@
 
 Catatan lengkap setiap pembaruan, perbaikan, dan fungsi pada RelayHub.
 
+## v1.5.1 — 2026-12-07
+
+### Polish Auto Watermark Foto & Tampilan & Privasi
+- **6 Pilihan Jenis Font Watermark (`fontFamily`)**: Mendukung `Modern Sans`, `Tech Mono`, `Editorial Serif`, `Bold Display`, `Soft Rounded`, dan `Signature` (italic) baik pada pratinjau instan maupun komposisi server-side Sharp.
+- **Preset Gaya Cepat & Uji Foto Lokal di Watermark Studio**: 4 preset gaya 1-klik (`Sudut Rapi`, `Signature Miring`, `Cap Editorial`, `Diagonal Anti-Curi`), unggah foto lokal sementara untuk menguji keterbacaan watermark di foto asli, serta kartu slider yang lebih rapi.
+- **Redesign Bagian Tampilan & Privasi**: Dipisah menjadi 2 panel terstruktur (**Privasi Layar** dan **Personalisasi Antarmuka**) dengan ikon bingkai konsisten, badge status `Aktif`/`Nonaktif`, kontrol segmented seragam untuk Tema (`Gelap`/`Terang`) dan Kerapatan (`Nyaman`/`Kompak`), serta grid 5 kolom sejajar untuk **Warna Aksen Dashboard** tanpa wrapping berantakan.
+
+---
+
 ## v1.5.0 — 2026-12-07
 
 ### Auto Watermark Foto, Template Compose, & Tampilan & Privasi Baru
