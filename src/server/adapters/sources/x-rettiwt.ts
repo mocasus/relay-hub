@@ -36,8 +36,9 @@ export function buildRettiwtApiKey(authToken: string, ct0: string, twid?: string
   const csrf = ct0.trim();
   if (!token || !csrf) return undefined;
   const digits = twid?.match(/\d+/)?.[0] ?? '0';
-  // rettiwt-api v7 requires a `twid=u%3D<digits>;` entry to pass AuthService.getUserId validation
-  return Buffer.from(`auth_token=${token}; ct0=${csrf}; twid=u%3D${digits};`, 'utf8').toString('base64');
+  // No spaces after semicolons: rettiwt-api parses split(';') without trimming cookie names
+  // and requires `twid=u%3D<digits>;` for AuthService.getUserId validation
+  return Buffer.from(`auth_token=${token};ct0=${csrf};twid=u%3D${digits};`, 'utf8').toString('base64');
 }
 
 export function cleanUsername(raw: string): string {

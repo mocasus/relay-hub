@@ -15,7 +15,7 @@ describe('Source & Destination adapters', () => {
 
     const encoded = buildRettiwtApiKey('abc123', 'csrf999');
     expect(encoded).toBeTruthy();
-    expect(Buffer.from(encoded!, 'base64').toString('utf8')).toBe('auth_token=abc123; ct0=csrf999; twid=u%3D0;');
+    expect(Buffer.from(encoded!, 'base64').toString('utf8')).toBe('auth_token=abc123;ct0=csrf999;twid=u%3D0;');
   });
 
   it('normalizes Rettiwt tweet and selects optimal MP4 video variant', () => {
