@@ -98,6 +98,10 @@ export function passesRouteFilters(
 function applyTextTransforms(rawText: string, filters?: Partial<RouteFilters>): string {
   let out = rawText;
 
+  if (filters?.stripRtPrefix !== false) {
+    out = out.replace(/^\s*RT\s+@[\w.-]+:\s*/i, '');
+  }
+
   if (filters?.stripUrls) {
     out = out.replace(/https?:\/\/\S+/gi, '').replace(/[ \t]{2,}/g, ' ');
   }

@@ -127,4 +127,22 @@ describe('Route filters and template engine', () => {
     const noon = new Date(2026, 11, 6, 12, 0, 0);
     expect(computeQuietHoursDelaySec('23:00', '06:00', noon)).toBe(0);
   });
+
+  it('strips RT @username: prefix automatically for clean text unless disabled', () => {
+    const sample = {
+      text: 'RT @bearnotbiru: Promo kopi sore ini diskon 40%!',
+      authorName: 'Info Kopi',
+      authorHandle: 'infokopi',
+      url: 'https://x.com/infokopi/status/999',
+      publishedAt: '2026-12-07T02:00:00.000Z',
+    };
+
+    expect(renderTemplate('{{text}}', sample, DEFAULT_FILTERS)).toBe(
+      'Promo kopi sore ini diskon 40%!'
+    );
+
+    expect(
+      renderTemplate('{{text}}', sample, { ...DEFAULT_FILTERS, stripRtPrefix: false })
+    ).toBe('RT @bearnotbiru: Promo kopi sore ini diskon 40%!');
+  });
 });

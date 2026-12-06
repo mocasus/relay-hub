@@ -24,6 +24,7 @@ import { WahaClient } from '../adapters/destinations/whatsapp-waha.js';
 import { localBaileys } from '../adapters/destinations/whatsapp-baileys.js';
 import { hubEvents, type HubEvent } from '../engine/events.js';
 import { renderTemplate } from '../engine/template.js';
+import { renderWatermarkPreviewBuffer, sanitizeWatermarkConfig } from '../engine/watermark.js';
 
 const createSourceSchema = z.object({
   type: z.enum(['x', 'rss', 'youtube', 'webhook', 'telegram-public', 'bluesky']),
@@ -60,6 +61,7 @@ const filtersSchema = z
     skipQuotes: z.boolean().optional(),
     combineThreads: z.boolean().optional(),
     deduplicate: z.boolean().optional(),
+    stripRtPrefix: z.boolean().optional(),
     mediaOnly: z.boolean().optional(),
     mediaTypes: z.enum(['all', 'image', 'video']).optional(),
     includeKeywords: z.array(z.string()).optional(),
@@ -113,6 +115,20 @@ const updateRouteSchema = z.object({
   filters: filtersSchema,
 });
 
+const watermarkSchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    text: z.string().max(80).optional(),
+    position: z.enum(['top-left', 'top-right', 'bottom-left', 'bottom-right', 'center', 'tile']).optional(),
+    opacity: z.number().min(0.1).max(1).optional(),
+    size: z.number().int().min(1).max(10).optional(),
+    color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+    bgEnabled: z.boolean().optional(),
+    padding: z.number().int().min(6).max(80).optional(),
+    rotation: z.number().int().min(-45).max(45).optional(),
+  })
+  .optional();
+
 const updateSettingsSchema = z.object({
   waDriver: z.enum(['waha', 'baileys']).optional(),
   relayMode: z.enum(['autopilot', 'review', 'paused']).optional(),
@@ -130,6 +146,7 @@ const updateSettingsSchema = z.object({
   alertWebhookUrl: z.string().trim().max(500).optional(),
   dedupEnabled: z.boolean().optional(),
   dedupWindowHours: z.number().int().min(1).max(168).optional(),
+  watermark: watermarkSchema,
 });
 
 function errorMessage(err: unknown): string {
@@ -163,6 +180,23 @@ export function createApiRouter(deps: {
 
   router.get('/analytics', (_req, res) => {
     res.json(repo.getAnalytics());
+  });
+
+  router.post('/watermark/preview', async (req, res) => {
+    try {
+      const body = z
+        .object({
+          watermark: watermarkSchema,
+          tone: z.enum(['dark', 'light']).optional(),
+        })
+        .parse(req.body ?? {});
+      const current = repo.getSettings().watermark;
+      const merged = sanitizeWatermarkConfig({ ...current, ...(body.watermark ?? {}) });
+      const buf = await renderWatermarkPreviewBuffer(merged, body.tone ?? 'dark');
+      res.json({ dataUrl: `data:image/jpeg;base64,${buf.toString('base64')}` });
+    } catch (err) {
+      res.status(400).json({ error: errorMessage(err) });
+    }
   });
 
   // Manual Compose & Recurring Broadcast Scheduler

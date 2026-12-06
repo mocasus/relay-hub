@@ -17,18 +17,48 @@ export const discordAdapter: DestinationAdapter = {
     payload: PublishPayload
   ): Promise<{ externalMessageId: string }> {
     const cfg = destination.config as DiscordConfig;
-    const images = payload.media.filter((m) => m.type === 'image');
-    const embeds = images.slice(0, 4).map((img) => ({ image: { url: img.url } }));
+    const images = payload.media.filter((m) => m.type === 'image').slice(0, 4);
+    const hasBuffers = images.some((img) => Boolean(img.buffer));
 
-    const res = await fetch(`${cfg.webhookUrl}?wait=true`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        content: payload.text.slice(0, 2000),
-        embeds: embeds.length > 0 ? embeds : undefined,
-      }),
-      signal: AbortSignal.timeout(20_000),
-    });
+    let res: Response;
+    if (hasBuffers) {
+      const form = new FormData();
+      const embeds = images.map((img, idx) => {
+        if (img.buffer) {
+          const fname = img.filename || `image-${idx}.jpg`;
+          form.append(
+            `files[${idx}]`,
+            new Blob([new Uint8Array(img.buffer)], { type: img.mimeType || 'image/jpeg' }),
+            fname
+          );
+          return { image: { url: `attachment://${fname}` } };
+        }
+        return { image: { url: img.url } };
+      });
+      form.append(
+        'payload_json',
+        JSON.stringify({
+          content: payload.text.slice(0, 2000),
+          embeds: embeds.length > 0 ? embeds : undefined,
+        })
+      );
+      res = await fetch(`${cfg.webhookUrl}?wait=true`, {
+        method: 'POST',
+        body: form,
+        signal: AbortSignal.timeout(25_000),
+      });
+    } else {
+      const embeds = images.map((img) => ({ image: { url: img.url } }));
+      res = await fetch(`${cfg.webhookUrl}?wait=true`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          content: payload.text.slice(0, 2000),
+          embeds: embeds.length > 0 ? embeds : undefined,
+        }),
+        signal: AbortSignal.timeout(20_000),
+      });
+    }
 
     if (!res.ok) {
       const errText = await res.text().catch(() => '');

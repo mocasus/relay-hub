@@ -54,6 +54,8 @@ export type TabKey =
   | 'analytics'
   | 'settings';
 export type ThemeMode = 'dark' | 'light';
+export type DensityMode = 'comfortable' | 'compact';
+export type AccentTheme = 'emerald' | 'blue' | 'amber' | 'violet' | 'mono';
 
 const NAV_ITEMS: Array<{ key: TabKey; label: string; icon: typeof Activity }> = [
   { key: 'overview', label: 'Overview', icon: Activity },
@@ -106,6 +108,20 @@ export function App() {
     if (typeof window === 'undefined') return false;
     return window.localStorage.getItem('relayhub-privacy') === '1';
   });
+  const [autoPrivacy, setAutoPrivacy] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return window.localStorage.getItem('relayhub-auto-privacy') === '1';
+  });
+  const [density, setDensity] = useState<DensityMode>(() => {
+    if (typeof window === 'undefined') return 'comfortable';
+    return window.localStorage.getItem('relayhub-density') === 'compact' ? 'compact' : 'comfortable';
+  });
+  const [accent, setAccent] = useState<AccentTheme>(() => {
+    if (typeof window === 'undefined') return 'emerald';
+    const saved = window.localStorage.getItem('relayhub-accent');
+    if (saved === 'blue' || saved === 'amber' || saved === 'violet' || saved === 'mono') return saved;
+    return 'emerald';
+  });
   const [overview, setOverview] = useState<OverviewResponse | null>(null);
   const [sources, setSources] = useState<SourceRecord[]>([]);
   const [destinations, setDestinations] = useState<DestinationRecord[]>([]);
@@ -135,6 +151,28 @@ export function App() {
   useEffect(() => {
     window.localStorage.setItem('relayhub-privacy', privacyHidden ? '1' : '0');
   }, [privacyHidden]);
+
+  useEffect(() => {
+    window.localStorage.setItem('relayhub-auto-privacy', autoPrivacy ? '1' : '0');
+    if (!autoPrivacy) return;
+    function onVisibilityChange() {
+      if (document.hidden) {
+        setPrivacyHidden(true);
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+  }, [autoPrivacy]);
+
+  useEffect(() => {
+    document.documentElement.dataset.density = density;
+    window.localStorage.setItem('relayhub-density', density);
+  }, [density]);
+
+  useEffect(() => {
+    document.documentElement.dataset.accent = accent;
+    window.localStorage.setItem('relayhub-accent', accent);
+  }, [accent]);
 
   useEffect(() => {
     if (!modeMenuOpen) return;
@@ -624,8 +662,14 @@ export function App() {
                 whatsappStatus={wa ?? null}
                 theme={theme}
                 privacyHidden={privacyHidden}
+                autoPrivacy={autoPrivacy}
+                density={density}
+                accent={accent}
                 onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
                 onTogglePrivacy={() => setPrivacyHidden((v) => !v)}
+                onToggleAutoPrivacy={() => setAutoPrivacy((v) => !v)}
+                onChangeDensity={setDensity}
+                onChangeAccent={setAccent}
                 onOpenQr={() => setQrOpen(true)}
                 onSaved={() => void loadAll()}
                 onNotify={notify}

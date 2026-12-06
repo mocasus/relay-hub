@@ -87,6 +87,7 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
   const [skipQuotes, setSkipQuotes] = useState(false);
   const [combineThreads, setCombineThreads] = useState(false);
   const [deduplicate, setDeduplicate] = useState(true);
+  const [stripRtPrefix, setStripRtPrefix] = useState(true);
   const [mediaOnly, setMediaOnly] = useState(false);
   const [mediaTypes, setMediaTypes] = useState<'all' | 'image' | 'video'>('all');
   const [includeRaw, setIncludeRaw] = useState('');
@@ -150,6 +151,7 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
     setSkipQuotes(Boolean(route.filters.skipQuotes));
     setCombineThreads(Boolean(route.filters.combineThreads));
     setDeduplicate(route.filters.deduplicate !== false);
+    setStripRtPrefix(route.filters.stripRtPrefix !== false);
     setMediaOnly(route.filters.mediaOnly);
     setMediaTypes(route.filters.mediaTypes ?? 'all');
     setIncludeRaw(route.filters.includeKeywords.join(', '));
@@ -176,6 +178,7 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
     setSkipQuotes(false);
     setCombineThreads(false);
     setDeduplicate(true);
+    setStripRtPrefix(true);
     setMediaOnly(false);
     setMediaTypes('all');
     setIncludeRaw('');
@@ -204,7 +207,10 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
     replaceCount: parsedReplaces.length,
   });
 
-  let sampleBody = 'Rekomendasi ayam bakar baru dekat gerbang kampus https://t.co/demo123 mantap!';
+  let sampleBody = 'RT @kulinersemarang: Rekomendasi ayam bakar baru dekat gerbang kampus https://t.co/demo123 mantap!';
+  if (stripRtPrefix) {
+    sampleBody = sampleBody.replace(/^\s*RT\s+@[\w.-]+:\s*/i, '');
+  }
   if (stripUrls) {
     sampleBody = sampleBody.replace(/https?:\/\/\S+/gi, '').replace(/[ \t]{2,}/g, ' ').trim();
   }
@@ -243,6 +249,7 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
       skipQuotes,
       combineThreads,
       deduplicate,
+      stripRtPrefix,
       mediaOnly,
       mediaTypes,
       includeKeywords: splitKeywords(includeRaw),
@@ -636,21 +643,36 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
             />
           )}
 
-          <div>
-            <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-              <label htmlFor="route-template" className="text-xs font-medium text-[var(--fg-secondary)]">
+          <div className="space-y-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label htmlFor="route-template" className="text-xs font-semibold text-[var(--fg-primary)]">
                 Template Caption
               </label>
-              <div className="flex flex-wrap gap-1">
+              <button
+                type="button"
+                disabled={!template.length}
+                onClick={() => setTemplate('')}
+                className="inline-flex items-center gap-1 rounded-md border border-[var(--signal-err-border)] bg-[var(--signal-err-bg)] px-2 py-1 text-[11px] font-medium text-[var(--signal-err)] transition-opacity hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-35"
+              >
+                <Trash2 className="h-3 w-3" />
+                Hapus semua
+              </button>
+            </div>
+
+            <div className="space-y-1.5">
+              <span className="block font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--fg-secondary)]">
+                Preset Cepat
+              </span>
+              <div className="flex flex-wrap gap-1.5">
                 {TEMPLATE_PRESETS.map((preset) => (
                   <button
                     key={preset.id}
                     type="button"
                     onClick={() => setTemplate(preset.value)}
-                    className={`rounded border px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
+                    className={`rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
                       template === preset.value
                         ? 'border-[var(--fg-primary)] bg-[var(--bg-active)] text-[var(--fg-primary)]'
-                        : 'border-[var(--border-hairline)] text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
+                        : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--fg-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]'
                     }`}
                   >
                     {preset.label}
@@ -659,29 +681,36 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
               </div>
             </div>
 
-            <div className="mb-2 flex flex-wrap gap-1.5">
-              {TEMPLATE_TOKENS.map((tok) => (
-                <button
-                  key={tok}
-                  type="button"
-                  onClick={() =>
-                    setTemplate(
-                      (prev) =>
-                        `${prev}${prev.endsWith(' ') || prev.endsWith('\n') || !prev ? '' : ' '}${tok}`
-                    )
-                  }
-                  className="rounded border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2 py-0.5 font-mono text-[11px] text-[var(--fg-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]"
-                >
-                  +{tok}
-                </button>
-              ))}
+            <div className="space-y-1.5">
+              <span className="block font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--fg-secondary)]">
+                Sisipkan Variabel
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                {TEMPLATE_TOKENS.map((tok) => (
+                  <button
+                    key={tok}
+                    type="button"
+                    onClick={() =>
+                      setTemplate(
+                        (prev) =>
+                          `${prev}${prev.endsWith(' ') || prev.endsWith('\n') || !prev ? '' : ' '}${tok}`
+                      )
+                    }
+                    className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-0.5 font-mono text-[11px] text-[var(--fg-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]"
+                  >
+                    +{tok}
+                  </button>
+                ))}
+              </div>
             </div>
+
             <textarea
               id="route-template"
               rows={3}
               value={template}
               onChange={(e) => setTemplate(e.target.value)}
-              className="field-input font-mono text-xs"
+              placeholder="Ketik format caption atau klik Preset / Variabel di atas (kosong = kirim {{text}} bersih)..."
+              className="field-input !bg-[var(--bg-surface)] font-mono text-xs"
             />
           </div>
 
@@ -740,6 +769,15 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
                 className="h-4 w-4 accent-[var(--fg-primary)]"
               />
               Lewati retweet / repost
+            </label>
+            <label className="flex cursor-pointer items-center gap-2.5 text-xs text-[var(--fg-primary)]">
+              <input
+                type="checkbox"
+                checked={stripRtPrefix}
+                onChange={(e) => setStripRtPrefix(e.target.checked)}
+                className="h-4 w-4 accent-[var(--fg-primary)]"
+              />
+              Hapus awalan &quot;RT @username:&quot; otomatis (teks benar-benar bersih)
             </label>
             <label className="flex cursor-pointer items-center gap-2.5 text-xs text-[var(--fg-primary)]">
               <input

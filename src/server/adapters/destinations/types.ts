@@ -5,9 +5,13 @@ import type {
   MediaAttachment,
 } from '../../../shared/types.js';
 
+export interface PreparedMediaAttachment extends MediaAttachment {
+  buffer?: Buffer;
+}
+
 export interface PublishPayload {
   text: string;
-  media: MediaAttachment[];
+  media: PreparedMediaAttachment[];
   sourceUrl?: string;
 }
 

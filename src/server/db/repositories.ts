@@ -18,10 +18,12 @@ import type {
   SourceConfig,
   SourceRecord,
   SourceType,
+  WatermarkConfig,
   WhatsAppDriver,
 } from '../../shared/types.js';
 import { envConfig } from '../config.js';
 import { computeContentFingerprint } from '../engine/dedup.js';
+import { DEFAULT_WATERMARK_CONFIG, sanitizeWatermarkConfig } from '../engine/watermark.js';
 
 export const DEFAULT_FILTERS: RouteFilters = {
   skipReplies: true,
@@ -29,6 +31,7 @@ export const DEFAULT_FILTERS: RouteFilters = {
   skipQuotes: false,
   combineThreads: false,
   deduplicate: true,
+  stripRtPrefix: true,
   mediaOnly: false,
   mediaTypes: 'all',
   includeKeywords: [],
@@ -198,10 +201,13 @@ export class RelayRepository {
       alertWebhookUrl: map.get('alertWebhookUrl') ?? '',
       dedupEnabled: map.get('dedupEnabled') !== 'false',
       dedupWindowHours: Math.max(1, Math.min(168, Number(map.get('dedupWindowHours') ?? 48))),
+      watermark: sanitizeWatermarkConfig(parseJson(map.get('watermark'), DEFAULT_WATERMARK_CONFIG)),
     };
   }
 
-  updateSettings(patch: Partial<AppSettings>): AppSettings {
+  updateSettings(
+    patch: Partial<Omit<AppSettings, 'watermark'>> & { watermark?: Partial<WatermarkConfig> }
+  ): AppSettings {
     const stmt = this.db.prepare(`
       INSERT INTO settings (key, value, updated_at)
       VALUES (?, ?, datetime('now'))
@@ -210,6 +216,12 @@ export class RelayRepository {
 
     for (const [key, value] of Object.entries(patch)) {
       if (value === undefined) continue;
+      if (key === 'watermark' && typeof value === 'object' && value !== null) {
+        const current = this.getSettings().watermark;
+        const merged = sanitizeWatermarkConfig({ ...current, ...(value as Partial<AppSettings['watermark']>) });
+        stmt.run('watermark', JSON.stringify(merged));
+        continue;
+      }
       stmt.run(key, String(value));
     }
 

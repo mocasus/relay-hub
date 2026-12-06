@@ -3,6 +3,7 @@ import type { RelayRepository } from '../db/repositories.js';
 import { getDestinationAdapter } from '../adapters/destinations/registry.js';
 import type { DestinationAdapter } from '../adapters/destinations/types.js';
 import { hubEvents } from './events.js';
+import { prepareMediaWithWatermark } from './watermark.js';
 import { logger } from '../logger.js';
 
 const RETRY_BACKOFF_SECONDS = [30, 120, 600, 1800];
@@ -68,11 +69,12 @@ export class DeliveryWorker {
 
       try {
         const adapter = this.resolveAdapter(dest.type);
+        const preparedMedia = await prepareMediaWithWatermark(item.media, settings.watermark);
         const result = await adapter.publish(
           dest,
           {
             text: job.renderedText ?? item.text,
-            media: item.media,
+            media: preparedMedia,
             sourceUrl: item.url,
           },
           { settings, dataDir: this.dataDir }

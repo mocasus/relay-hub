@@ -235,5 +235,44 @@ describe('HTTP API smoke tests', () => {
     const dupPushData = (await dupPush.json()) as { enqueuedCount: number };
     // Duplicate of earlier Promo IG post to destId must be auto-skipped (0 newly queued)
     expect(dupPushData.enqueuedCount).toBe(0);
+
+    // Watermark settings persistence & live Sharp preview rendering
+    const wmSaveRes = await fetch(`${baseUrl}/api/settings`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        watermark: {
+          enabled: true,
+          text: '@relayhub_test',
+          position: 'bottom-right',
+          opacity: 0.8,
+          size: 5,
+          color: '#FFFFFF',
+          bgEnabled: true,
+          padding: 24,
+          rotation: 0,
+        },
+      }),
+    });
+    expect(wmSaveRes.status).toBe(200);
+    const wmSaved = (await wmSaveRes.json()) as {
+      settings: { watermark: { enabled: boolean; text: string; opacity: number; size: number } };
+    };
+    expect(wmSaved.settings.watermark.enabled).toBe(true);
+    expect(wmSaved.settings.watermark.text).toBe('@relayhub_test');
+    expect(wmSaved.settings.watermark.size).toBe(5);
+
+    const wmPreviewRes = await fetch(`${baseUrl}/api/watermark/preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        watermark: { text: '@relayhub_test', position: 'tile', opacity: 0.65, size: 4 },
+        tone: 'dark',
+      }),
+    });
+    expect(wmPreviewRes.status).toBe(200);
+    const wmPreview = (await wmPreviewRes.json()) as { dataUrl: string };
+    expect(wmPreview.dataUrl.startsWith('data:image/jpeg;base64,')).toBe(true);
+    expect(wmPreview.dataUrl.length).toBeGreaterThan(2000);
   });
 });

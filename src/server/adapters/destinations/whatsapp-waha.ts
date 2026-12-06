@@ -235,15 +235,24 @@ export class WahaClient {
     }
 
     if (images.length > 0) {
+      const toWahaFile = (img: (typeof images)[number], fallbackName: string) =>
+        img.buffer
+          ? {
+              mimetype: img.mimeType || 'image/jpeg',
+              filename: img.filename || fallbackName,
+              data: img.buffer.toString('base64'),
+            }
+          : {
+              mimetype: img.mimeType || 'image/jpeg',
+              filename: img.filename || fallbackName,
+              url: img.url,
+            };
+
       const firstRes = await this.requestJson<WahaMessageResponse>('POST', '/api/sendImage', {
         session: this.session,
         chatId,
         caption: payload.text,
-        file: {
-          mimetype: images[0].mimeType || 'image/jpeg',
-          filename: images[0].filename || 'image.jpg',
-          url: images[0].url,
-        },
+        file: toWahaFile(images[0], 'image.jpg'),
       });
 
       for (let i = 1; i < images.length; i += 1) {
@@ -252,11 +261,7 @@ export class WahaClient {
           session: this.session,
           chatId,
           caption: '',
-          file: {
-            mimetype: images[i].mimeType || 'image/jpeg',
-            filename: images[i].filename || `image-${i + 1}.jpg`,
-            url: images[i].url,
-          },
+          file: toWahaFile(images[i], `image-${i + 1}.jpg`),
         });
       }
 

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { CalendarClock, Clock, Play, Repeat, Send, Trash2 } from 'lucide-react';
+import { BookmarkPlus, CalendarClock, Clock, FileText, Play, Repeat, Send, Trash2, X } from 'lucide-react';
 import type { DestinationRecord, ScheduledPostRecord } from '../../../src/shared/types';
 import { api, formatRelativeTime, formatTime } from '../api';
 import { PlatformIcon } from './PlatformIcon';
@@ -9,6 +9,58 @@ interface ComposeTabProps {
   destinations: DestinationRecord[];
   onReloadAll: () => void;
   onNotify: (msg: string, isError?: boolean) => void;
+}
+
+interface ComposeTemplate {
+  id: string;
+  name: string;
+  text: string;
+  custom?: boolean;
+}
+
+const COMPOSE_TEMPLATE_STORAGE_KEY = 'relayhub-compose-templates';
+
+const BUILTIN_COMPOSE_TEMPLATES: ComposeTemplate[] = [
+  {
+    id: 'announcement',
+    name: 'Pengumuman',
+    text: '[PENGUMUMAN]\n\nHalo semuanya,\n\n[Tulis detail info penting di sini]\n\nTerima kasih sudah mengikuti saluran ini.',
+  },
+  {
+    id: 'promo',
+    name: 'Promo & Diskon',
+    text: '[INFO PROMO]\n\nPenawaran spesial hari ini:\n- Promo: [Nama produk / layanan]\n- Kode: [KODEPROMO]\n- Berlaku hingga: [Tanggal / Jam]\n\nDetail selengkapnya: [Link]',
+  },
+  {
+    id: 'breaking',
+    name: 'Update Terkini',
+    text: '[UPDATE TERKINI]\n\n[Ringkasan berita utama 1-2 kalimat]\n\nPoin penting:\n- Fakta 1\n- Fakta 2\n\nSumber: [Link]',
+  },
+  {
+    id: 'reminder',
+    name: 'Reminder Jadwal',
+    text: '[PENGINGAT JADWAL]\n\nAgenda berikutnya segera dimulai:\n- Acara: [Nama acara / live]\n- Waktu: [Hari, Tanggal · Jam WIB]\n- Tautan: [Link]',
+  },
+  {
+    id: 'digest',
+    name: 'Ringkasan Harian',
+    text: '[RINGKASAN HARI INI]\n\n3 hal penting yang perlu kamu tahu:\n1. [Poin pertama]\n2. [Poin kedua]\n3. [Poin ketiga]\n\nNyalakan notifikasi saluran agar tidak ketinggalan update berikutnya.',
+  },
+];
+
+function loadCustomTemplates(): ComposeTemplate[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(COMPOSE_TEMPLATE_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as ComposeTemplate[];
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item) => item && typeof item.id === 'string' && typeof item.name === 'string' && typeof item.text === 'string')
+      .map((item) => ({ ...item, custom: true }));
+  } catch {
+    return [];
+  }
 }
 
 const REPEAT_PRESETS: Array<{ hours: number; label: string }> = [
@@ -34,6 +86,44 @@ export function ComposeTab({ destinations, onReloadAll, onNotify }: ComposeTabPr
   const [scheduledAt, setScheduledAt] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [customTemplates, setCustomTemplates] = useState<ComposeTemplate[]>(() => loadCustomTemplates());
+  const [activeTemplateId, setActiveTemplateId] = useState<string | null>(null);
+
+  function applyComposeTemplate(tpl: ComposeTemplate) {
+    setText(tpl.text);
+    if (!title.trim()) {
+      setTitle(tpl.name);
+    }
+    setActiveTemplateId(tpl.id);
+  }
+
+  function handleSaveCustomTemplate() {
+    const cleanText = text.trim();
+    if (!cleanText) {
+      onNotify('Tulis isi pesan terlebih dahulu sebelum menyimpan template.', true);
+      return;
+    }
+    const defaultName = title.trim() || cleanText.split('\n')[0].slice(0, 28) || 'Template Kustom';
+    const nextItem: ComposeTemplate = {
+      id: `custom-${Date.now()}`,
+      name: defaultName,
+      text: cleanText,
+      custom: true,
+    };
+    const nextList = [nextItem, ...customTemplates].slice(0, 12);
+    setCustomTemplates(nextList);
+    setActiveTemplateId(nextItem.id);
+    window.localStorage.setItem(COMPOSE_TEMPLATE_STORAGE_KEY, JSON.stringify(nextList));
+    onNotify(`Template "${defaultName}" tersimpan.`);
+  }
+
+  function handleDeleteCustomTemplate(id: string) {
+    const nextList = customTemplates.filter((t) => t.id !== id);
+    setCustomTemplates(nextList);
+    if (activeTemplateId === id) setActiveTemplateId(null);
+    window.localStorage.setItem(COMPOSE_TEMPLATE_STORAGE_KEY, JSON.stringify(nextList));
+    onNotify('Template kustom dihapus.');
+  }
 
   const loadBroadcasts = useCallback(async () => {
     setLoading(true);
@@ -238,22 +328,101 @@ export function ComposeTab({ destinations, onReloadAll, onNotify }: ComposeTabPr
             />
           </div>
 
+          <div className="space-y-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--fg-primary)]">
+                <FileText className="h-3.5 w-3.5 text-[var(--fg-secondary)]" />
+                Template Broadcast
+              </span>
+              <button
+                type="button"
+                disabled={!text.trim()}
+                onClick={handleSaveCustomTemplate}
+                className="inline-flex items-center gap-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2 py-1 text-[11px] font-medium text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-active)] disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <BookmarkPlus className="h-3 w-3" />
+                Simpan sbg Template
+              </button>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {BUILTIN_COMPOSE_TEMPLATES.map((tpl) => (
+                <button
+                  key={tpl.id}
+                  type="button"
+                  onClick={() => applyComposeTemplate(tpl)}
+                  className={`rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                    activeTemplateId === tpl.id
+                      ? 'border-[var(--fg-primary)] bg-[var(--bg-active)] text-[var(--fg-primary)]'
+                      : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--fg-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]'
+                  }`}
+                >
+                  {tpl.name}
+                </button>
+              ))}
+              {customTemplates.map((tpl) => (
+                <span
+                  key={tpl.id}
+                  className={`inline-flex items-center overflow-hidden rounded-md border text-[11px] font-medium transition-colors ${
+                    activeTemplateId === tpl.id
+                      ? 'border-[var(--signal-live-border)] bg-[var(--signal-live-bg)] text-[var(--signal-live)]'
+                      : 'border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--fg-primary)]'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => applyComposeTemplate(tpl)}
+                    className="px-2 py-1 hover:underline"
+                  >
+                    {tpl.name}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteCustomTemplate(tpl.id)}
+                    aria-label={`Hapus template ${tpl.name}`}
+                    className="border-l border-[var(--border-hairline)] px-1.5 py-1 text-[var(--fg-secondary)] hover:bg-[var(--bg-active)] hover:text-[var(--signal-err)]"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          </div>
+
           <div>
-            <div className="mb-1.5 flex items-center justify-between">
+            <div className="mb-1.5 flex items-center justify-between gap-2">
               <label htmlFor="compose-text" className="text-xs font-medium text-[var(--fg-secondary)]">
                 Isi Pesan / Caption
               </label>
-              <span className="font-mono text-[11px] tabular-nums text-[var(--fg-secondary)]">
-                {text.length} karakter
-              </span>
+              <div className="flex items-center gap-2.5">
+                <span className="font-mono text-[11px] tabular-nums text-[var(--fg-secondary)]">
+                  {text.length} karakter
+                </span>
+                {text.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setText('');
+                      setActiveTemplateId(null);
+                    }}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--signal-err)] hover:underline"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    Bersihkan
+                  </button>
+                )}
+              </div>
             </div>
             <textarea
               id="compose-text"
               rows={5}
               required
               value={text}
-              onChange={(e) => setText(e.target.value)}
-              placeholder="Tulis pengumuman, info promo, atau ajakan join saluran di sini..."
+              onChange={(e) => {
+                setText(e.target.value);
+                if (activeTemplateId) setActiveTemplateId(null);
+              }}
+              placeholder="Tulis pengumuman, info promo, atau pilih Template Broadcast di atas..."
               className="field-input text-sm leading-relaxed"
             />
           </div>

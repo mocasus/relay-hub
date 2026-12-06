@@ -16,6 +16,7 @@ import type {
   SourceConfig,
   SourceRecord,
   SourceType,
+  WatermarkConfig,
   WhatsAppChannelInfo,
   WhatsAppDriver,
   WhatsAppSessionStatus,
@@ -226,8 +227,18 @@ export const api = {
     apiRequest<{ ok: boolean; count: number }>('/api/deliveries/retry-failed', { method: 'POST' }),
 
   getSettings: () => apiRequest<{ settings: AppSettings }>('/api/settings'),
-  updateSettings: (patch: Partial<AppSettings> & { xRawCookie?: string }) =>
+  updateSettings: (
+    patch: Partial<Omit<AppSettings, 'watermark'>> & {
+      watermark?: Partial<WatermarkConfig>;
+      xRawCookie?: string;
+    }
+  ) =>
     apiRequest<{ settings: AppSettings }>('/api/settings', { method: 'PUT', body: JSON.stringify(patch) }),
+  previewWatermark: (watermark: Partial<WatermarkConfig>, tone: 'dark' | 'light' = 'dark') =>
+    apiRequest<{ dataUrl: string }>('/api/watermark/preview', {
+      method: 'POST',
+      body: JSON.stringify({ watermark, tone }),
+    }),
   testXConnection: (payload?: { xAuthToken?: string; xCt0?: string; xRawCookie?: string }) =>
     apiRequest<{ ok: boolean; mode: string; detail: string }>('/api/settings/test-x', {
       method: 'POST',

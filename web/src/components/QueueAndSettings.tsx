@@ -37,6 +37,7 @@ import { StatusBadge } from './OverviewTab';
 import { PlatformIcon } from './PlatformIcon';
 import { PrivacyValue } from './PrivacyValue';
 import { RefreshButton } from './RefreshButton';
+import { WatermarkStudio } from './WatermarkStudio';
 
 interface QueueTabProps {
   deliveries: DeliveryRecord[];
@@ -445,19 +446,43 @@ interface SettingsTabProps {
   whatsappStatus: WhatsAppSessionStatus | null;
   theme: 'dark' | 'light';
   privacyHidden: boolean;
+  autoPrivacy: boolean;
+  density: 'comfortable' | 'compact';
+  accent: 'emerald' | 'blue' | 'amber' | 'violet' | 'mono';
   onToggleTheme: () => void;
   onTogglePrivacy: () => void;
+  onToggleAutoPrivacy: () => void;
+  onChangeDensity: (d: 'comfortable' | 'compact') => void;
+  onChangeAccent: (a: 'emerald' | 'blue' | 'amber' | 'violet' | 'mono') => void;
   onOpenQr: () => void;
   onSaved: () => void;
   onNotify: (msg: string, isError?: boolean) => void;
 }
 
+const ACCENT_CHOICES: Array<{
+  id: 'emerald' | 'blue' | 'amber' | 'violet' | 'mono';
+  label: string;
+  swatch: string;
+}> = [
+  { id: 'emerald', label: 'Emerald', swatch: '#34D399' },
+  { id: 'blue', label: 'Biru', swatch: '#60A5FA' },
+  { id: 'amber', label: 'Amber', swatch: '#FBBF24' },
+  { id: 'violet', label: 'Violet', swatch: '#C084FC' },
+  { id: 'mono', label: 'Monokrom', swatch: '#A1A1AA' },
+];
+
 export function SettingsTab({
   whatsappStatus,
   theme,
   privacyHidden,
+  autoPrivacy,
+  density,
+  accent,
   onToggleTheme,
   onTogglePrivacy,
+  onToggleAutoPrivacy,
+  onChangeDensity,
+  onChangeAccent,
   onOpenQr,
   onSaved,
   onNotify,
@@ -1068,6 +1093,13 @@ export function SettingsTab({
           )}
         </div>
 
+        {/* Auto Watermark Foto Studio */}
+        <WatermarkStudio
+          value={form.watermark}
+          onChange={(watermark) => setForm({ ...form, watermark })}
+          onNotify={onNotify}
+        />
+
         {/* Health Alert Webhook */}
         <div className="surface-panel space-y-3 p-4">
           <div className="flex items-center gap-2">
@@ -1148,6 +1180,83 @@ export function SettingsTab({
               {theme === 'dark' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
               {theme === 'dark' ? 'Ganti ke Terang' : 'Ganti ke Gelap'}
             </button>
+          </div>
+
+          <div className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <p className="text-sm font-medium text-[var(--fg-primary)]">Auto-Blur Saat Pindah Tab</p>
+              <p className="mt-0.5 text-xs text-[var(--fg-secondary)]">
+                Otomatis menyalakan Mode Privasi saat kamu pindah tab atau minimize browser (aman saat screen-share).
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={autoPrivacy}
+              data-checked={autoPrivacy}
+              aria-label="Aktifkan Auto-Blur saat pindah tab"
+              onClick={onToggleAutoPrivacy}
+              className="toggle-switch"
+            >
+              <span className="toggle-switch-knob" />
+            </button>
+          </div>
+
+          <div className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <p className="text-sm font-medium text-[var(--fg-primary)]">Kerapatan Tampilan</p>
+              <p className="mt-0.5 text-xs text-[var(--fg-secondary)]">
+                Gunakan mode Kompak agar lebih banyak daftar sumber, route, dan antrean muat di satu layar.
+              </p>
+            </div>
+            <div className="segmented-track shrink-0">
+              <button
+                type="button"
+                data-active={density === 'comfortable'}
+                onClick={() => onChangeDensity('comfortable')}
+                className="segmented-item !min-h-7 !px-2.5 !text-xs"
+              >
+                Nyaman
+              </button>
+              <button
+                type="button"
+                data-active={density === 'compact'}
+                onClick={() => onChangeDensity('compact')}
+                className="segmented-item !min-h-7 !px-2.5 !text-xs"
+              >
+                Kompak
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <p className="text-sm font-medium text-[var(--fg-primary)]">Warna Aksen Dashboard</p>
+              <p className="mt-0.5 text-xs text-[var(--fg-secondary)]">
+                Sesuaikan warna indikator aktif, tombol switch, dan batang analitik (tetap kontras tinggi di mode gelap & terang).
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {ACCENT_CHOICES.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onChangeAccent(opt.id)}
+                  aria-pressed={accent === opt.id}
+                  className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
+                    accent === opt.id
+                      ? 'border-[var(--fg-primary)] bg-[var(--bg-active)] text-[var(--fg-primary)]'
+                      : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
+                  }`}
+                >
+                  <span
+                    className="h-2.5 w-2.5 rounded-full"
+                    style={{ backgroundColor: opt.swatch }}
+                  />
+                  {opt.label}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
       </section>

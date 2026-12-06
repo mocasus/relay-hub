@@ -348,9 +348,11 @@ class LocalBaileysManager {
       }
 
       if (images.length > 0) {
+        const primary = images[0];
         const res = await this.sock.sendMessage(jid, {
-          image: { url: images[0].url },
+          image: primary.buffer ? primary.buffer : { url: primary.url },
           caption: payload.text,
+          mimetype: primary.mimeType || 'image/jpeg',
         });
         return { externalMessageId: res?.key?.id || `baileys-${Date.now()}` };
       }

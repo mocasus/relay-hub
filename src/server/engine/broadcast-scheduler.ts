@@ -3,6 +3,7 @@ import type { RelayRepository } from '../db/repositories.js';
 import { getDestinationAdapter } from '../adapters/destinations/registry.js';
 import type { DestinationAdapter } from '../adapters/destinations/types.js';
 import { hubEvents } from './events.js';
+import { prepareMediaWithWatermark } from './watermark.js';
 import { logger } from '../logger.js';
 
 export class BroadcastScheduler {
@@ -49,10 +50,11 @@ export class BroadcastScheduler {
     if (!post) throw new Error('Broadcast tidak ditemukan');
 
     const settings = this.repo.getSettings();
-    const media: MediaAttachment[] =
+    const rawMedia: MediaAttachment[] =
       post.mediaUrl && post.mediaType
         ? [{ type: post.mediaType, url: post.mediaUrl }]
         : [];
+    const media = await prepareMediaWithWatermark(rawMedia, settings.watermark);
 
     let sentCount = 0;
     const errors: string[] = [];

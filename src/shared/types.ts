@@ -108,6 +108,7 @@ export interface RouteFilters {
   skipQuotes?: boolean;
   combineThreads?: boolean;
   deduplicate?: boolean;
+  stripRtPrefix?: boolean;
   mediaOnly: boolean;
   mediaTypes?: 'all' | 'image' | 'video';
   includeKeywords: string[];
@@ -210,6 +211,26 @@ export interface DeliveryRecord {
   sourceName?: string;
 }
 
+export type WatermarkPosition =
+  | 'top-left'
+  | 'top-right'
+  | 'bottom-left'
+  | 'bottom-right'
+  | 'center'
+  | 'tile';
+
+export interface WatermarkConfig {
+  enabled: boolean;
+  text: string;
+  position: WatermarkPosition;
+  opacity: number;
+  size: number;
+  color: string;
+  bgEnabled: boolean;
+  padding: number;
+  rotation: number;
+}
+
 export interface AppSettings {
   waDriver: WhatsAppDriver;
   relayMode: RelayMode;
@@ -226,6 +247,7 @@ export interface AppSettings {
   alertWebhookUrl: string;
   dedupEnabled: boolean;
   dedupWindowHours: number;
+  watermark: WatermarkConfig;
 }
 
 export interface WhatsAppSessionStatus {

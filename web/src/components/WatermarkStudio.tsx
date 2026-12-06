@@ -1,0 +1,406 @@
+import { useEffect, useState } from 'react';
+import { Eye, Image as ImageIcon, RotateCcw } from 'lucide-react';
+import type { WatermarkConfig, WatermarkPosition } from '../../../src/shared/types';
+import { api } from '../api';
+
+interface WatermarkStudioProps {
+  value: WatermarkConfig;
+  onChange: (next: WatermarkConfig) => void;
+  onNotify: (msg: string, isError?: boolean) => void;
+}
+
+const POSITION_OPTIONS: Array<{ value: WatermarkPosition; label: string }> = [
+  { value: 'top-left', label: 'Kiri Atas' },
+  { value: 'top-right', label: 'Kanan Atas' },
+  { value: 'center', label: 'Tengah' },
+  { value: 'bottom-left', label: 'Kiri Bawah' },
+  { value: 'bottom-right', label: 'Kanan Bawah' },
+  { value: 'tile', label: 'Diagonal (Tile)' },
+];
+
+const COLOR_SWATCHES = ['#FFFFFF', '#09090B', '#34D399', '#FBBF24', '#60A5FA'];
+
+function isDarkHex(hex: string): boolean {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return false;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  return (0.299 * r + 0.587 * g + 0.114 * b) / 255 < 0.45;
+}
+
+export function WatermarkStudio({ value, onChange, onNotify }: WatermarkStudioProps) {
+  const [tone, setTone] = useState<'dark' | 'light'>('dark');
+  const [serverPreviewUrl, setServerPreviewUrl] = useState<string | null>(null);
+  const [rendering, setRendering] = useState(false);
+
+  // Clear cached server render whenever settings change so instant CSS preview stays accurate
+  useEffect(() => {
+    setServerPreviewUrl(null);
+  }, [value, tone]);
+
+  function patch(partial: Partial<WatermarkConfig>) {
+    onChange({ ...value, ...partial });
+  }
+
+  async function handleRenderServerPreview() {
+    setRendering(true);
+    try {
+      const res = await api.previewWatermark({ ...value, enabled: true }, tone);
+      setServerPreviewUrl(res.dataUrl);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setRendering(false);
+    }
+  }
+
+  const fontSizePx = Math.round(10 + value.size * 1.9);
+  const marginPx = Math.round(value.padding * 0.45);
+  const darkText = isDarkHex(value.color);
+  const pillBg = darkText ? 'rgba(255, 255, 255, 0.78)' : 'rgba(9, 9, 11, 0.56)';
+  const labelText = value.text.trim() || '@relayhub';
+
+  const positionClass: Record<Exclude<WatermarkPosition, 'tile'>, string> = {
+    'top-left': 'items-start justify-start',
+    'top-right': 'items-start justify-end',
+    'bottom-left': 'items-end justify-start',
+    'bottom-right': 'items-end justify-end',
+    center: 'items-center justify-center',
+  };
+
+  return (
+    <div className="surface-panel space-y-4 p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex items-start gap-2.5">
+          <ImageIcon className="mt-0.5 h-4 w-4 shrink-0 text-[var(--fg-secondary)]" />
+          <div>
+            <h3 className="text-sm font-medium text-[var(--fg-primary)]">Auto Watermark Foto</h3>
+            <p className="mt-0.5 text-xs text-[var(--fg-secondary)]">
+              Tempel watermark otomatis pada setiap foto sebelum terkirim ke Saluran WhatsApp, Telegram, Discord, dan Compose.
+            </p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          role="switch"
+          aria-checked={value.enabled}
+          data-checked={value.enabled}
+          aria-label="Aktifkan Auto Watermark Foto"
+          onClick={() => patch({ enabled: !value.enabled })}
+          className="toggle-switch"
+        >
+          <span className="toggle-switch-knob" />
+        </button>
+      </div>
+
+      {/* Studio Grid: Live Preview + Controls */}
+      <div className="grid gap-5 lg:grid-cols-12">
+        <div className="space-y-2.5 lg:col-span-6">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--fg-secondary)]">
+              {serverPreviewUrl ? 'Render Server (Sharp)' : 'Pratinjau Instan'}
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setTone((t) => (t === 'dark' ? 'light' : 'dark'))}
+                className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2 py-1 text-[11px] text-[var(--fg-secondary)] transition-colors hover:text-[var(--fg-primary)]"
+              >
+                {tone === 'dark' ? 'Foto Gelap' : 'Foto Terang'}
+              </button>
+              <button
+                type="button"
+                disabled={rendering || !value.text.trim()}
+                onClick={() => void handleRenderServerPreview()}
+                className="rounded-md border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-2 py-1 text-[11px] font-medium text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-active)] disabled:opacity-40"
+              >
+                <span className="inline-flex items-center gap-1">
+                  <Eye className="h-3 w-3" />
+                  {rendering ? 'Merender...' : 'Uji Render Sharp'}
+                </span>
+              </button>
+            </div>
+          </div>
+
+          <div
+            className="relative aspect-[16/10] w-full overflow-hidden rounded-xl border border-[var(--border-hairline)]"
+            style={
+              serverPreviewUrl
+                ? undefined
+                : {
+                    background:
+                      tone === 'light'
+                        ? 'linear-gradient(135deg, #E2E8F0 0%, #CBD5E1 52%, #94A3B8 100%)'
+                        : 'linear-gradient(135deg, #0F172A 0%, #1E293B 54%, #064E3B 100%)',
+                  }
+            }
+          >
+            {serverPreviewUrl ? (
+              <img
+                src={serverPreviewUrl}
+                alt="Hasil render watermark server"
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              <>
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -top-10 right-10 h-32 w-32 rounded-full"
+                  style={{
+                    backgroundColor: tone === 'light' ? 'rgba(255,255,255,0.45)' : 'rgba(52,211,153,0.14)',
+                  }}
+                />
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute bottom-6 left-6 space-y-2"
+                >
+                  <div
+                    className="h-3.5 w-36 rounded"
+                    style={{
+                      backgroundColor: tone === 'light' ? 'rgba(15,23,42,0.12)' : 'rgba(255,255,255,0.11)',
+                    }}
+                  />
+                  <div
+                    className="h-2.5 w-24 rounded"
+                    style={{
+                      backgroundColor: tone === 'light' ? 'rgba(15,23,42,0.08)' : 'rgba(255,255,255,0.07)',
+                    }}
+                  />
+                </div>
+
+                {value.position === 'tile' ? (
+                  <div
+                    className="pointer-events-none absolute inset-0 grid grid-cols-3 grid-rows-3 place-items-center overflow-hidden"
+                    style={{ opacity: value.opacity }}
+                  >
+                    {Array.from({ length: 9 }).map((_, idx) => (
+                      <span
+                        key={idx}
+                        style={{
+                          color: value.color,
+                          fontSize: `${Math.max(10, Math.round(fontSizePx * 0.72))}px`,
+                          transform: `rotate(${value.rotation === 0 ? -24 : value.rotation}deg)`,
+                          textShadow: darkText ? '0 1px 2px rgba(255,255,255,0.65)' : '0 1px 3px rgba(0,0,0,0.6)',
+                        }}
+                        className="select-none whitespace-nowrap font-bold tracking-tight"
+                      >
+                        {labelText}
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <div
+                    className={`pointer-events-none absolute inset-0 flex ${positionClass[value.position]}`}
+                    style={{ padding: `${marginPx}px` }}
+                  >
+                    <span
+                      style={{
+                        color: value.color,
+                        opacity: value.opacity,
+                        fontSize: `${Math.round(fontSizePx * 0.85)}px`,
+                        backgroundColor: value.bgEnabled ? pillBg : 'transparent',
+                        padding: value.bgEnabled ? '0.26em 0.62em' : 0,
+                        borderRadius: value.bgEnabled ? '0.35em' : 0,
+                        transform: `rotate(${value.rotation}deg)`,
+                        textShadow: value.bgEnabled
+                          ? 'none'
+                          : darkText
+                            ? '0 1px 2px rgba(255,255,255,0.7)'
+                            : '0 1px 3px rgba(0,0,0,0.65)',
+                      }}
+                      className="select-none whitespace-nowrap font-bold leading-none tracking-tight transition-[transform,opacity] duration-100"
+                    >
+                      {labelText}
+                    </span>
+                  </div>
+                )}
+
+                {!value.enabled && (
+                  <div className="absolute top-2.5 left-2.5 rounded-md border border-white/15 bg-black/55 px-2 py-0.5 font-mono text-[10px] text-white/85 backdrop-blur-xs">
+                    Nonaktif (nyalakan switch untuk menerapkan)
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* Controls Grid */}
+        <div className="grid gap-3.5 sm:grid-cols-2 lg:col-span-6">
+        <div className="sm:col-span-2">
+          <label htmlFor="wm-text" className="mb-1.5 block text-xs text-[var(--fg-secondary)]">
+            Teks Watermark
+          </label>
+          <input
+            id="wm-text"
+            type="text"
+            maxLength={80}
+            value={value.text}
+            onChange={(e) => patch({ text: e.target.value })}
+            placeholder="Contoh: @infotech_id · RelayHub"
+            className="field-input font-mono text-xs"
+          />
+        </div>
+
+        <div className="sm:col-span-2">
+          <span className="mb-1.5 block text-xs text-[var(--fg-secondary)]">Posisi Watermark</span>
+          <div className="grid grid-cols-3 gap-1.5">
+            {POSITION_OPTIONS.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => patch({ position: opt.value })}
+                className={`rounded-lg border px-2.5 py-2 text-xs font-medium transition-colors ${
+                  value.position === opt.value
+                    ? 'border-[var(--fg-primary)] bg-[var(--bg-active)] text-[var(--fg-primary)]'
+                    : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--fg-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div>
+          <div className="mb-1.5 flex items-center justify-between text-xs">
+            <label htmlFor="wm-opacity" className="text-[var(--fg-secondary)]">
+              Opasitas
+            </label>
+            <span className="font-mono text-[11px] tabular-nums text-[var(--fg-primary)]">
+              {Math.round(value.opacity * 100)}%
+            </span>
+          </div>
+          <input
+            id="wm-opacity"
+            type="range"
+            min={10}
+            max={100}
+            step={5}
+            value={Math.round(value.opacity * 100)}
+            onChange={(e) => patch({ opacity: Number(e.target.value) / 100 })}
+            className="w-full accent-[var(--signal-live)]"
+          />
+        </div>
+
+        <div>
+          <div className="mb-1.5 flex items-center justify-between text-xs">
+            <label htmlFor="wm-size" className="text-[var(--fg-secondary)]">
+              Ukuran Teks
+            </label>
+            <span className="font-mono text-[11px] tabular-nums text-[var(--fg-primary)]">
+              Level {value.size}/10
+            </span>
+          </div>
+          <input
+            id="wm-size"
+            type="range"
+            min={1}
+            max={10}
+            step={1}
+            value={value.size}
+            onChange={(e) => patch({ size: Number(e.target.value) })}
+            className="w-full accent-[var(--signal-live)]"
+          />
+        </div>
+
+        <div>
+          <div className="mb-1.5 flex items-center justify-between text-xs">
+            <label htmlFor="wm-padding" className="text-[var(--fg-secondary)]">
+              Jarak Tepi (Padding)
+            </label>
+            <span className="font-mono text-[11px] tabular-nums text-[var(--fg-primary)]">
+              {value.padding}px
+            </span>
+          </div>
+          <input
+            id="wm-padding"
+            type="range"
+            min={6}
+            max={80}
+            step={2}
+            disabled={value.position === 'center' || value.position === 'tile'}
+            value={value.padding}
+            onChange={(e) => patch({ padding: Number(e.target.value) })}
+            className="w-full accent-[var(--signal-live)] disabled:opacity-40"
+          />
+        </div>
+
+        <div>
+          <div className="mb-1.5 flex items-center justify-between text-xs">
+            <label htmlFor="wm-rotation" className="text-[var(--fg-secondary)]">
+              Rotasi
+            </label>
+            <span className="inline-flex items-center gap-1.5 font-mono text-[11px] tabular-nums text-[var(--fg-primary)]">
+              {value.rotation}°
+              {value.rotation !== 0 && (
+                <button
+                  type="button"
+                  onClick={() => patch({ rotation: 0 })}
+                  aria-label="Reset rotasi ke 0 derajat"
+                  className="rounded p-0.5 text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                </button>
+              )}
+            </span>
+          </div>
+          <input
+            id="wm-rotation"
+            type="range"
+            min={-45}
+            max={45}
+            step={3}
+            value={value.rotation}
+            onChange={(e) => patch({ rotation: Number(e.target.value) })}
+            className="w-full accent-[var(--signal-live)]"
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 sm:col-span-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs text-[var(--fg-secondary)]">Warna:</span>
+            {COLOR_SWATCHES.map((hex) => (
+              <button
+                key={hex}
+                type="button"
+                aria-label={`Pilih warna ${hex}`}
+                onClick={() => patch({ color: hex })}
+                style={{ backgroundColor: hex }}
+                className={`h-6 w-6 rounded-full border transition-colors ${
+                  value.color.toUpperCase() === hex
+                    ? 'border-[var(--fg-primary)] ring-2 ring-[var(--signal-live)]'
+                    : 'border-[var(--border-strong)] hover:border-[var(--fg-primary)]'
+                }`}
+              />
+            ))}
+            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2 py-1 font-mono text-[11px] text-[var(--fg-secondary)]">
+              <input
+                type="color"
+                value={value.color}
+                onChange={(e) => patch({ color: e.target.value.toUpperCase() })}
+                aria-label="Pilih warna kustom"
+                className="h-4 w-4 cursor-pointer border-0 bg-transparent p-0"
+              />
+              {value.color}
+            </label>
+          </div>
+
+          <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--fg-primary)]">
+            <input
+              type="checkbox"
+              checked={value.bgEnabled}
+              disabled={value.position === 'tile'}
+              onChange={(e) => patch({ bgEnabled: e.target.checked })}
+              className="h-4 w-4 accent-[var(--fg-primary)]"
+            />
+            Latar pill semi-transparan
+          </label>
+        </div>
+        </div>
+      </div>
+    </div>
+  );
+}

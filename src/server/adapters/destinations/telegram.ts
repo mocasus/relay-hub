@@ -22,27 +22,44 @@ export const telegramAdapter: DestinationAdapter = {
     const video = payload.media.find((m) => m.type === 'video' || m.type === 'gif');
     const image = payload.media.find((m) => m.type === 'image');
 
-    let endpoint = 'sendMessage';
-    let body: Record<string, unknown> = {
-      chat_id: cfg.chatId,
-      text: payload.text,
-      disable_web_page_preview: false,
-    };
+    let res: Response;
+    if (!video && image?.buffer) {
+      const form = new FormData();
+      form.append('chat_id', cfg.chatId);
+      form.append('caption', payload.text.slice(0, 1024));
+      form.append(
+        'photo',
+        new Blob([new Uint8Array(image.buffer)], { type: image.mimeType || 'image/jpeg' }),
+        image.filename || 'watermarked.jpg'
+      );
+      res = await fetch(`${base}/sendPhoto`, {
+        method: 'POST',
+        body: form,
+        signal: AbortSignal.timeout(25_000),
+      });
+    } else {
+      let endpoint = 'sendMessage';
+      let body: Record<string, unknown> = {
+        chat_id: cfg.chatId,
+        text: payload.text,
+        disable_web_page_preview: false,
+      };
 
-    if (video) {
-      endpoint = 'sendVideo';
-      body = { chat_id: cfg.chatId, video: video.url, caption: payload.text.slice(0, 1024) };
-    } else if (image) {
-      endpoint = 'sendPhoto';
-      body = { chat_id: cfg.chatId, photo: image.url, caption: payload.text.slice(0, 1024) };
+      if (video) {
+        endpoint = 'sendVideo';
+        body = { chat_id: cfg.chatId, video: video.url, caption: payload.text.slice(0, 1024) };
+      } else if (image) {
+        endpoint = 'sendPhoto';
+        body = { chat_id: cfg.chatId, photo: image.url, caption: payload.text.slice(0, 1024) };
+      }
+
+      res = await fetch(`${base}/${endpoint}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(25_000),
+      });
     }
-
-    const res = await fetch(`${base}/${endpoint}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(25_000),
-    });
 
     const data = (await res.json()) as { ok?: boolean; description?: string; result?: { message_id?: number } };
     if (!res.ok || !data.ok) {

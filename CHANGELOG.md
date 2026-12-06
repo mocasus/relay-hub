@@ -2,6 +2,20 @@
 
 Catatan lengkap setiap pembaruan, perbaikan, dan fungsi pada RelayHub.
 
+## v1.5.0 — 2026-12-07
+
+### Auto Watermark Foto, Template Compose, & Tampilan & Privasi Baru
+- **Auto Watermark Foto (`sharp`, `src/server/engine/watermark.ts`)**: Tempel watermark otomatis pada setiap foto sebelum terkirim ke Saluran WhatsApp (Baileys & WAHA), Telegram, Discord, dan Compose Broadcast. Mendukung pengaturan teks, 6 posisi (`Kiri Atas`, `Kanan Atas`, `Kiri Bawah`, `Kanan Bawah`, `Tengah`, `Diagonal Tile`), opasitas (`10%–100%`), ukuran teks (`1–10`), jarak tepi (`6–80px`), rotasi (`-45°` hingga `+45°`), warna kustom, latar pill semi-transparan, pratinjau instan di Settings, serta tombol **Uji Render Sharp** (`POST /api/watermark/preview`).
+- **Teks Bersih Bebas Prefix `RT @username:` (`stripRtPrefix`)**: Filter pembersihan otomatis awalan `RT @username:` (aktif secara bawaan) plus pengambilan teks utuh retweet di adapter X agar preset **Teks Bersih** (`{{text}}`) benar-benar bersih tanpa label RT maupun handle sumber.
+- **Polish Template Route & Tombol Hapus Semua**: Bagian **Template Caption** di drawer Routes dirapikan ke dalam panel terstruktur dengan tombol 1-klik **Hapus semua**, grup **Preset Cepat**, **Sisipkan Variabel**, serta pratinjau saluran real-time.
+- **Template Broadcast di Compose**: 5 template siap pakai (`Pengumuman`, `Promo & Diskon`, `Update Terkini`, `Reminder Jadwal`, `Ringkasan Harian`), simpan & hapus template kustom milik sendiri di browser, plus tombol **Bersihkan** teks.
+- **3 Fitur Baru di Tampilan & Privasi**:
+  1. **Auto-Blur Saat Pindah Tab**: Menyalakan Mode Privasi secara otomatis setiap kali tab ditinggal/minimize (aman saat screen-share).
+  2. **Kerapatan Tampilan (`Nyaman` / `Kompak`)**: Memadatkan ruang kartu dan daftar agar lebih banyak sumber, route, dan antrean muat di satu layar.
+  3. **Warna Aksen Dashboard**: 5 tema aksen terkalibrasi kontras tinggi untuk mode Gelap dan Terang (`Emerald`, `Biru`, `Amber`, `Violet`, `Monokrom`).
+
+---
+
 ## v1.4.0 — 2026-12-07
 
 ### Multi-Route Fan-Out, Anti-Double-Post & Polished Dropdown

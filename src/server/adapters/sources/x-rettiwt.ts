@@ -18,7 +18,10 @@ export interface RawRettiwtTweet {
   fullText?: string;
   text?: string;
   replyTo?: string | null;
-  retweetedTweet?: unknown;
+  retweetedTweet?: {
+    fullText?: string;
+    text?: string;
+  } | null | boolean;
   quoted?: {
     fullText?: string;
     text?: string;
@@ -97,7 +100,12 @@ export function normalizeRettiwtTweet(
   const name = tweet.tweetBy?.fullName || handle;
   const media = extractRettiwtMedia(tweet.media);
 
-  let text = (tweet.fullText ?? tweet.text ?? '').trim();
+  const rawText = (tweet.fullText ?? tweet.text ?? '').trim();
+  const rtFull =
+    tweet.retweetedTweet && typeof tweet.retweetedTweet === 'object'
+      ? (tweet.retweetedTweet.fullText ?? tweet.retweetedTweet.text ?? '').trim()
+      : '';
+  let text = rtFull && /^RT\s+@/i.test(rawText) ? rtFull : rawText;
   if (media.length > 0) {
     text = text.replace(/\s*https:\/\/t\.co\/[A-Za-z0-9]+$/g, '').trim();
   }
