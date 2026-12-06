@@ -2,13 +2,14 @@ import { useMemo, useState, type FormEvent } from 'react';
 import { Check, Copy, Eye, Layers, Pause, Play, Plus, RefreshCw, Send, Trash2 } from 'lucide-react';
 import type {
   DestinationRecord,
-  NormalizedPost,
+  PreviewPostItem,
   SourceRecord,
   SourceType,
 } from '../../../src/shared/types';
 import { api, formatRelativeTime, formatTime } from '../api';
 import { Drawer } from './Drawer';
 import { PlatformIcon } from './PlatformIcon';
+import { PostPreviewDrawer } from './PostPreviewDrawer';
 import { PrivacyValue } from './PrivacyValue';
 
 interface SourcesTabProps {
@@ -50,7 +51,11 @@ export function SourcesTab({
 
   const [submitting, setSubmitting] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [preview, setPreview] = useState<{ sourceName: string; posts: NormalizedPost[] } | null>(null);
+  const [preview, setPreview] = useState<{
+    sourceId: string;
+    sourceName: string;
+    posts: PreviewPostItem[];
+  } | null>(null);
 
   const parsedBulkHandles = useMemo(() => {
     return Array.from(
@@ -192,11 +197,11 @@ export function SourcesTab({
     setBusyId(source.id);
     try {
       const res = await api.testSource(source.id);
-      setPreview({ sourceName: source.name, posts: res.posts });
+      setPreview({ sourceId: source.id, sourceName: source.name, posts: res.posts });
       if (res.totalFetched === 0 && source.type === 'x' && !xConfigured) {
         onNotify('0 post terbaca di Guest Mode. Pasang Cookie X di Settings agar stabil.', true);
       } else {
-        onNotify(`Membaca ${res.totalFetched} post terbaru dari ${source.name}.`);
+        onNotify(`Membaca ${res.posts.length} post terbaru dari ${source.name}.`);
       }
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
@@ -305,18 +310,18 @@ export function SourcesTab({
       )}
 
       {sources.length === 0 ? (
-        <div className="border-t border-[var(--border-hairline)] py-14 text-center">
-          <p className="text-sm text-[var(--fg-primary)]">Belum ada sumber pantauan</p>
-          <p className="mt-1 text-xs text-[var(--fg-secondary)]">
-            Tambahkan 1 akun atau pakai tombol "Bulk Akun X" untuk memasukkan banyak akun sekaligus.
+        <div className="surface-panel py-14 text-center">
+          <p className="text-sm font-medium text-[var(--fg-primary)]">Belum ada sumber pantauan</p>
+          <p className="mx-auto mt-1 max-w-md text-xs text-[var(--fg-secondary)]">
+            Pilih salah satu platform di atas atau pakai tombol "Bulk Akun X" untuk memasukkan banyak akun sekaligus.
           </p>
         </div>
       ) : (
-        <div className="divide-y divide-[var(--border-hairline)] border-y border-[var(--border-hairline)]">
+        <div className="surface-panel divide-y divide-[var(--border-hairline)] overflow-hidden">
           {sources.map((s) => (
             <div
               key={s.id}
-              className="flex flex-col gap-3 py-4 transition-colors hover:bg-[var(--bg-hover)] lg:flex-row lg:items-center lg:justify-between"
+              className="flex flex-col gap-3 px-4 py-3.5 transition-colors hover:bg-[var(--bg-hover)] lg:flex-row lg:items-center lg:justify-between"
             >
               <div className="min-w-0 space-y-1">
                 <div className="flex flex-wrap items-center gap-2.5">
@@ -733,60 +738,19 @@ export function SourcesTab({
         </form>
       </Drawer>
 
-      {/* Post Preview Drawer */}
-      <Drawer
+      {/* Rich Media & Selective Post Preview Drawer */}
+      <PostPreviewDrawer
         open={Boolean(preview)}
+        sourceId={preview?.sourceId ?? null}
+        sourceName={preview?.sourceName ?? ''}
+        posts={preview?.posts ?? []}
+        destinations={destinations}
+        xConfigured={xConfigured}
         onClose={() => setPreview(null)}
-        title={preview ? `Pratinjau ${preview.sourceName}` : 'Pratinjau'}
-        subtitle="5 postingan terbaru dari sumber."
-      >
-        {!preview || preview.posts.length === 0 ? (
-          <div className="space-y-3 py-8 text-center">
-            <p className="text-sm text-[var(--fg-secondary)]">Tidak ada postingan ditemukan.</p>
-            {!xConfigured && (
-              <button
-                type="button"
-                onClick={() => {
-                  setPreview(null);
-                  onOpenSettings();
-                }}
-                className="btn-primary !min-h-8 !px-3.5 !text-xs"
-              >
-                Pasang Cookie X di Settings
-              </button>
-            )}
-          </div>
-        ) : (
-          <div className="divide-y divide-[var(--border-hairline)]">
-            {preview.posts.map((p) => (
-              <article key={p.externalId} className="py-4 text-sm first:pt-0">
-                <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-[var(--fg-secondary)]">
-                  <span className="font-medium text-[var(--fg-primary)]">@{p.authorHandle}</span>
-                  <span className="tabular-nums">{formatTime(p.publishedAt)}</span>
-                  {p.media.length > 0 && (
-                    <span className="rounded border border-[var(--border-hairline)] px-1.5 py-0.5 text-[var(--fg-primary)]">
-                      {p.media.map((m) => m.type).join(', ')}
-                    </span>
-                  )}
-                </div>
-                <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-[var(--fg-primary)]">
-                  {p.text || '(hanya media)'}
-                </p>
-                {p.url && (
-                  <a
-                    href={p.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="mt-2 inline-block break-all font-mono text-[11px] text-[var(--fg-secondary)] underline underline-offset-2 hover:text-[var(--fg-primary)]"
-                  >
-                    {p.url}
-                  </a>
-                )}
-              </article>
-            ))}
-          </div>
-        )}
-      </Drawer>
+        onOpenSettings={onOpenSettings}
+        onPublished={onReload}
+        onNotify={onNotify}
+      />
     </div>
   );
 }

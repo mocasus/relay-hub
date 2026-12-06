@@ -6,11 +6,12 @@ interface DrawerProps {
   open: boolean;
   title: string;
   subtitle?: string;
+  wide?: boolean;
   onClose: () => void;
   children: ReactNode;
 }
 
-export function Drawer({ open, title, subtitle, onClose, children }: DrawerProps) {
+export function Drawer({ open, title, subtitle, wide = false, onClose, children }: DrawerProps) {
   useEffect(() => {
     if (!open) return;
     const prevOverflow = document.body.style.overflow;
@@ -38,7 +39,11 @@ export function Drawer({ open, title, subtitle, onClose, children }: DrawerProps
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="animate-drawer flex h-dvh w-full max-w-lg flex-col border-l border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-2xl">
+      <div
+        className={`animate-drawer flex h-dvh w-full flex-col border-l border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-2xl ${
+          wide ? 'max-w-2xl' : 'max-w-lg'
+        }`}
+      >
         <div className="flex items-start justify-between gap-4 border-b border-[var(--border-hairline)] px-6 py-4">
           <div className="min-w-0">
             <h2 id="drawer-heading" className="text-base font-semibold text-[var(--fg-primary)]">

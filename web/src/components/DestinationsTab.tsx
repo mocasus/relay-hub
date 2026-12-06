@@ -288,13 +288,13 @@ export function DestinationsTab({
         </h2>
 
         {destinations.length === 0 ? (
-          <div className="border-t border-[var(--border-hairline)] py-12 text-center">
+          <div className="surface-panel py-12 text-center">
             <p className="text-sm text-[var(--fg-secondary)]">
               Belum ada tujuan tersimpan. Pilih saluran di atas atau klik "Tambah Tujuan".
             </p>
           </div>
         ) : (
-          <div className="divide-y divide-[var(--border-hairline)] border-y border-[var(--border-hairline)]">
+          <div className="surface-panel divide-y divide-[var(--border-hairline)] overflow-hidden">
             {destinations.map((d) => {
               const targetSummary =
                 d.type === 'whatsapp-channel'
@@ -313,7 +313,7 @@ export function DestinationsTab({
               return (
                 <div
                   key={d.id}
-                  className="flex flex-col gap-3 py-4 transition-colors hover:bg-[var(--bg-hover)] sm:flex-row sm:items-center sm:justify-between"
+                  className="flex flex-col gap-3 px-4 py-3.5 transition-colors hover:bg-[var(--bg-hover)] sm:flex-row sm:items-center sm:justify-between"
                 >
                   <div className="min-w-0 space-y-0.5">
                     <div className="flex flex-wrap items-center gap-2">

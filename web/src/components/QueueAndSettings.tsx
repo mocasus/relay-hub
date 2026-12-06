@@ -130,11 +130,11 @@ export function QueueTab({
       </div>
 
       {deliveries.length === 0 ? (
-        <div className="border-t border-[var(--border-hairline)] py-14 text-center text-sm text-[var(--fg-secondary)]">
+        <div className="surface-panel py-14 text-center text-sm text-[var(--fg-secondary)]">
           Belum ada catatan pengiriman untuk filter ini.
         </div>
       ) : (
-        <div className="divide-y divide-[var(--border-hairline)] border-y border-[var(--border-hairline)]">
+        <div className="surface-panel divide-y divide-[var(--border-hairline)] overflow-hidden">
           {deliveries.map((d) => {
             const isEditing = editingDraftId === d.id;
             const textBody = d.renderedText || d.item?.text || '';
@@ -142,7 +142,7 @@ export function QueueTab({
             return (
               <div
                 key={d.id}
-                className="flex flex-col gap-3 py-4 transition-colors hover:bg-[var(--bg-hover)] sm:flex-row sm:items-start sm:justify-between"
+                className="flex flex-col gap-3 px-4 py-4 transition-colors hover:bg-[var(--bg-hover)] sm:flex-row sm:items-start sm:justify-between"
               >
                 <div className="min-w-0 flex-1 space-y-2">
                   <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--fg-secondary)]">

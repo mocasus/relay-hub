@@ -33,29 +33,29 @@
 }
 
 html.light {
-  --bg-canvas: #FFFFFF;
-  --bg-surface: #FAFAFA;
-  --bg-elevated: #F4F4F5;
-  --bg-active: rgba(9, 9, 11, 0.07);
-  --bg-hover: rgba(9, 9, 11, 0.035);
+  --bg-canvas: #F6F6F9;
+  --bg-surface: #FFFFFF;
+  --bg-elevated: #ECECF1;
+  --bg-active: rgba(9, 9, 11, 0.085);
+  --bg-hover: rgba(9, 9, 11, 0.045);
   --bg-thumb: #FFFFFF;
-  --border-hairline: rgba(9, 9, 11, 0.09);
-  --border-strong: rgba(9, 9, 11, 0.18);
+  --border-hairline: rgba(9, 9, 11, 0.12);
+  --border-strong: rgba(9, 9, 11, 0.24);
   --fg-primary: #09090B;
-  --fg-secondary: #52525B;
+  --fg-secondary: #3F3F46;
   --btn-primary-bg: linear-gradient(180deg, #18181B 0%, #09090B 100%);
   --btn-primary-border: #09090B;
-  --btn-primary-fg: #FAFAFA;
-  --btn-secondary-bg: linear-gradient(180deg, #FFFFFF 0%, #F4F4F5 100%);
-  --signal-live: #059669;
-  --signal-live-bg: rgba(5, 150, 105, 0.1);
-  --signal-live-border: rgba(5, 150, 105, 0.28);
-  --signal-warn: #B45309;
-  --signal-warn-bg: rgba(180, 83, 9, 0.1);
-  --signal-warn-border: rgba(180, 83, 9, 0.28);
-  --signal-err: #DC2626;
-  --signal-err-bg: rgba(220, 38, 38, 0.08);
-  --signal-err-border: rgba(220, 38, 38, 0.25);
+  --btn-primary-fg: #FFFFFF;
+  --btn-secondary-bg: linear-gradient(180deg, #FFFFFF 0%, #F4F4F7 100%);
+  --signal-live: #036147;
+  --signal-live-bg: #ECFDF5;
+  --signal-live-border: rgba(3, 97, 71, 0.34);
+  --signal-warn: #8F3E0E;
+  --signal-warn-bg: #FFFBEB;
+  --signal-warn-border: rgba(143, 62, 14, 0.34);
+  --signal-err: #A31919;
+  --signal-err-bg: #FEF2F2;
+  --signal-err-border: rgba(163, 25, 25, 0.34);
   color-scheme: light;
 }
 
@@ -217,23 +217,94 @@ textarea {
   width: 100%;
   min-height: 38px;
   padding: 0.5rem 0.75rem;
-  border-radius: 0.4375rem;
+  border-radius: 0.5rem;
   background-color: var(--bg-canvas);
   border: 1px solid var(--border-strong);
   color: var(--fg-primary);
   font-size: 0.875rem;
-  transition: border-color 130ms ease, box-shadow 130ms ease;
+  transition: border-color 140ms ease, box-shadow 140ms ease, background-color 140ms ease;
+}
+
+html.light .field-input {
+  background-color: #FFFFFF;
 }
 
 .field-input::placeholder {
   color: var(--fg-secondary);
-  opacity: 0.65;
+  opacity: 0.72;
+}
+
+.field-input:hover:not(:disabled) {
+  border-color: var(--fg-secondary);
 }
 
 .field-input:focus {
   border-color: var(--fg-primary);
   box-shadow: 0 0 0 3px var(--bg-active);
   outline: none;
+}
+
+select.field-input {
+  appearance: none;
+  padding-right: 2.25rem;
+  cursor: pointer;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23A1A1AA' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.7rem center;
+  background-size: 14px 14px;
+}
+
+html.light select.field-input {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%233F3F46' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+}
+
+select.field-input option {
+  background-color: var(--bg-surface);
+  color: var(--fg-primary);
+}
+
+/* Polished Popover Dropdown */
+.dropdown-menu {
+  border-radius: 0.6875rem;
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-surface);
+  padding: 0.3rem;
+  box-shadow:
+    0 12px 28px -6px rgba(0, 0, 0, 0.48),
+    0 4px 10px -2px rgba(0, 0, 0, 0.3);
+  transform-origin: top right;
+  animation: dropdown-pop 160ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+html.light .dropdown-menu {
+  box-shadow:
+    0 12px 28px -6px rgba(9, 9, 11, 0.14),
+    0 4px 10px -2px rgba(9, 9, 11, 0.08);
+}
+
+.dropdown-item {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  border-radius: 0.4375rem;
+  padding: 0.5rem 0.65rem;
+  text-align: left;
+  font-size: 0.75rem;
+  color: var(--fg-secondary);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.dropdown-item:hover {
+  background-color: var(--bg-hover);
+  color: var(--fg-primary);
+}
+
+.dropdown-item[data-active="true"] {
+  background-color: var(--bg-active);
+  color: var(--fg-primary);
 }
 
 .surface-panel {
@@ -244,7 +315,7 @@ textarea {
 }
 
 html.light .surface-panel {
-  box-shadow: 0 1px 2px rgba(9, 9, 11, 0.04);
+  box-shadow: 0 1px 2px rgba(9, 9, 11, 0.05);
 }
 
 .hairline-divider > :not(:first-child) {
@@ -387,6 +458,10 @@ html.light .mode-stack-thumb {
   background-color: var(--bg-elevated);
 }
 
+html.light .privacy-spoiler.is-masked {
+  background-color: #E2E2E8;
+}
+
 .privacy-spoiler.is-masked .privacy-spoiler-text {
   filter: blur(5.5px);
   opacity: 0.55;
@@ -510,6 +585,17 @@ details[open] .details-chevron {
   to {
     opacity: 1;
     transform: translateX(0);
+  }
+}
+
+@keyframes dropdown-pop {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
   }
 }
 

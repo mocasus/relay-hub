@@ -22,6 +22,7 @@ import { getDestinationAdapter, listDestinationAdapters } from '../adapters/dest
 import { WahaClient } from '../adapters/destinations/whatsapp-waha.js';
 import { localBaileys } from '../adapters/destinations/whatsapp-baileys.js';
 import { hubEvents, type HubEvent } from '../engine/events.js';
+import { renderTemplate } from '../engine/template.js';
 
 const createSourceSchema = z.object({
   type: z.enum(['x', 'rss', 'youtube', 'webhook', 'telegram-public', 'bluesky']),
@@ -494,10 +495,163 @@ export function createApiRouter(deps: {
 
   router.post('/sources/:id/test', async (req, res) => {
     try {
-      const posts = await poller.testFetch(req.params.id);
-      res.json({ posts: posts.slice(-5).reverse(), totalFetched: posts.length });
+      const rawPosts = await poller.testFetch(req.params.id);
+      const latest = rawPosts.slice(-12).reverse();
+      const statusMap = repo.getDeliveryStatusByExternalIds(
+        req.params.id,
+        latest.map((p) => p.externalId)
+      );
+      const posts = latest.map((p) => {
+        const deliveryStatus = statusMap.get(p.externalId) ?? null;
+        return {
+          ...p,
+          deliveryStatus,
+          alreadyPosted: deliveryStatus === 'DELIVERED',
+        };
+      });
+      res.json({ posts, totalFetched: rawPosts.length });
     } catch (err) {
       res.status(400).json({ error: errorMessage(err) });
+    }
+  });
+
+  // Selective publish of a previewed post directly from the Preview Drawer
+  router.post('/sources/:id/publish-post', (req, res) => {
+    try {
+      const source = repo.getSource(req.params.id);
+      if (!source) return res.status(404).json({ error: 'Source tidak ditemukan' });
+
+      const body = z
+        .object({
+          post: z.object({
+            externalId: z.string().min(1),
+            sourceType: z.enum(['x', 'rss', 'youtube', 'webhook', 'telegram-public', 'bluesky']),
+            authorHandle: z.string(),
+            authorName: z.string(),
+            text: z.string(),
+            url: z.string(),
+            publishedAt: z.string(),
+            media: z.array(
+              z.object({
+                type: z.enum(['image', 'video', 'gif']),
+                url: z.string().url(),
+                mimeType: z.string().optional(),
+                filename: z.string().optional(),
+              })
+            ),
+            metadata: z.record(z.unknown()).optional(),
+          }),
+          destinationId: z.string().optional(),
+          customText: z.string().optional(),
+          asDraft: z.boolean().optional(),
+        })
+        .parse(req.body);
+
+      const { item } = repo.insertItemIfNew(source.id, {
+        ...body.post,
+        metadata: (body.post.metadata ?? {}) as Record<string, never>,
+      });
+
+      const targetRoutes = [];
+      if (body.destinationId) {
+        const dest = repo.getDestination(body.destinationId);
+        if (!dest) return res.status(400).json({ error: 'Tujuan tidak ditemukan' });
+        let route = repo.findRouteByPair(source.id, dest.id);
+        if (!route) {
+          route = repo.createRoute({
+            sourceId: source.id,
+            destinationId: dest.id,
+            enabled: false,
+            autoPublish: true,
+            template: '{{text}}\n\nSumber: {{url}}',
+          });
+        }
+        targetRoutes.push({ route, dest });
+      } else {
+        const activeRoutes = repo.listRoutesForSource(source.id);
+        for (const r of activeRoutes) {
+          const dest = repo.getDestination(r.destinationId);
+          if (dest && dest.enabled) targetRoutes.push({ route: r, dest });
+        }
+      }
+
+      if (targetRoutes.length === 0) {
+        return res.status(400).json({
+          error: 'Pilih tujuan terlebih dahulu atau buat Route aktif untuk sumber ini.',
+        });
+      }
+
+      const status = body.asDraft ? 'DRAFT' : 'PENDING';
+      let enqueuedCount = 0;
+
+      for (const { route, dest } of targetRoutes) {
+        const renderedText =
+          body.customText !== undefined && body.customText.trim() !== ''
+            ? body.customText.trim()
+            : renderTemplate(route.template, body.post, route.filters);
+
+        const created = repo.enqueueDelivery({
+          routeId: route.id,
+          itemId: item.id,
+          destinationId: dest.id,
+          status,
+          renderedText,
+          forceReset: true,
+        });
+        if (created) {
+          enqueuedCount += 1;
+          hubEvents.publish('delivery.updated', { deliveryId: created.id, status: created.status });
+        }
+      }
+
+      res.status(201).json({ ok: true, enqueuedCount, status });
+    } catch (err) {
+      res.status(400).json({ error: errorMessage(err) });
+    }
+  });
+
+  // Safe HTTPS media proxy for previewing X/YouTube/Telegram/Bluesky images & videos cleanly
+  router.get('/media-proxy', async (req, res) => {
+    try {
+      const rawUrl = String(req.query.url ?? '').trim();
+      if (!rawUrl) return res.status(400).end();
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol !== 'https:') return res.status(400).end();
+
+      const host = parsed.hostname.toLowerCase();
+      const isPrivateHost =
+        host === 'localhost' ||
+        host.endsWith('.local') ||
+        /^127\.|^10\.|^192\.168\.|^169\.254\.|^172\.(1[6-9]|2\d|3[01])\./.test(host);
+      if (isPrivateHost) return res.status(403).end();
+
+      const upstream = await fetch(parsed.toString(), {
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (compatible; RelayHub/1.3)',
+          ...(req.headers.range ? { Range: String(req.headers.range) } : {}),
+        },
+        signal: AbortSignal.timeout(15_000),
+      });
+
+      const ct = upstream.headers.get('content-type') || '';
+      if (!ct.startsWith('image/') && !ct.startsWith('video/')) {
+        return res.status(415).end();
+      }
+
+      res.status(upstream.status);
+      res.setHeader('Content-Type', ct);
+      res.setHeader('Cache-Control', 'public, max-age=600');
+      const cl = upstream.headers.get('content-length');
+      if (cl) res.setHeader('Content-Length', cl);
+      const cr = upstream.headers.get('content-range');
+      if (cr) res.setHeader('Content-Range', cr);
+      const ar = upstream.headers.get('accept-ranges');
+      if (ar) res.setHeader('Accept-Ranges', ar);
+
+      const buf = Buffer.from(await upstream.arrayBuffer());
+      res.send(buf);
+    } catch {
+      res.status(502).end();
     }
   });
 

@@ -386,15 +386,15 @@ export function OverviewTab({
         </div>
       </div>
 
-      {/* Open-Canvas KPI Metrics */}
+      {/* Structured KPI Metrics Strip */}
       <section
         aria-label="Metrik pengiriman"
-        className="stagger-1 grid grid-cols-2 border-y border-[var(--border-hairline)] sm:grid-cols-4 sm:divide-x sm:divide-[var(--border-hairline)]"
+        className="surface-panel stagger-1 grid grid-cols-2 divide-[var(--border-hairline)] overflow-hidden sm:grid-cols-4 sm:divide-x"
       >
         <button
           type="button"
           onClick={() => onNavigate('queue')}
-          className="group px-0 py-5 text-left transition-colors hover:bg-[var(--bg-hover)] sm:px-5 sm:first:pl-0"
+          className="group px-5 py-4 text-left transition-colors hover:bg-[var(--bg-hover)]"
         >
           <span className="flex items-center justify-between text-xs text-[var(--fg-secondary)]">
             <span>Terkirim 24 jam</span>
@@ -408,7 +408,7 @@ export function OverviewTab({
         <button
           type="button"
           onClick={() => onNavigate('sources')}
-          className="group px-4 py-5 text-left transition-colors hover:bg-[var(--bg-hover)] sm:px-5"
+          className="group border-l border-[var(--border-hairline)] px-5 py-4 text-left transition-colors hover:bg-[var(--bg-hover)] sm:border-l-0"
         >
           <span className="flex items-center justify-between text-xs text-[var(--fg-secondary)]">
             <span>Sources aktif</span>
@@ -425,7 +425,7 @@ export function OverviewTab({
         <button
           type="button"
           onClick={() => onNavigate('routes')}
-          className="group border-t border-[var(--border-hairline)] px-0 py-5 text-left transition-colors hover:bg-[var(--bg-hover)] sm:border-t-0 sm:px-5"
+          className="group border-t border-[var(--border-hairline)] px-5 py-4 text-left transition-colors hover:bg-[var(--bg-hover)] sm:border-t-0"
         >
           <span className="flex items-center justify-between text-xs text-[var(--fg-secondary)]">
             <span>Routes aktif</span>
@@ -439,7 +439,7 @@ export function OverviewTab({
         <button
           type="button"
           onClick={() => onNavigate('queue')}
-          className="group border-t border-[var(--border-hairline)] px-4 py-5 text-left transition-colors hover:bg-[var(--bg-hover)] sm:border-t-0 sm:px-5"
+          className="group border-t border-l border-[var(--border-hairline)] px-5 py-4 text-left transition-colors hover:bg-[var(--bg-hover)] sm:border-t-0 sm:border-l-0"
         >
           <span className="flex items-center justify-between text-xs text-[var(--fg-secondary)]">
             <span>Antrean / Gagal</span>
@@ -931,15 +931,15 @@ export function OverviewTab({
         </div>
 
         {overview.recentDeliveries.length === 0 ? (
-          <div className="border-t border-[var(--border-hairline)] py-10 text-center">
+          <div className="surface-panel py-10 text-center">
             <p className="text-sm text-[var(--fg-secondary)]">Belum ada postingan terkirim.</p>
           </div>
         ) : (
-          <div className="hairline-divider border-t border-[var(--border-hairline)]">
+          <div className="surface-panel hairline-divider overflow-hidden">
             {overview.recentDeliveries.map((d) => (
               <div
                 key={d.id}
-                className="flex flex-col gap-2 py-3.5 transition-colors hover:bg-[var(--bg-hover)] sm:flex-row sm:items-start sm:justify-between"
+                className="flex flex-col gap-2 px-4 py-3.5 transition-colors hover:bg-[var(--bg-hover)] sm:flex-row sm:items-start sm:justify-between"
               >
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--fg-secondary)]">

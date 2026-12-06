@@ -36,6 +36,11 @@ export interface NormalizedPost {
   };
 }
 
+export interface PreviewPostItem extends NormalizedPost {
+  alreadyPosted: boolean;
+  deliveryStatus: DeliveryStatus | null;
+}
+
 export interface XSourceConfig {
   username: string;
   userId?: string;

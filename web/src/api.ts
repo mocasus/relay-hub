@@ -8,6 +8,7 @@ import type {
   DiagnosticsResponse,
   NormalizedPost,
   OverviewResponse,
+  PreviewPostItem,
   RouteFilters,
   RouteRecord,
   SourceConfig,
@@ -107,9 +108,22 @@ export const api = {
       result: { fetchedCount: number; newItemsCount: number; enqueuedCount: number; seededNow: boolean };
     }>(`/api/sources/${id}/sync`, { method: 'POST', body: JSON.stringify({ forceEnqueueLatest }) }),
   testSource: (id: string) =>
-    apiRequest<{ posts: NormalizedPost[]; totalFetched: number }>(`/api/sources/${id}/test`, {
+    apiRequest<{ posts: PreviewPostItem[]; totalFetched: number }>(`/api/sources/${id}/test`, {
       method: 'POST',
     }),
+  publishPreviewPost: (
+    sourceId: string,
+    payload: {
+      post: NormalizedPost;
+      destinationId?: string;
+      customText?: string;
+      asDraft?: boolean;
+    }
+  ) =>
+    apiRequest<{ ok: boolean; enqueuedCount: number; status: DeliveryStatus }>(
+      `/api/sources/${sourceId}/publish-post`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
 
   listDestinations: () => apiRequest<{ destinations: DestinationRecord[] }>('/api/destinations'),
   createDestination: (payload: { type: DestinationType; name: string; config: DestinationConfig }) =>

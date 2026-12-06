@@ -342,6 +342,13 @@ export class RelayRepository {
     return rows.map(mapRoute);
   }
 
+  findRouteByPair(sourceId: string, destinationId: string): RouteRecord | null {
+    const row = this.db
+      .prepare('SELECT * FROM routes WHERE source_id = ? AND destination_id = ? LIMIT 1')
+      .get(sourceId, destinationId) as Record<string, unknown> | undefined;
+    return row ? mapRoute(row) : null;
+  }
+
   getRoute(id: string): RouteRecord | null {
     const row = this.db.prepare('SELECT * FROM routes WHERE id = ?').get(id) as
       | Record<string, unknown>
@@ -459,6 +466,42 @@ export class RelayRepository {
       | Record<string, unknown>
       | undefined;
     return row ? mapItem(row) : null;
+  }
+
+  getDeliveryStatusByExternalIds(
+    sourceId: string,
+    externalIds: string[]
+  ): Map<string, DeliveryStatus> {
+    const map = new Map<string, DeliveryStatus>();
+    if (externalIds.length === 0) return map;
+
+    const priority: Record<DeliveryStatus, number> = {
+      DELIVERED: 6,
+      SENDING: 5,
+      PENDING: 4,
+      DRAFT: 3,
+      FAILED: 2,
+      SKIPPED: 1,
+    };
+
+    const placeholders = externalIds.map(() => '?').join(', ');
+    const rows = this.db
+      .prepare(
+        `SELECT i.external_id AS external_id, d.status AS status
+         FROM items i
+         JOIN deliveries d ON d.item_id = i.id
+         WHERE i.source_id = ? AND i.external_id IN (${placeholders})`
+      )
+      .all(sourceId, ...externalIds) as Array<{ external_id: string; status: DeliveryStatus }>;
+
+    for (const row of rows) {
+      const existing = map.get(row.external_id);
+      if (!existing || priority[row.status] > priority[existing]) {
+        map.set(row.external_id, row.status);
+      }
+    }
+
+    return map;
   }
 
   enqueueDelivery(input: {

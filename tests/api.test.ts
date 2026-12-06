@@ -118,5 +118,30 @@ describe('HTTP API smoke tests', () => {
       body: JSON.stringify({ olderThanDays: 30, includeFailed: false }),
     });
     expect(cleanupRes.status).toBe(200);
+
+    const publishRes = await fetch(`${baseUrl}/api/sources/${whSource.id}/publish-post`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        destinationId: destId,
+        customText: 'Caption pilihan dari Pratinjau!',
+        asDraft: true,
+        post: {
+          externalId: 'preview-manual-1',
+          sourceType: 'webhook',
+          authorHandle: 'igscraper',
+          authorName: 'IG Scraper',
+          text: 'Original caption',
+          url: 'https://example.org/post/1',
+          publishedAt: new Date().toISOString(),
+          media: [{ type: 'image', url: 'https://example.org/img.jpg' }],
+        },
+      }),
+    });
+    expect(publishRes.status).toBe(201);
+    const publishData = (await publishRes.json()) as { ok: boolean; enqueuedCount: number; status: string };
+    expect(publishData.ok).toBe(true);
+    expect(publishData.enqueuedCount).toBe(1);
+    expect(publishData.status).toBe('DRAFT');
   });
 });

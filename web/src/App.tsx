@@ -385,38 +385,40 @@ export function App() {
                 {modeMenuOpen && (
                   <div
                     role="menu"
-                    className="animate-modal absolute right-0 mt-2 w-52 overflow-hidden rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] p-1 shadow-xl"
+                    className="dropdown-menu absolute right-0 z-50 mt-2 w-60"
                   >
-                    {ENGINE_MODES.map(({ key, label, shortDesc, dotColor, icon: ModeIcon }) => {
-                      const active = relayMode === key;
-                      return (
-                        <button
-                          key={key}
-                          type="button"
-                          role="menuitemradio"
-                          aria-checked={active}
-                          onClick={() => void handleModeChange(key)}
-                          className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left text-xs transition-colors ${
-                            active
-                              ? 'bg-[var(--bg-active)] text-[var(--fg-primary)]'
-                              : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
-                          }`}
-                        >
-                          <span className="flex items-center gap-2.5">
-                            <ModeIcon
-                              className="h-3.5 w-3.5 shrink-0"
-                              style={{ color: dotColor }}
-                              strokeWidth={1.9}
-                            />
-                            <span>
-                              <span className="block font-medium text-[var(--fg-primary)]">{label}</span>
-                              <span className="block text-[10px] text-[var(--fg-secondary)]">{shortDesc}</span>
+                    <p className="px-2.5 pt-1.5 pb-1 font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--fg-secondary)]">
+                      Mode Operasi
+                    </p>
+                    <div className="space-y-0.5">
+                      {ENGINE_MODES.map(({ key, label, shortDesc, dotColor, icon: ModeIcon }) => {
+                        const active = relayMode === key;
+                        return (
+                          <button
+                            key={key}
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={active}
+                            data-active={active}
+                            onClick={() => void handleModeChange(key)}
+                            className="dropdown-item"
+                          >
+                            <span className="flex items-center gap-2.5">
+                              <ModeIcon
+                                className="h-4 w-4 shrink-0"
+                                style={{ color: dotColor }}
+                                strokeWidth={1.9}
+                              />
+                              <span>
+                                <span className="block font-medium text-[var(--fg-primary)]">{label}</span>
+                                <span className="block text-[11px] text-[var(--fg-secondary)]">{shortDesc}</span>
+                              </span>
                             </span>
-                          </span>
-                          {active && <Check className="h-3.5 w-3.5 text-[var(--fg-primary)]" />}
-                        </button>
-                      );
-                    })}
+                            {active && <Check className="h-3.5 w-3.5 shrink-0 text-[var(--fg-primary)]" />}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
               </div>
