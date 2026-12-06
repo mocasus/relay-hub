@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import {
   AlertTriangle,
+  ArrowUpRight,
   CheckCircle2,
   Clock,
-  KeyRound,
   LogOut,
   Plus,
   QrCode,
@@ -33,17 +33,17 @@ interface OverviewTabProps {
 
 export function StatusBadge({ status }: { status: DeliveryStatus }) {
   const styles: Record<DeliveryStatus, string> = {
-    DELIVERED: 'bg-[#34D399]/12 text-[#34D399] border-[#34D399]/30',
-    PENDING: 'bg-[#E5A93C]/12 text-[#E5A93C] border-[#E5A93C]/30',
-    SENDING: 'bg-sky-400/12 text-sky-300 border-sky-400/30',
-    DRAFT: 'bg-white/[0.06] text-[#9EA6B5] border-white/15',
-    FAILED: 'bg-[#F98383]/12 text-[#F98383] border-[#F98383]/30',
-    SKIPPED: 'bg-white/[0.04] text-[#9EA6B5] border-white/10',
+    DELIVERED: 'text-[#34D399] bg-[#34D399]/10 border-[#34D399]/25',
+    PENDING: 'text-[#FAFAFA] bg-white/[0.08] border-white/15',
+    SENDING: 'text-[#FAFAFA] bg-white/[0.12] border-white/20',
+    DRAFT: 'text-[#A1A1AA] bg-white/[0.04] border-white/10',
+    FAILED: 'text-[#F87171] bg-[#F87171]/10 border-[#F87171]/25',
+    SKIPPED: 'text-[#A1A1AA] bg-transparent border-white/10',
   };
 
   return (
     <span
-      className={`inline-flex items-center rounded border px-2 py-0.5 font-mono text-[11px] font-medium ${styles[status]}`}
+      className={`inline-flex items-center rounded border px-1.5 py-0.5 font-mono text-[10px] font-medium ${styles[status]}`}
     >
       {status}
     </span>
@@ -65,8 +65,8 @@ export function OverviewTab({
 
   if (!overview) {
     return (
-      <div className="deck-surface px-6 py-16 text-center text-sm text-[#9EA6B5]">
-        {loading ? 'Memuat status switchboard...' : 'Belum ada data sistem.'}
+      <div className="py-20 text-center text-sm text-[#A1A1AA]">
+        {loading ? 'Memuat...' : 'Belum ada data.'}
       </div>
     );
   }
@@ -74,7 +74,6 @@ export function OverviewTab({
   const wa = overview.whatsapp;
   const isConnected = wa.status === 'CONNECTED';
   const xConfigured = overview.xAuth.configured;
-
   const sourceMap = new Map(sources.map((s) => [s.id, s]));
   const destMap = new Map(destinations.map((d) => [d.id, d]));
 
@@ -83,7 +82,7 @@ export function OverviewTab({
     setBusyAction(true);
     try {
       await api.switchWhatsAppDriver(driver);
-      onNotify(`Driver WhatsApp dialihkan ke ${driver.toUpperCase()}.`);
+      onNotify(`Driver WhatsApp diganti ke ${driver.toUpperCase()}.`);
       onRefresh();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
@@ -94,13 +93,13 @@ export function OverviewTab({
 
   async function handleDisconnect(wipeAuth: boolean) {
     const promptText = wipeAuth
-      ? 'Hapus sesi WhatsApp dan scan QR ulang? Setelah tersambung kembali, nama perangkat di HP otomatis tersimpan sebagai "Relayhub mocasus".'
+      ? 'Hapus sesi WhatsApp dan scan QR ulang? Setelah tersambung kembali, nama perangkat di HP menjadi "Relayhub mocasus".'
       : 'Putuskan sementara koneksi WhatsApp?';
     if (!window.confirm(promptText)) return;
     setBusyAction(true);
     try {
       await api.disconnectWhatsApp(wipeAuth);
-      onNotify(wipeAuth ? 'Sesi dihapus. Silakan scan QR untuk menautkan ulang.' : 'Koneksi WhatsApp diputus.');
+      onNotify(wipeAuth ? 'Sesi dihapus. Silakan scan QR ulang.' : 'WhatsApp diputus.');
       onRefresh();
       if (wipeAuth) onOpenQr();
     } catch (err) {
@@ -111,249 +110,215 @@ export function OverviewTab({
   }
 
   return (
-    <div className="space-y-8">
-      {/* Masthead */}
-      <div className="flex flex-col gap-4 border-b border-white/[0.09] pb-5 sm:flex-row sm:items-end sm:justify-between">
+    <div className="space-y-10">
+      {/* Clean Page Header */}
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h2 className="font-display text-2xl font-bold tracking-[-0.03em] text-[#F1F3F5] sm:text-3xl">
-            Broadcast Switchboard
-          </h2>
-          <p className="mt-1 text-sm text-[#9EA6B5]">
-            Pantau alur konten X & RSS menuju Saluran WhatsApp, Telegram, dan Discord secara langsung.
+          <h1 className="text-2xl font-semibold tracking-[-0.03em] text-[#FAFAFA]">
+            Overview
+          </h1>
+          <p className="mt-1 text-sm text-[#A1A1AA]">
+            Auto-post dari X & RSS ke Saluran WhatsApp, Telegram, dan Discord.
           </p>
         </div>
 
-        <button type="button" onClick={onRefresh} className="btn-secondary self-start sm:self-auto">
-          <RefreshCw className={`h-4 w-4 ${loading ? 'spin-safe' : ''}`} />
-          Segarkan
-        </button>
+        <div className="flex items-center gap-2">
+          <button type="button" onClick={onRefresh} className="btn-secondary">
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'spin-safe' : ''}`} />
+            Segarkan
+          </button>
+          <button type="button" onClick={() => onNavigate('routes')} className="btn-primary">
+            <Plus className="h-3.5 w-3.5" />
+            Buat Route
+          </button>
+        </div>
       </div>
 
-      {/* Primary Focal Anchor: Asymmetric 7fr / 5fr Live Signal Patchbay + Transport Deck */}
-      <div className="grid gap-6 lg:grid-cols-12">
-        {/* Left (7 cols): Live Signal Patchbay */}
-        <section className="deck-surface flex flex-col justify-between p-5 lg:col-span-7">
-          <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] pb-3.5">
-            <div>
-              <h3 className="text-base font-semibold text-[#F1F3F5]">Jalur Siaran Aktif</h3>
-              <p className="text-xs text-[#9EA6B5]">
-                Ringkasan sumber, saluran tujuan, dan aturan routing yang terhubung.
+      {/* Open-Canvas KPI Metrics (Zero Boxes — Pure Typography + Hairlines) */}
+      <section aria-label="Metrik pengiriman" className="grid grid-cols-2 border-y border-white/[0.08] sm:grid-cols-4 sm:divide-x sm:divide-white/[0.08]">
+        <button
+          type="button"
+          onClick={() => onNavigate('queue')}
+          className="px-0 py-5 text-left transition-colors hover:bg-white/[0.02] sm:px-5 sm:first:pl-0"
+        >
+          <span className="block text-xs text-[#A1A1AA]">Terkirim 24 jam</span>
+          <span className="mt-2 block font-mono text-3xl font-semibold tracking-tight tabular-nums text-[#FAFAFA]">
+            {overview.counts.delivered24h}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('sources')}
+          className="px-4 py-5 text-left transition-colors hover:bg-white/[0.02] sm:px-5"
+        >
+          <span className="block text-xs text-[#A1A1AA]">Sources aktif</span>
+          <span className="mt-2 block font-mono text-3xl font-semibold tracking-tight tabular-nums text-[#FAFAFA]">
+            {overview.counts.activeSources}
+            <span className="text-base font-normal text-[#A1A1AA]">/{overview.counts.sources}</span>
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('routes')}
+          className="border-t border-white/[0.08] px-0 py-5 text-left transition-colors hover:bg-white/[0.02] sm:border-t-0 sm:px-5"
+        >
+          <span className="block text-xs text-[#A1A1AA]">Routes aktif</span>
+          <span className="mt-2 block font-mono text-3xl font-semibold tracking-tight tabular-nums text-[#FAFAFA]">
+            {overview.counts.routes}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('queue')}
+          className="border-t border-white/[0.08] px-4 py-5 text-left transition-colors hover:bg-white/[0.02] sm:border-t-0 sm:px-5"
+        >
+          <span className="block text-xs text-[#A1A1AA]">Antrean / Gagal</span>
+          <span className="mt-2 block font-mono text-3xl font-semibold tracking-tight tabular-nums text-[#FAFAFA]">
+            {overview.counts.pending + overview.counts.drafts}
+            <span className="mx-1.5 text-base font-normal text-[#A1A1AA]">/</span>
+            <span className={overview.counts.failed > 0 ? 'text-[#F87171]' : 'text-[#A1A1AA]'}>
+              {overview.counts.failed}
+            </span>
+          </span>
+        </button>
+      </section>
+
+      {/* Unified Single-Layer Pipeline Bar (No Nested Cards) */}
+      <section>
+        <div className="mb-3 flex items-center justify-between">
+          <h2 className="text-sm font-medium text-[#FAFAFA]">Alur Relay</h2>
+          <span className="font-mono text-xs text-[#A1A1AA]">Sources → Routes → Destinations</span>
+        </div>
+
+        <div className="grid divide-y divide-white/[0.08] overflow-hidden rounded-lg border border-white/[0.08] bg-[#0F0F12] sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+          {/* Column 1: Sources */}
+          <div className="flex flex-col p-4">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-[#A1A1AA]">
+                Sources ({sources.length})
+              </span>
+              <button
+                type="button"
+                onClick={() => onNavigate('sources')}
+                className="inline-flex items-center gap-1 text-xs text-[#FAFAFA] hover:underline"
+              >
+                Kelola
+                <ArrowUpRight className="h-3 w-3 text-[#A1A1AA]" />
+              </button>
+            </div>
+            {sources.length === 0 ? (
+              <p className="mt-4 text-xs text-[#A1A1AA]">Belum ada akun X atau RSS.</p>
+            ) : (
+              <ul className="mt-3 divide-y divide-white/[0.06]">
+                {sources.slice(0, 4).map((s) => (
+                  <li key={s.id} className="flex items-center justify-between gap-2 py-2 text-xs">
+                    <span className="truncate font-medium text-[#FAFAFA]">{s.name}</span>
+                    <span
+                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                        s.lastError ? 'bg-[#F87171]' : s.enabled ? 'bg-[#34D399]' : 'bg-[#A1A1AA]'
+                      }`}
+                    />
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          {/* Column 2: Routes */}
+          <div className="flex flex-col p-4">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-[#A1A1AA]">
+                Routes ({routes.length})
+              </span>
+              <button
+                type="button"
+                onClick={() => onNavigate('routes')}
+                className="inline-flex items-center gap-1 text-xs text-[#FAFAFA] hover:underline"
+              >
+                Kelola
+                <ArrowUpRight className="h-3 w-3 text-[#A1A1AA]" />
+              </button>
+            </div>
+            {routes.length === 0 ? (
+              <p className="mt-4 text-xs text-[#A1A1AA]">Belum ada jalur terhubung.</p>
+            ) : (
+              <ul className="mt-3 divide-y divide-white/[0.06]">
+                {routes.slice(0, 4).map((r) => (
+                  <li key={r.id} className="truncate py-2 font-mono text-[11px] text-[#FAFAFA]">
+                    {sourceMap.get(r.sourceId)?.name ?? 'Source'} → {destMap.get(r.destinationId)?.name ?? 'Dest'}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          {/* Column 3: Destinations */}
+          <div className="flex flex-col p-4">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-[#A1A1AA]">
+                Destinations ({destinations.length})
+              </span>
+              <button
+                type="button"
+                onClick={() => onNavigate('destinations')}
+                className="inline-flex items-center gap-1 text-xs text-[#FAFAFA] hover:underline"
+              >
+                Kelola
+                <ArrowUpRight className="h-3 w-3 text-[#A1A1AA]" />
+              </button>
+            </div>
+            {destinations.length === 0 ? (
+              <p className="mt-4 text-xs text-[#A1A1AA]">Belum ada Saluran WA tujuan.</p>
+            ) : (
+              <ul className="mt-3 divide-y divide-white/[0.06]">
+                {destinations.slice(0, 4).map((d) => (
+                  <li key={d.id} className="flex items-center justify-between gap-2 py-2 text-xs">
+                    <span className="truncate font-medium text-[#FAFAFA]">{d.name}</span>
+                    <span className="shrink-0 font-mono text-[10px] text-[#A1A1AA]">
+                      {d.type === 'whatsapp-channel' ? 'WA' : d.type === 'telegram' ? 'TG' : 'DC'}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* Single Clean Connections List (WhatsApp + X in 2 flat rows) */}
+      <section>
+        <h2 className="mb-3 text-sm font-medium text-[#FAFAFA]">Koneksi</h2>
+        <div className="divide-y divide-white/[0.08] overflow-hidden rounded-lg border border-white/[0.08] bg-[#0F0F12]">
+          {/* Row 1: WhatsApp */}
+          <div className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    isConnected ? 'bg-[#34D399]' : wa.status === 'ERROR' ? 'bg-[#F87171]' : 'bg-[#A1A1AA]'
+                  }`}
+                />
+                <span className="text-sm font-medium text-[#FAFAFA]">WhatsApp</span>
+                <span className="font-mono text-xs text-[#A1A1AA]">
+                  {isConnected && wa.phone ? `+${wa.phone}` : wa.status}
+                </span>
+              </div>
+              <p className="mt-0.5 text-xs text-[#A1A1AA]">
+                {wa.detail || 'Siap mengirim ke Saluran WA.'}
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => onNavigate('routes')}
-              className="btn-secondary !min-h-8 !px-3 !text-xs"
-            >
-              Atur Routes
-            </button>
-          </div>
 
-          {/* 3-Column Patchbay Matrix */}
-          <div className="my-4 grid gap-3 sm:grid-cols-3">
-            {/* Sources Slot */}
-            <div className="rounded-lg border border-white/[0.07] bg-[#0E1116] p-3.5">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-[#9EA6B5]">Sources</span>
-                <span className="font-mono text-xs tabular-nums text-[#F1F3F5]">{sources.length}</span>
-              </div>
-              {sources.length === 0 ? (
-                <button
-                  type="button"
-                  onClick={() => onNavigate('sources')}
-                  className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-md border border-dashed border-white/15 py-2.5 text-xs font-medium text-[#E5A93C] hover:border-[#E5A93C]/50 hover:bg-[#E5A93C]/5"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  Tambah Source
-                </button>
-              ) : (
-                <ul className="mt-2.5 space-y-1.5">
-                  {sources.slice(0, 3).map((s) => (
-                    <li
-                      key={s.id}
-                      className="flex items-center justify-between gap-2 rounded bg-[#161B23] px-2.5 py-1.5 text-xs"
-                    >
-                      <span className="truncate font-medium text-[#F1F3F5]">{s.name}</span>
-                      <span
-                        className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                          s.lastError ? 'bg-[#F98383]' : s.enabled ? 'bg-[#34D399]' : 'bg-[#9EA6B5]'
-                        }`}
-                      />
-                    </li>
-                  ))}
-                  {sources.length > 3 && (
-                    <li className="px-1 font-mono text-[11px] text-[#9EA6B5]">
-                      +{sources.length - 3} lainnya
-                    </li>
-                  )}
-                </ul>
-              )}
-            </div>
-
-            {/* Routes Slot */}
-            <div className="rounded-lg border border-white/[0.07] bg-[#0E1116] p-3.5">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-[#9EA6B5]">Routes</span>
-                <span className="font-mono text-xs tabular-nums text-[#F1F3F5]">{routes.length}</span>
-              </div>
-              {routes.length === 0 ? (
-                <button
-                  type="button"
-                  onClick={() => onNavigate('routes')}
-                  className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-md border border-dashed border-white/15 py-2.5 text-xs font-medium text-[#E5A93C] hover:border-[#E5A93C]/50 hover:bg-[#E5A93C]/5"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  Sambungkan
-                </button>
-              ) : (
-                <ul className="mt-2.5 space-y-1.5">
-                  {routes.slice(0, 3).map((r) => (
-                    <li
-                      key={r.id}
-                      className="truncate rounded bg-[#161B23] px-2.5 py-1.5 font-mono text-[11px] text-[#F1F3F5]"
-                      title={`${sourceMap.get(r.sourceId)?.name ?? 'Source'} -> ${destMap.get(r.destinationId)?.name ?? 'Dest'}`}
-                    >
-                      {sourceMap.get(r.sourceId)?.name ?? 'Src'} → {destMap.get(r.destinationId)?.name ?? 'Dst'}
-                    </li>
-                  ))}
-                  {routes.length > 3 && (
-                    <li className="px-1 font-mono text-[11px] text-[#9EA6B5]">
-                      +{routes.length - 3} lainnya
-                    </li>
-                  )}
-                </ul>
-              )}
-            </div>
-
-            {/* Destinations Slot */}
-            <div className="rounded-lg border border-white/[0.07] bg-[#0E1116] p-3.5">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-[#9EA6B5]">Destinations</span>
-                <span className="font-mono text-xs tabular-nums text-[#F1F3F5]">{destinations.length}</span>
-              </div>
-              {destinations.length === 0 ? (
-                <button
-                  type="button"
-                  onClick={() => onNavigate('destinations')}
-                  className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-md border border-dashed border-white/15 py-2.5 text-xs font-medium text-[#E5A93C] hover:border-[#E5A93C]/50 hover:bg-[#E5A93C]/5"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  Pilih Saluran
-                </button>
-              ) : (
-                <ul className="mt-2.5 space-y-1.5">
-                  {destinations.slice(0, 3).map((d) => (
-                    <li
-                      key={d.id}
-                      className="flex items-center justify-between gap-2 rounded bg-[#161B23] px-2.5 py-1.5 text-xs"
-                    >
-                      <span className="truncate font-medium text-[#F1F3F5]">{d.name}</span>
-                      <span className="shrink-0 font-mono text-[10px] text-[#9EA6B5]">
-                        {d.type === 'whatsapp-channel' ? 'WA' : d.type === 'telegram' ? 'TG' : 'DC'}
-                      </span>
-                    </li>
-                  ))}
-                  {destinations.length > 3 && (
-                    <li className="px-1 font-mono text-[11px] text-[#9EA6B5]">
-                      +{destinations.length - 3} lainnya
-                    </li>
-                  )}
-                </ul>
-              )}
-            </div>
-          </div>
-
-          {/* Integrated Hairline Telemetry Strip */}
-          <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-white/[0.08] bg-white/[0.08] sm:grid-cols-4">
-            <button
-              type="button"
-              onClick={() => onNavigate('queue')}
-              className="bg-[#12161D] px-3.5 py-3 text-left transition-colors hover:bg-[#191F29]"
-            >
-              <span className="block text-[11px] text-[#9EA6B5]">Terkirim 24 jam</span>
-              <span className="mt-1 block font-mono text-xl font-semibold tabular-nums text-[#34D399]">
-                {overview.counts.delivered24h}
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('sources')}
-              className="bg-[#12161D] px-3.5 py-3 text-left transition-colors hover:bg-[#191F29]"
-            >
-              <span className="block text-[11px] text-[#9EA6B5]">Sumber aktif</span>
-              <span className="mt-1 block font-mono text-xl font-semibold tabular-nums text-[#F1F3F5]">
-                {overview.counts.activeSources}
-                <span className="text-xs font-normal text-[#9EA6B5]">/{overview.counts.sources}</span>
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('queue')}
-              className="bg-[#12161D] px-3.5 py-3 text-left transition-colors hover:bg-[#191F29]"
-            >
-              <span className="block text-[11px] text-[#9EA6B5]">Antrean / Draft</span>
-              <span className="mt-1 block font-mono text-xl font-semibold tabular-nums text-[#E5A93C]">
-                {overview.counts.pending + overview.counts.drafts}
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('queue')}
-              className="bg-[#12161D] px-3.5 py-3 text-left transition-colors hover:bg-[#191F29]"
-            >
-              <span className="block text-[11px] text-[#9EA6B5]">Gagal kirim</span>
-              <span
-                className={`mt-1 block font-mono text-xl font-semibold tabular-nums ${
-                  overview.counts.failed > 0 ? 'text-[#F98383]' : 'text-[#9EA6B5]'
-                }`}
-              >
-                {overview.counts.failed}
-              </span>
-            </button>
-          </div>
-        </section>
-
-        {/* Right (5 cols): Dual Transport Control Deck (WhatsApp + X) */}
-        <section className="flex flex-col gap-4 lg:col-span-5">
-          {/* WhatsApp Transport Module */}
-          <div className="deck-surface p-5">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <div className="flex items-center gap-2">
-                  <span
-                    className={`h-2 w-2 rounded-full ${
-                      isConnected ? 'bg-[#34D399]' : wa.status === 'ERROR' ? 'bg-[#F98383]' : 'bg-[#E5A93C]'
-                    }`}
-                    aria-hidden="true"
-                  />
-                  <h3 className="text-base font-semibold text-[#F1F3F5]">WhatsApp Transport</h3>
-                </div>
-                <p className="mt-1 text-xs text-[#9EA6B5]">
-                  Nama perangkat: <span className="font-mono text-[#F1F3F5]">Relayhub mocasus</span>
-                </p>
-              </div>
-              <span className="rounded border border-white/10 bg-[#0E1116] px-2 py-0.5 font-mono text-[11px] text-[#9EA6B5]">
-                {wa.status}
-              </span>
-            </div>
-
-            <div className="mt-3.5 rounded-lg border border-white/[0.07] bg-[#0E1116] px-3.5 py-2.5 text-xs text-[#9EA6B5]">
-              {wa.phone ? (
-                <p>
-                  Nomor aktif <span className="font-mono font-medium text-[#F1F3F5]">+{wa.phone}</span>
-                </p>
-              ) : null}
-              <p className={wa.phone ? 'mt-0.5' : ''}>{wa.detail || 'Siap menerima perintah kirim.'}</p>
-            </div>
-
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <div className="segmented-track" role="group" aria-label="Pilih driver WhatsApp">
                 <button
                   type="button"
                   disabled={busyAction}
                   data-active={wa.driver === 'baileys'}
                   onClick={() => void handleSwitchDriver('baileys')}
-                  className="segmented-item !text-xs"
+                  className="segmented-item !min-h-7 !px-2.5 !text-xs"
                 >
                   Baileys
                 </button>
@@ -362,130 +327,114 @@ export function OverviewTab({
                   disabled={busyAction}
                   data-active={wa.driver === 'waha'}
                   onClick={() => void handleSwitchDriver('waha')}
-                  className="segmented-item !text-xs"
+                  className="segmented-item !min-h-7 !px-2.5 !text-xs"
                 >
                   WAHA
                 </button>
               </div>
 
-              <div className="flex items-center gap-2">
-                {!isConnected ? (
-                  <button type="button" onClick={onOpenQr} className="btn-primary !min-h-9 !text-xs">
-                    <QrCode className="h-3.5 w-3.5" />
-                    Scan QR
+              {!isConnected ? (
+                <button type="button" onClick={onOpenQr} className="btn-primary !min-h-8 !px-3 !text-xs">
+                  <QrCode className="h-3.5 w-3.5" />
+                  Scan QR
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    disabled={busyAction}
+                    onClick={() => void handleDisconnect(true)}
+                    className="btn-secondary !min-h-8 !px-3 !text-xs"
+                  >
+                    Tautkan Ulang
                   </button>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      disabled={busyAction}
-                      onClick={() => void handleDisconnect(true)}
-                      className="btn-secondary !min-h-9 !px-3 !text-xs"
-                    >
-                      Tautkan Ulang
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busyAction}
-                      onClick={() => void handleDisconnect(false)}
-                      className="btn-danger !min-h-9 !px-2.5"
-                      aria-label="Putuskan WhatsApp"
-                      title="Putuskan koneksi"
-                    >
-                      <LogOut className="h-3.5 w-3.5" />
-                    </button>
-                  </>
-                )}
-              </div>
+                  <button
+                    type="button"
+                    disabled={busyAction}
+                    onClick={() => void handleDisconnect(false)}
+                    className="btn-danger !min-h-8 !px-2.5"
+                    aria-label="Putuskan WhatsApp"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                  </button>
+                </>
+              )}
             </div>
           </div>
 
-          {/* X Cookie Module */}
-          <div className="deck-surface flex-1 p-5">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <div className="flex items-center gap-2">
-                  <span
-                    className={`h-2 w-2 rounded-full ${xConfigured ? 'bg-[#34D399]' : 'bg-[#E5A93C]'}`}
-                    aria-hidden="true"
-                  />
-                  <h3 className="text-base font-semibold text-[#F1F3F5]">Koneksi X (Twitter)</h3>
-                </div>
-                <p className="mt-1 text-xs leading-relaxed text-[#9EA6B5]">
-                  {xConfigured
-                    ? 'Sesi cookie aktif. Pengambilan timeline, foto, dan video MP4 berjalan stabil.'
-                    : 'Sedang memakai Guest Mode (sering dibatasi X). Tempel cookie 1x di Settings agar stabil.'}
-                </p>
+          {/* Row 2: X Session */}
+          <div className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    xConfigured ? 'bg-[#34D399]' : 'bg-[#A1A1AA]'
+                  }`}
+                />
+                <span className="text-sm font-medium text-[#FAFAFA]">X (Twitter)</span>
+                <span className="font-mono text-xs text-[#A1A1AA]">
+                  {xConfigured ? 'Cookie aktif' : 'Guest Mode'}
+                </span>
               </div>
-              <span
-                className={`shrink-0 rounded border px-2 py-0.5 font-mono text-[11px] ${
-                  xConfigured
-                    ? 'border-[#34D399]/30 bg-[#34D399]/10 text-[#34D399]'
-                    : 'border-[#E5A93C]/30 bg-[#E5A93C]/10 text-[#E5A93C]'
-                }`}
-              >
-                {xConfigured ? 'Cookie' : 'Guest'}
-              </span>
+              <p className="mt-0.5 text-xs text-[#A1A1AA]">
+                {xConfigured
+                  ? 'Timeline, foto, dan video MP4 diambil memakai sesi cookie.'
+                  : 'Guest Mode sering dibatasi X. Tempel cookie 1 langkah di Settings agar stabil.'}
+              </p>
             </div>
 
-            <div className="mt-4">
-              <button
-                type="button"
-                onClick={() => onNavigate('settings')}
-                className={`w-full !min-h-9 !text-xs ${xConfigured ? 'btn-secondary' : 'btn-primary'}`}
-              >
-                <KeyRound className="h-3.5 w-3.5" />
-                {xConfigured ? 'Kelola & Tes Cookie X' : 'Pasang Cookie X (1x Paste)'}
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('settings')}
+              className={`shrink-0 !min-h-8 !px-3 !text-xs ${xConfigured ? 'btn-secondary' : 'btn-primary'}`}
+            >
+              {xConfigured ? 'Kelola Cookie' : 'Pasang Cookie X'}
+            </button>
           </div>
-        </section>
-      </div>
+        </div>
+      </section>
 
-      {/* Live Dispatch Log */}
+      {/* Borderless Recent Activity Stream */}
       <section>
         <div className="mb-3 flex items-center justify-between">
-          <h3 className="text-base font-semibold text-[#F1F3F5]">Riwayat Pengiriman Terbaru</h3>
+          <h2 className="text-sm font-medium text-[#FAFAFA]">Aktivitas Terbaru</h2>
           <button
             type="button"
             onClick={() => onNavigate('queue')}
-            className="text-xs font-medium text-[#9EA6B5] underline underline-offset-4 hover:text-[#F1F3F5]"
+            className="text-xs text-[#A1A1AA] underline underline-offset-4 hover:text-[#FAFAFA]"
           >
-            Buka semua antrean
+            Semua antrean
           </button>
         </div>
 
         {overview.recentDeliveries.length === 0 ? (
-          <div className="rounded-lg border border-dashed border-white/15 bg-[#12161D] px-6 py-10 text-center">
-            <p className="text-sm font-medium text-[#F1F3F5]">Belum ada siaran terkirim</p>
-            <p className="mx-auto mt-1 max-w-md text-xs text-[#9EA6B5]">
-              Setelah Source, Destination, dan Route aktif, kamu bisa coba tombol "Kirim Terbaru" di halaman Sources untuk mengetes pengiriman langsung.
-            </p>
+          <div className="border-t border-white/[0.08] py-10 text-center">
+            <p className="text-sm text-[#A1A1AA]">Belum ada postingan terkirim.</p>
           </div>
         ) : (
-          <div className="deck-surface divide-y divide-white/[0.07] overflow-hidden">
+          <div className="divide-y divide-white/[0.07] border-t border-white/[0.08]">
             {overview.recentDeliveries.map((d) => (
               <div
                 key={d.id}
-                className="flex flex-col gap-2 px-4 py-3.5 transition-colors hover:bg-white/[0.02] sm:flex-row sm:items-start sm:justify-between"
+                className="flex flex-col gap-2 py-3.5 transition-colors hover:bg-white/[0.02] sm:flex-row sm:items-start sm:justify-between"
               >
                 <div className="min-w-0 flex-1 space-y-1">
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-[#9EA6B5]">
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-[#A1A1AA]">
                     <StatusBadge status={d.status} />
-                    <span className="font-medium text-[#F1F3F5]">{d.sourceName || 'Source'}</span>
+                    <span className="font-medium text-[#FAFAFA]">{d.sourceName || 'Source'}</span>
                     <span aria-hidden="true">→</span>
-                    <span className="font-medium text-[#F1F3F5]">{d.destinationName || 'Destination'}</span>
+                    <span className="font-medium text-[#FAFAFA]">{d.destinationName || 'Destination'}</span>
                     {d.item && d.item.media.length > 0 && (
-                      <span className="rounded bg-white/[0.07] px-1.5 py-0.5 font-mono text-[11px] text-[#9EA6B5]">
-                        {d.item.media.length} media
+                      <span className="font-mono text-[11px] text-[#A1A1AA]">
+                        ({d.item.media.length} media)
                       </span>
                     )}
                   </div>
-                  <p className="line-clamp-2 text-sm text-[#F1F3F5]">
+                  <p className="line-clamp-2 text-sm text-[#FAFAFA]">
                     {d.renderedText || d.item?.text || '(tanpa teks)'}
                   </p>
                   {d.lastError && (
-                    <p className="flex items-center gap-1.5 text-xs text-[#F98383]">
+                    <p className="flex items-center gap-1.5 text-xs text-[#F87171]">
                       <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                       {d.lastError}
                     </p>
@@ -493,7 +442,7 @@ export function OverviewTab({
                 </div>
 
                 <div
-                  className="flex shrink-0 items-center gap-1.5 font-mono text-xs tabular-nums text-[#9EA6B5]"
+                  className="flex shrink-0 items-center gap-1.5 font-mono text-xs tabular-nums text-[#A1A1AA]"
                   title={formatTime(d.updatedAt)}
                 >
                   {d.status === 'DELIVERED' ? (

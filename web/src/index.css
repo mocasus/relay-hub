@@ -1,26 +1,23 @@
 @import "tailwindcss";
 
 @theme {
-  --font-display: "Space Grotesk", system-ui, -apple-system, sans-serif;
-  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --font-sans: "Geist", system-ui, -apple-system, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, monospace;
 }
 
 :root {
-  --bg-canvas: #0E1116;
-  --bg-rail: #12161D;
-  --bg-surface: #161B23;
-  --bg-elevated: #1D232E;
-  --bg-recessed: #0B0D12;
-  --border-hairline: rgba(241, 243, 245, 0.09);
-  --border-strong: rgba(241, 243, 245, 0.18);
-  --fg-primary: #F1F3F5;
-  --fg-secondary: #9EA6B5;
-  --accent: #E5A93C;
-  --accent-deep: #C98E24;
-  --accent-fg: #0E1116;
+  --bg-canvas: #09090B;
+  --bg-surface: #0F0F12;
+  --bg-elevated: #18181B;
+  --bg-hover: rgba(255, 255, 255, 0.04);
+  --border-hairline: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --fg-primary: #FAFAFA;
+  --fg-secondary: #A1A1AA;
+  --accent: #FAFAFA;
+  --accent-fg: #09090B;
   --signal-live: #34D399;
-  --signal-err: #F98383;
+  --signal-err: #F87171;
 }
 
 html,
@@ -34,9 +31,8 @@ body {
 
 h1,
 h2,
-h3,
-.font-display {
-  font-family: var(--font-display);
+h3 {
+  letter-spacing: -0.025em;
   text-wrap: balance;
 }
 
@@ -53,34 +49,34 @@ textarea {
 }
 
 :focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--fg-primary);
   outline-offset: 2px;
 }
 
-/* Machined brass primary control */
+/* Monochrome crisp white primary CTA (Vercel / Linear tactile depth) */
 .btn-primary {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 0.45rem;
-  min-height: 38px;
-  padding: 0.45rem 1rem;
-  border-radius: 0.5rem;
-  background: linear-gradient(180deg, #F0BA52 0%, #DA9C2E 100%);
-  border: 1px solid #B8801C;
+  min-height: 36px;
+  padding: 0.45rem 0.95rem;
+  border-radius: 0.4375rem;
+  background: linear-gradient(180deg, #FFFFFF 0%, #E8E8EC 100%);
+  border: 1px solid rgba(255, 255, 255, 0.9);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.36),
+    inset 0 1px 0 #FFFFFF,
     0 1px 2px rgba(0, 0, 0, 0.45);
   color: var(--accent-fg);
-  font-size: 0.875rem;
+  font-size: 0.8125rem;
   font-weight: 600;
   letter-spacing: -0.01em;
   cursor: pointer;
-  transition: filter 140ms cubic-bezier(0.22, 1, 0.36, 1), transform 110ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: filter 130ms cubic-bezier(0.22, 1, 0.36, 1), transform 100ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .btn-primary:hover:not(:disabled) {
-  filter: brightness(1.06);
+  filter: brightness(0.95);
 }
 
 .btn-primary:active:not(:disabled) {
@@ -88,34 +84,32 @@ textarea {
 }
 
 .btn-primary:disabled {
-  opacity: 0.45;
+  opacity: 0.4;
   cursor: not-allowed;
 }
 
-/* Machined carbon secondary keycap */
+/* Sleek zinc translucent secondary keycap */
 .btn-secondary {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 0.45rem;
-  min-height: 38px;
-  padding: 0.45rem 0.9rem;
-  border-radius: 0.5rem;
-  background: linear-gradient(180deg, #212834 0%, #191F29 100%);
+  min-height: 36px;
+  padding: 0.45rem 0.85rem;
+  border-radius: 0.4375rem;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.065) 0%, rgba(255, 255, 255, 0.03) 100%);
   border: 1px solid var(--border-strong);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.06),
-    0 1px 2px rgba(0, 0, 0, 0.3);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
   color: var(--fg-primary);
-  font-size: 0.875rem;
+  font-size: 0.8125rem;
   font-weight: 500;
   cursor: pointer;
-  transition: border-color 140ms ease, background-color 140ms ease, transform 110ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: border-color 130ms ease, background-color 130ms ease, transform 100ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .btn-secondary:hover:not(:disabled) {
-  border-color: rgba(241, 243, 245, 0.3);
-  background: linear-gradient(180deg, #273040 0%, #1E2532 100%);
+  border-color: rgba(255, 255, 255, 0.26);
+  background: rgba(255, 255, 255, 0.09);
 }
 
 .btn-secondary:active:not(:disabled) {
@@ -123,8 +117,30 @@ textarea {
 }
 
 .btn-secondary:disabled {
-  opacity: 0.45;
+  opacity: 0.4;
   cursor: not-allowed;
+}
+
+.btn-ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  min-height: 34px;
+  padding: 0.35rem 0.7rem;
+  border-radius: 0.4375rem;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--fg-secondary);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 130ms ease, background-color 130ms ease;
+}
+
+.btn-ghost:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--fg-primary);
 }
 
 .btn-danger {
@@ -132,21 +148,21 @@ textarea {
   align-items: center;
   justify-content: center;
   gap: 0.4rem;
-  min-height: 38px;
-  padding: 0.45rem 0.85rem;
-  border-radius: 0.5rem;
-  background: rgba(249, 131, 131, 0.1);
-  border: 1px solid rgba(249, 131, 131, 0.28);
+  min-height: 36px;
+  padding: 0.45rem 0.8rem;
+  border-radius: 0.4375rem;
+  background: rgba(248, 113, 113, 0.08);
+  border: 1px solid rgba(248, 113, 113, 0.24);
   color: var(--signal-err);
-  font-size: 0.875rem;
+  font-size: 0.8125rem;
   font-weight: 500;
   cursor: pointer;
-  transition: border-color 140ms ease, background-color 140ms ease, transform 110ms ease;
+  transition: border-color 130ms ease, background-color 130ms ease, transform 100ms ease;
 }
 
 .btn-danger:hover:not(:disabled) {
-  border-color: rgba(249, 131, 131, 0.5);
-  background: rgba(249, 131, 131, 0.18);
+  border-color: rgba(248, 113, 113, 0.45);
+  background: rgba(248, 113, 113, 0.14);
 }
 
 .btn-danger:active:not(:disabled) {
@@ -154,51 +170,43 @@ textarea {
 }
 
 .btn-danger:disabled {
-  opacity: 0.45;
+  opacity: 0.4;
   cursor: not-allowed;
 }
 
 .field-input {
   width: 100%;
-  min-height: 40px;
-  padding: 0.55rem 0.8rem;
-  border-radius: 0.5rem;
-  background-color: var(--bg-recessed);
+  min-height: 38px;
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.4375rem;
+  background-color: #09090B;
   border: 1px solid var(--border-strong);
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.4);
   color: var(--fg-primary);
   font-size: 0.875rem;
-  transition: border-color 140ms ease, box-shadow 140ms ease;
+  transition: border-color 130ms ease, box-shadow 130ms ease;
 }
 
 .field-input::placeholder {
-  color: rgba(158, 166, 181, 0.55);
+  color: rgba(161, 161, 170, 0.55);
 }
 
 .field-input:hover {
-  border-color: rgba(241, 243, 245, 0.28);
+  border-color: rgba(255, 255, 255, 0.26);
 }
 
 .field-input:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px rgba(229, 169, 60, 0.18);
+  border-color: rgba(255, 255, 255, 0.55);
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.08);
   outline: none;
-}
-
-.deck-surface {
-  background-color: var(--bg-surface);
-  border: 1px solid var(--border-hairline);
-  border-radius: 0.625rem;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
 }
 
 .segmented-track {
   display: inline-flex;
   align-items: center;
-  gap: 0.25rem;
-  padding: 0.25rem;
+  gap: 0.2rem;
+  padding: 0.2rem;
   border-radius: 0.5rem;
-  background-color: var(--bg-recessed);
+  background-color: #0F0F12;
   border: 1px solid var(--border-hairline);
 }
 
@@ -206,14 +214,14 @@ textarea {
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
-  min-height: 32px;
-  padding: 0.3rem 0.75rem;
+  min-height: 30px;
+  padding: 0.25rem 0.7rem;
   border-radius: 0.375rem;
   font-size: 0.8125rem;
   font-weight: 500;
   color: var(--fg-secondary);
   cursor: pointer;
-  transition: background-color 140ms ease, color 140ms ease;
+  transition: background-color 130ms ease, color 130ms ease;
 }
 
 .segmented-item:hover {
@@ -221,9 +229,9 @@ textarea {
 }
 
 .segmented-item[data-active="true"] {
-  background-color: var(--bg-elevated);
+  background-color: #27272A;
   color: var(--fg-primary);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 1px 2px rgba(0, 0, 0, 0.35);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
 @keyframes spin-slow {

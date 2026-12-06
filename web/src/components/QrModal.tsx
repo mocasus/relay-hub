@@ -81,7 +81,7 @@ export function QrModal({ open, onClose, onConnected }: QrModalProps) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-labelledby="qr-modal-title"
@@ -89,20 +89,20 @@ export function QrModal({ open, onClose, onConnected }: QrModalProps) {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-md rounded-xl border border-white/15 bg-[#161B23] p-6 shadow-2xl">
-        <div className="flex items-start justify-between gap-4 border-b border-white/[0.09] pb-4">
+      <div className="w-full max-w-md rounded-xl border border-white/[0.12] bg-[#0F0F12] p-6 shadow-2xl">
+        <div className="flex items-start justify-between gap-4 border-b border-white/[0.08] pb-4">
           <div>
-            <h2 id="qr-modal-title" className="text-lg font-semibold text-[#F1F3F5]">
+            <h2 id="qr-modal-title" className="text-base font-semibold text-[#FAFAFA]">
               Tautkan WhatsApp
             </h2>
-            <p className="mt-1 text-xs text-[#9EA6B5]">
-              Buka WhatsApp di HP → Perangkat Tertaut → Tautkan Perangkat.
+            <p className="mt-1 text-xs text-[#A1A1AA]">
+              WhatsApp di HP → Perangkat Tertaut → Tautkan Perangkat.
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="btn-secondary !min-h-9 !px-2.5"
+            className="btn-ghost !min-h-8 !px-2"
             aria-label="Tutup dialog QR"
           >
             <X className="h-4 w-4" />
@@ -111,38 +111,37 @@ export function QrModal({ open, onClose, onConnected }: QrModalProps) {
 
         <div className="mt-5 flex flex-col items-center">
           {qrUrl ? (
-            <div className="rounded-xl bg-white p-3 shadow-lg">
+            <div className="rounded-xl bg-white p-3">
               <img
                 src={qrUrl}
                 alt="QR Code untuk menautkan WhatsApp"
                 width={248}
                 height={248}
-                className="h-[248px] w-[248px] rounded-md"
+                className="h-[248px] w-[248px] rounded"
               />
             </div>
           ) : (
-            <div className="flex h-64 w-64 flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-white/15 bg-[#0E1116] px-5 text-center">
+            <div className="flex h-64 w-64 flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-white/[0.14] bg-[#09090B] px-5 text-center">
               {loading ? (
-                <RefreshCw className="h-6 w-6 spin-safe text-[#E5A93C]" />
+                <RefreshCw className="h-5 w-5 spin-safe text-[#FAFAFA]" />
               ) : (
-                <QrCode className="h-8 w-8 text-[#9EA6B5]" />
+                <QrCode className="h-7 w-7 text-[#A1A1AA]" />
               )}
-              <p className="text-xs leading-relaxed text-[#9EA6B5]">
+              <p className="text-xs leading-relaxed text-[#A1A1AA]">
                 {status?.detail || 'Meminta QR Code dari WhatsApp...'}
               </p>
             </div>
           )}
 
           {error && (
-            <p className="mt-4 w-full rounded-lg border border-[#F98383]/30 bg-[#F98383]/10 px-3 py-2 text-xs text-[#F98383]">
+            <p className="mt-4 w-full rounded-lg border border-[#F87171]/30 bg-[#F87171]/10 px-3 py-2 text-xs text-[#F87171]">
               {error}
             </p>
           )}
 
-          <p className="mt-4 text-center text-xs leading-relaxed text-[#9EA6B5]">
+          <p className="mt-4 text-center text-xs leading-relaxed text-[#A1A1AA]">
             Tersimpan di HP sebagai{' '}
-            <strong className="font-mono text-[#F1F3F5]">Relayhub mocasus</strong>. Gunakan nomor yang menjadi{' '}
-            <strong className="text-[#F1F3F5]">Owner atau Admin</strong> Saluran WA tujuan.
+            <span className="font-mono text-[#FAFAFA]">Relayhub mocasus</span>.
           </p>
         </div>
       </div>

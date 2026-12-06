@@ -73,7 +73,7 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
         },
       });
       setDrawerOpen(false);
-      onNotify('Route auto-post berhasil dibuat dan aktif.');
+      onNotify('Route dibuat dan langsung aktif.');
       onReload();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
@@ -103,14 +103,12 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
   }
 
   return (
-    <div className="space-y-7">
-      <div className="flex flex-col gap-4 border-b border-white/[0.09] pb-5 sm:flex-row sm:items-end sm:justify-between">
+    <div className="space-y-8">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h2 className="font-display text-2xl font-bold tracking-[-0.03em] text-[#F1F3F5] sm:text-3xl">
-            Routes
-          </h2>
-          <p className="mt-1 text-sm text-[#9EA6B5]">
-            Hubungkan sumber ke saluran tujuan lengkap dengan template pesan dan filter konten.
+          <h1 className="text-2xl font-semibold tracking-[-0.03em] text-[#FAFAFA]">Routes</h1>
+          <p className="mt-1 text-sm text-[#A1A1AA]">
+            Aturan pemetaan dari Source ke Destination lengkap dengan template & filter.
           </p>
         </div>
 
@@ -119,101 +117,88 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
           onClick={openCreateDrawer}
           className="btn-primary self-start sm:self-auto"
         >
-          <Plus className="h-4 w-4" />
+          <Plus className="h-3.5 w-3.5" />
           Buat Route
         </button>
       </div>
 
-      <section>
-        <div className="mb-3 flex items-center justify-between">
-          <h3 className="text-sm font-semibold text-[#F1F3F5]">Aturan Routing ({routes.length})</h3>
+      {routes.length === 0 ? (
+        <div className="border-t border-white/[0.08] py-14 text-center">
+          <p className="text-sm text-[#FAFAFA]">Belum ada route</p>
+          <p className="mt-1 text-xs text-[#A1A1AA]">
+            Pastikan minimal 1 Source dan 1 Destination sudah ditambahkan, lalu klik "Buat Route".
+          </p>
         </div>
-
-        {routes.length === 0 ? (
-          <div className="rounded-lg border border-dashed border-white/15 bg-[#12161D] px-6 py-12 text-center">
-            <p className="text-sm font-medium text-[#F1F3F5]">Belum ada aturan auto-post</p>
-            <p className="mx-auto mt-1 max-w-md text-xs text-[#9EA6B5]">
-              Pastikan kamu sudah punya minimal 1 Source dan 1 Destination, lalu klik "Buat Route" untuk menyambungkannya.
-            </p>
-          </div>
-        ) : (
-          <div className="deck-surface divide-y divide-white/[0.07] overflow-hidden">
-            {routes.map((r) => {
-              const src = sourceMap.get(r.sourceId);
-              const dst = destMap.get(r.destinationId);
-              return (
-                <div
-                  key={r.id}
-                  className="flex flex-col gap-3 px-4 py-4 transition-colors hover:bg-white/[0.02] sm:flex-row sm:items-center sm:justify-between"
-                >
-                  <div className="min-w-0 space-y-1.5">
-                    <div className="flex flex-wrap items-center gap-2 text-sm font-semibold text-[#F1F3F5]">
-                      <span className="rounded border border-white/10 bg-[#0E1116] px-2 py-0.5 text-xs">
-                        {src?.name || r.sourceId}
-                      </span>
-                      <ArrowRight className="h-4 w-4 shrink-0 text-[#9EA6B5]" />
-                      <span className="rounded border border-white/10 bg-[#0E1116] px-2 py-0.5 text-xs">
-                        {dst?.name || r.destinationId}
-                      </span>
-                      <span
-                        className={`rounded px-2 py-0.5 text-[11px] font-medium ${
-                          r.enabled
-                            ? r.autoPublish
-                              ? 'bg-[#34D399]/12 text-[#34D399]'
-                              : 'bg-[#E5A93C]/15 text-[#E5A93C]'
-                            : 'bg-white/[0.07] text-[#9EA6B5]'
-                        }`}
-                      >
-                        {r.enabled ? (r.autoPublish ? 'Auto-Publish' : 'Draft Review') : 'Nonaktif'}
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap gap-2 font-mono text-[11px] text-[#9EA6B5]">
-                      <span>{r.filters.skipReplies ? 'Skip Reply' : 'Incl Reply'}</span>
-                      <span>{r.filters.skipReposts ? 'Skip RT' : 'Incl RT'}</span>
-                      {r.filters.mediaOnly && <span>Media Only</span>}
-                      {r.filters.includeKeywords.length > 0 && (
-                        <span className="text-[#34D399]">Wajib: {r.filters.includeKeywords.join(', ')}</span>
-                      )}
-                      {r.filters.excludeKeywords.length > 0 && (
-                        <span className="text-[#F98383]">Blokir: {r.filters.excludeKeywords.join(', ')}</span>
-                      )}
-                    </div>
+      ) : (
+        <div className="divide-y divide-white/[0.08] border-y border-white/[0.08]">
+          {routes.map((r) => {
+            const src = sourceMap.get(r.sourceId);
+            const dst = destMap.get(r.destinationId);
+            return (
+              <div
+                key={r.id}
+                className="flex flex-col gap-3 py-4 transition-colors hover:bg-white/[0.02] sm:flex-row sm:items-center sm:justify-between"
+              >
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2 text-sm font-medium text-[#FAFAFA]">
+                    <span
+                      className={`h-2 w-2 rounded-full ${
+                        r.enabled ? 'bg-[#34D399]' : 'bg-[#A1A1AA]'
+                      }`}
+                    />
+                    <span>{src?.name || r.sourceId}</span>
+                    <ArrowRight className="h-3.5 w-3.5 text-[#A1A1AA]" />
+                    <span>{dst?.name || r.destinationId}</span>
+                    <span className="rounded border border-white/10 px-1.5 py-0.5 font-mono text-[10px] text-[#A1A1AA]">
+                      {r.enabled ? (r.autoPublish ? 'Auto' : 'Draft') : 'Off'}
+                    </span>
                   </div>
-
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => void handleToggle(r)}
-                      className="btn-secondary !min-h-9 !px-3 !text-xs"
-                    >
-                      {r.enabled ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-                      {r.enabled ? 'Jeda' : 'Aktifkan'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleDelete(r)}
-                      className="btn-danger !min-h-9 !px-2.5"
-                      aria-label="Hapus route"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                  <div className="flex flex-wrap gap-2 font-mono text-[11px] text-[#A1A1AA]">
+                    <span>{r.filters.skipReplies ? 'Skip reply' : 'Incl reply'}</span>
+                    <span>{r.filters.skipReposts ? 'Skip RT' : 'Incl RT'}</span>
+                    {r.filters.mediaOnly && <span>Media only</span>}
+                    {r.filters.includeKeywords.length > 0 && (
+                      <span className="text-[#34D399]">+{r.filters.includeKeywords.join(', ')}</span>
+                    )}
+                    {r.filters.excludeKeywords.length > 0 && (
+                      <span className="text-[#F87171]">-{r.filters.excludeKeywords.join(', ')}</span>
+                    )}
                   </div>
                 </div>
-              );
-            })}
-          </div>
-        )}
-      </section>
+
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void handleToggle(r)}
+                    className="btn-secondary !min-h-8 !px-3 !text-xs"
+                  >
+                    {r.enabled ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+                    {r.enabled ? 'Jeda' : 'Aktifkan'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleDelete(r)}
+                    className="btn-danger !min-h-8 !px-2"
+                    aria-label="Hapus route"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       <Drawer
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
-        title="Buat Aturan Auto-Post"
-        subtitle="Atur sumber, tujuan, format caption, dan filter konten."
+        title="Buat Route"
+        subtitle="Sambungkan satu sumber ke satu saluran tujuan."
       >
         <form onSubmit={handleAdd} className="space-y-5">
           <div>
-            <label htmlFor="route-source" className="mb-1.5 block text-xs font-medium text-[#9EA6B5]">
+            <label htmlFor="route-source" className="mb-1.5 block text-xs font-medium text-[#A1A1AA]">
               Dari Sumber
             </label>
             <select
@@ -233,7 +218,7 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
           </div>
 
           <div>
-            <label htmlFor="route-dest" className="mb-1.5 block text-xs font-medium text-[#9EA6B5]">
+            <label htmlFor="route-dest" className="mb-1.5 block text-xs font-medium text-[#A1A1AA]">
               Ke Tujuan
             </label>
             <select
@@ -253,7 +238,7 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
           </div>
 
           <div>
-            <label htmlFor="route-template" className="mb-1.5 block text-xs font-medium text-[#9EA6B5]">
+            <label htmlFor="route-template" className="mb-1.5 block text-xs font-medium text-[#A1A1AA]">
               Template Caption
             </label>
             <div className="mb-2 flex flex-wrap gap-1.5">
@@ -267,7 +252,7 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
                         `${prev}${prev.endsWith(' ') || prev.endsWith('\n') || !prev ? '' : ' '}${tok}`
                     )
                   }
-                  className="rounded border border-white/10 bg-[#161B23] px-2 py-0.5 font-mono text-[11px] text-[#9EA6B5] hover:border-white/25 hover:text-[#F1F3F5]"
+                  className="rounded border border-white/10 bg-[#09090B] px-2 py-0.5 font-mono text-[11px] text-[#A1A1AA] hover:border-white/25 hover:text-[#FAFAFA]"
                 >
                   +{tok}
                 </button>
@@ -283,55 +268,55 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
           </div>
 
           <div>
-            <p className="mb-1.5 text-xs font-medium text-[#9EA6B5]">Pratinjau Pesan</p>
-            <div className="whitespace-pre-wrap rounded-lg border border-white/10 bg-[#0E1116] p-3.5 text-xs leading-relaxed text-[#F1F3F5]">
+            <p className="mb-1.5 text-xs font-medium text-[#A1A1AA]">Pratinjau</p>
+            <div className="whitespace-pre-wrap rounded-lg border border-white/[0.08] bg-[#09090B] p-3 text-xs leading-relaxed text-[#FAFAFA]">
               {livePreview}
             </div>
           </div>
 
-          <fieldset className="space-y-2.5 rounded-lg border border-white/10 bg-[#161B23] p-3.5">
-            <legend className="px-1 text-xs font-medium text-[#9EA6B5]">Mode & Filter</legend>
-            <label className="flex cursor-pointer items-center gap-2.5 text-xs text-[#F1F3F5]">
+          <fieldset className="space-y-2.5 border-t border-white/[0.08] pt-4">
+            <legend className="text-xs font-medium text-[#A1A1AA]">Mode & Filter</legend>
+            <label className="flex cursor-pointer items-center gap-2.5 text-xs text-[#FAFAFA]">
               <input
                 type="checkbox"
                 checked={autoPublish}
                 onChange={(e) => setAutoPublish(e.target.checked)}
-                className="h-4 w-4 accent-[#E5A93C]"
+                className="h-4 w-4 accent-[#FAFAFA]"
               />
-              Langsung auto-publish (matikan untuk masuk Draft Review dulu)
+              Langsung auto-publish (matikan untuk Draft Review)
             </label>
-            <label className="flex cursor-pointer items-center gap-2.5 text-xs text-[#F1F3F5]">
+            <label className="flex cursor-pointer items-center gap-2.5 text-xs text-[#FAFAFA]">
               <input
                 type="checkbox"
                 checked={skipReplies}
                 onChange={(e) => setSkipReplies(e.target.checked)}
-                className="h-4 w-4 accent-[#E5A93C]"
+                className="h-4 w-4 accent-[#FAFAFA]"
               />
-              Lewati balasan (reply)
+              Lewati reply
             </label>
-            <label className="flex cursor-pointer items-center gap-2.5 text-xs text-[#F1F3F5]">
+            <label className="flex cursor-pointer items-center gap-2.5 text-xs text-[#FAFAFA]">
               <input
                 type="checkbox"
                 checked={skipReposts}
                 onChange={(e) => setSkipReposts(e.target.checked)}
-                className="h-4 w-4 accent-[#E5A93C]"
+                className="h-4 w-4 accent-[#FAFAFA]"
               />
               Lewati retweet / repost
             </label>
-            <label className="flex cursor-pointer items-center gap-2.5 text-xs text-[#F1F3F5]">
+            <label className="flex cursor-pointer items-center gap-2.5 text-xs text-[#FAFAFA]">
               <input
                 type="checkbox"
                 checked={mediaOnly}
                 onChange={(e) => setMediaOnly(e.target.checked)}
-                className="h-4 w-4 accent-[#E5A93C]"
+                className="h-4 w-4 accent-[#FAFAFA]"
               />
-              Hanya postingan yang punya foto atau video
+              Hanya post dengan foto atau video
             </label>
           </fieldset>
 
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
-              <label htmlFor="route-include" className="mb-1.5 block text-xs font-medium text-[#9EA6B5]">
+              <label htmlFor="route-include" className="mb-1.5 block text-xs font-medium text-[#A1A1AA]">
                 Keyword Wajib (koma)
               </label>
               <input
@@ -344,7 +329,7 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
               />
             </div>
             <div>
-              <label htmlFor="route-exclude" className="mb-1.5 block text-xs font-medium text-[#9EA6B5]">
+              <label htmlFor="route-exclude" className="mb-1.5 block text-xs font-medium text-[#A1A1AA]">
                 Keyword Blokir (koma)
               </label>
               <input
@@ -358,12 +343,11 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
             </div>
           </div>
 
-          <div className="flex justify-end gap-2 border-t border-white/[0.09] pt-4">
+          <div className="flex justify-end gap-2 border-t border-white/[0.08] pt-4">
             <button type="button" onClick={() => setDrawerOpen(false)} className="btn-secondary">
               Batal
             </button>
             <button type="submit" disabled={submitting} className="btn-primary">
-              <Plus className="h-4 w-4" />
               {submitting ? 'Menyimpan...' : 'Buat Route'}
             </button>
           </div>

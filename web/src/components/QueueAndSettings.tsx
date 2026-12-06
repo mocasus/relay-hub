@@ -55,7 +55,7 @@ export function QueueTab({
     setBusyId(id);
     try {
       await api.retryDelivery(id);
-      onNotify('Job dijadwalkan ulang untuk dikirim.');
+      onNotify('Job dijadwalkan ulang.');
       onReload();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
@@ -69,7 +69,7 @@ export function QueueTab({
     try {
       await api.approveDelivery(id, customText);
       setEditingDraftId(null);
-      onNotify('Draft disetujui dan langsung masuk antrean kirim.');
+      onNotify('Draft disetujui dan masuk antrean kirim.');
       onReload();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
@@ -80,13 +80,11 @@ export function QueueTab({
 
   return (
     <div className="space-y-7">
-      <div className="flex flex-col gap-4 border-b border-white/[0.09] pb-5 sm:flex-row sm:items-end sm:justify-between">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h2 className="font-display text-2xl font-bold tracking-[-0.03em] text-[#F1F3F5] sm:text-3xl">
-            Queue & Logs
-          </h2>
-          <p className="mt-1 text-sm text-[#9EA6B5]">
-            Pantau antrean kirim, setujui draft, atau kirim ulang job yang gagal.
+          <h1 className="text-2xl font-semibold tracking-[-0.03em] text-[#FAFAFA]">Queue</h1>
+          <p className="mt-1 text-sm text-[#A1A1AA]">
+            Antrean kirim, draft menunggu persetujuan, dan riwayat pengiriman.
           </p>
         </div>
 
@@ -95,7 +93,7 @@ export function QueueTab({
           onClick={onReload}
           className="btn-secondary self-start sm:self-auto"
         >
-          <RefreshCw className="h-4 w-4" />
+          <RefreshCw className="h-3.5 w-3.5" />
           Muat Ulang
         </button>
       </div>
@@ -119,11 +117,11 @@ export function QueueTab({
       </div>
 
       {deliveries.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-white/15 bg-[#12161D] px-6 py-12 text-center text-sm text-[#9EA6B5]">
+        <div className="border-t border-white/[0.08] py-14 text-center text-sm text-[#A1A1AA]">
           Belum ada catatan pengiriman untuk filter ini.
         </div>
       ) : (
-        <div className="deck-surface divide-y divide-white/[0.07] overflow-hidden">
+        <div className="divide-y divide-white/[0.08] border-y border-white/[0.08]">
           {deliveries.map((d) => {
             const isEditing = editingDraftId === d.id;
             const textBody = d.renderedText || d.item?.text || '';
@@ -131,14 +129,14 @@ export function QueueTab({
             return (
               <div
                 key={d.id}
-                className="flex flex-col gap-3 px-4 py-4 transition-colors hover:bg-white/[0.02] sm:flex-row sm:items-start sm:justify-between"
+                className="flex flex-col gap-3 py-4 transition-colors hover:bg-white/[0.02] sm:flex-row sm:items-start sm:justify-between"
               >
                 <div className="min-w-0 flex-1 space-y-2">
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-[#9EA6B5]">
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-[#A1A1AA]">
                     <StatusBadge status={d.status} />
-                    <span className="font-semibold text-[#F1F3F5]">{d.sourceName || 'Source'}</span>
+                    <span className="font-medium text-[#FAFAFA]">{d.sourceName || 'Source'}</span>
                     <span aria-hidden="true">→</span>
-                    <span className="font-semibold text-[#F1F3F5]">{d.destinationName || 'Destination'}</span>
+                    <span className="font-medium text-[#FAFAFA]">{d.destinationName || 'Destination'}</span>
                     <span className="font-mono tabular-nums">
                       ({d.attempts}/{d.maxAttempts})
                     </span>
@@ -175,7 +173,7 @@ export function QueueTab({
                       </div>
                     </div>
                   ) : (
-                    <p className="whitespace-pre-wrap text-sm leading-relaxed text-[#F1F3F5]">
+                    <p className="whitespace-pre-wrap text-sm leading-relaxed text-[#FAFAFA]">
                       {textBody || '(tanpa teks)'}
                     </p>
                   )}
@@ -185,16 +183,16 @@ export function QueueTab({
                       href={d.item.url}
                       target="_blank"
                       rel="noreferrer"
-                      className="inline-block break-all font-mono text-xs text-[#9EA6B5] underline underline-offset-2 hover:text-[#F1F3F5]"
+                      className="inline-block break-all font-mono text-xs text-[#A1A1AA] underline underline-offset-2 hover:text-[#FAFAFA]"
                     >
                       {d.item.url}
                     </a>
                   )}
-                  {d.lastError && <p className="text-xs text-[#F98383]">Catatan: {d.lastError}</p>}
+                  {d.lastError && <p className="text-xs text-[#F87171]">{d.lastError}</p>}
                 </div>
 
                 {!isEditing && (
-                  <div className="flex shrink-0 flex-wrap items-center gap-2">
+                  <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                     {d.status === 'DRAFT' && (
                       <>
                         <button
@@ -204,7 +202,7 @@ export function QueueTab({
                             setEditingDraftId(d.id);
                             setDraftText(textBody);
                           }}
-                          className="btn-secondary !min-h-9 !px-3 !text-xs"
+                          className="btn-secondary !min-h-8 !px-2.5 !text-xs"
                         >
                           <Edit3 className="h-3.5 w-3.5" />
                           Edit
@@ -213,10 +211,10 @@ export function QueueTab({
                           type="button"
                           disabled={busyId === d.id}
                           onClick={() => void handleApprove(d.id)}
-                          className="btn-primary !min-h-9 !px-3 !text-xs"
+                          className="btn-primary !min-h-8 !px-3 !text-xs"
                         >
                           <Check className="h-3.5 w-3.5" />
-                          Approve & Kirim
+                          Approve
                         </button>
                       </>
                     )}
@@ -225,7 +223,7 @@ export function QueueTab({
                         type="button"
                         disabled={busyId === d.id}
                         onClick={() => void handleRetry(d.id)}
-                        className="btn-secondary !min-h-9 !px-3 !text-xs"
+                        className="btn-secondary !min-h-8 !px-3 !text-xs"
                       >
                         <RotateCcw className="h-3.5 w-3.5" />
                         Kirim Ulang
@@ -268,7 +266,7 @@ export function SettingsTab({ whatsappStatus, onOpenQr, onSaved, onNotify }: Set
   async function handleSmartCookieApplyAndTest() {
     if (!parsedPaste.authToken || !parsedPaste.ct0) {
       onNotify(
-        'Belum ditemukan auth_token dan ct0 di teks yang ditempel. Pastikan kamu menyalin Cookie-Editor JSON, Copy as cURL, atau header Cookie dari x.com.',
+        'Belum ditemukan auth_token dan ct0. Tempel Export JSON Cookie-Editor, Copy as cURL, atau header Cookie dari x.com.',
         true
       );
       return;
@@ -364,7 +362,7 @@ export function SettingsTab({ whatsappStatus, onOpenQr, onSaved, onNotify }: Set
   async function handleWipeWaSession() {
     if (
       !window.confirm(
-        'Hapus sesi WhatsApp yang tersimpan dan scan QR ulang? Perangkat akan tersimpan di HP sebagai "Relayhub mocasus".'
+        'Hapus sesi WhatsApp yang tersimpan dan scan QR ulang? Perangkat akan tersimpan sebagai "Relayhub mocasus".'
       )
     ) {
       return;
@@ -372,7 +370,7 @@ export function SettingsTab({ whatsappStatus, onOpenQr, onSaved, onNotify }: Set
     setWipingWa(true);
     try {
       await api.disconnectWhatsApp(true);
-      onNotify('Sesi WhatsApp dihapus. Scan QR untuk menautkan ulang.');
+      onNotify('Sesi dihapus. Silakan scan QR ulang.');
       onSaved();
       onOpenQr();
     } catch (err) {
@@ -383,53 +381,50 @@ export function SettingsTab({ whatsappStatus, onOpenQr, onSaved, onNotify }: Set
   }
 
   if (!form) {
-    return (
-      <div className="deck-surface px-6 py-12 text-center text-sm text-[#9EA6B5]">
-        Memuat pengaturan...
-      </div>
-    );
+    return <div className="py-16 text-center text-sm text-[#A1A1AA]">Memuat pengaturan...</div>;
   }
 
   return (
-    <div className="space-y-7">
-      <div className="border-b border-white/[0.09] pb-5">
-        <h2 className="font-display text-2xl font-bold tracking-[-0.03em] text-[#F1F3F5] sm:text-3xl">
-          Settings
-        </h2>
-        <p className="mt-1 text-sm text-[#9EA6B5]">
-          Atur koneksi Cookie X (1x paste), driver WhatsApp, dan jeda anti-spam.
+    <div className="space-y-10">
+      <div>
+        <h1 className="text-2xl font-semibold tracking-[-0.03em] text-[#FAFAFA]">Settings</h1>
+        <p className="mt-1 text-sm text-[#A1A1AA]">
+          Cookie sesi X, driver WhatsApp, dan jeda anti-spam.
         </p>
       </div>
 
-      {/* Simplified 1-Paste X Cookie Section */}
-      <section className="deck-surface p-5">
+      {/* Section 1: 1-Paste X Cookie */}
+      <section className="space-y-4 border-t border-white/[0.08] pt-7">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
-            <div className="flex flex-wrap items-center gap-2.5">
-              <h3 className="text-base font-semibold text-[#F1F3F5]">Cookie Sesi X (1 Langkah)</h3>
+            <div className="flex items-center gap-2.5">
+              <h2 className="text-base font-medium text-[#FAFAFA]">Cookie X (1x Paste)</h2>
               <span
-                className={`rounded border px-2 py-0.5 font-mono text-[11px] font-medium ${
-                  hasSavedXCookie
-                    ? 'border-[#34D399]/30 bg-[#34D399]/10 text-[#34D399]'
-                    : 'border-[#E5A93C]/30 bg-[#E5A93C]/10 text-[#E5A93C]'
+                className={`inline-flex items-center gap-1.5 font-mono text-xs ${
+                  hasSavedXCookie ? 'text-[#34D399]' : 'text-[#A1A1AA]'
                 }`}
               >
-                {hasSavedXCookie ? 'Cookie Aktif' : 'Belum Dipasang (Guest Mode)'}
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    hasSavedXCookie ? 'bg-[#34D399]' : 'bg-[#A1A1AA]'
+                  }`}
+                />
+                {hasSavedXCookie ? 'Aktif' : 'Guest Mode'}
               </span>
             </div>
-            <p className="mt-1.5 max-w-[64ch] text-xs leading-relaxed text-[#9EA6B5]">
-              Tidak perlu cari satu-satu. Cukup tempel salah satu dari browser kamu — RelayHub otomatis mengekstrak{' '}
-              <code className="rounded bg-[#0E1116] px-1 font-mono text-[#F1F3F5]">auth_token</code> dan{' '}
-              <code className="rounded bg-[#0E1116] px-1 font-mono text-[#F1F3F5]">ct0</code>.
+            <p className="mt-1 max-w-[64ch] text-xs leading-relaxed text-[#A1A1AA]">
+              Login <code className="font-mono text-[#FAFAFA]">x.com</code> pakai akun sekunder, lalu salin cookie lewat ekstensi{' '}
+              <strong className="text-[#FAFAFA]">Cookie-Editor (Export JSON)</strong> atau DevTools{' '}
+              <em className="text-[#FAFAFA]">Copy as cURL</em>. Tempel langsung ke kotak di bawah.
             </p>
           </div>
 
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             <button
               type="button"
               disabled={testingX}
               onClick={() => void handleTestX()}
-              className="btn-secondary !min-h-9 !text-xs"
+              className="btn-secondary !min-h-8 !px-3 !text-xs"
             >
               <PlugZap className="h-3.5 w-3.5" />
               {testingX ? 'Menguji...' : 'Tes Koneksi X'}
@@ -439,9 +434,8 @@ export function SettingsTab({ whatsappStatus, onOpenQr, onSaved, onNotify }: Set
                 type="button"
                 disabled={savingX}
                 onClick={() => void handleClearXCookie()}
-                className="btn-danger !min-h-9 !px-2.5"
+                className="btn-danger !min-h-8 !px-2"
                 aria-label="Hapus Cookie X"
-                title="Hapus Cookie X"
               >
                 <Trash2 className="h-3.5 w-3.5" />
               </button>
@@ -449,67 +443,35 @@ export function SettingsTab({ whatsappStatus, onOpenQr, onSaved, onNotify }: Set
           </div>
         </div>
 
-        {/* 3-Step Compact How-To Strip */}
-        <ol className="mt-4 grid gap-2.5 sm:grid-cols-3">
-          <li className="rounded-lg border border-white/[0.07] bg-[#0E1116] px-3.5 py-2.5 text-xs">
-            <span className="font-mono font-semibold text-[#E5A93C]">1. Buka x.com</span>
-            <p className="mt-1 text-[#9EA6B5]">Login memakai akun X sekunder di browser kamu.</p>
-          </li>
-          <li className="rounded-lg border border-white/[0.07] bg-[#0E1116] px-3.5 py-2.5 text-xs">
-            <span className="font-mono font-semibold text-[#E5A93C]">2. Salin Cookie</span>
-            <p className="mt-1 text-[#9EA6B5]">
-              Pakai ekstensi <strong>Cookie-Editor</strong> (Export JSON), <em>Copy as cURL</em>, atau salin header{' '}
-              <code className="font-mono text-[#F1F3F5]">cookie:</code>.
-            </p>
-          </li>
-          <li className="rounded-lg border border-white/[0.07] bg-[#0E1116] px-3.5 py-2.5 text-xs">
-            <span className="font-mono font-semibold text-[#E5A93C]">3. Tempel & Simpan</span>
-            <p className="mt-1 text-[#9EA6B5]">Tempel di kotak bawah, lalu klik Simpan & Tes Koneksi.</p>
-          </li>
-        </ol>
-
-        {/* 1-Box Smart Paste */}
-        <div className="mt-4">
-          <label htmlFor="smart-x-cookie" className="mb-1.5 block text-xs font-medium text-[#9EA6B5]">
-            Tempel Cookie X (JSON / cURL / Header Cookie / Base64 Rettiwt)
+        <div className="rounded-lg border border-white/[0.08] bg-[#0F0F12] p-4">
+          <label htmlFor="smart-x-cookie" className="mb-2 block text-xs font-medium text-[#A1A1AA]">
+            Tempel Cookie-Editor JSON, Copy as cURL, Header Cookie, atau Base64
           </label>
           <textarea
             id="smart-x-cookie"
             rows={3}
             value={rawCookiePaste}
             onChange={(e) => setRawCookiePaste(e.target.value)}
-            placeholder='Tempel hasil Export JSON dari Cookie-Editor, Copy as cURL, atau "auth_token=...; ct0=..." di sini...'
+            placeholder='Contoh: [{"name":"auth_token","value":"..."},{"name":"ct0","value":"..."}] atau curl ...'
             className="field-input font-mono text-xs"
           />
 
-          <div className="mt-2.5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
+          <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-wrap items-center gap-3 font-mono text-xs">
               {rawCookiePaste.trim() ? (
                 <>
-                  <span
-                    className={`rounded px-2 py-0.5 ${
-                      parsedPaste.authToken
-                        ? 'bg-[#34D399]/15 text-[#34D399]'
-                        : 'bg-[#F98383]/15 text-[#F98383]'
-                    }`}
-                  >
-                    auth_token {parsedPaste.authToken ? '✓ terdeteksi' : '✗ belum ditemukan'}
+                  <span className={parsedPaste.authToken ? 'text-[#34D399]' : 'text-[#F87171]'}>
+                    auth_token {parsedPaste.authToken ? '✓' : '✗'}
                   </span>
-                  <span
-                    className={`rounded px-2 py-0.5 ${
-                      parsedPaste.ct0
-                        ? 'bg-[#34D399]/15 text-[#34D399]'
-                        : 'bg-[#F98383]/15 text-[#F98383]'
-                    }`}
-                  >
-                    ct0 {parsedPaste.ct0 ? '✓ terdeteksi' : '✗ belum ditemukan'}
+                  <span className={parsedPaste.ct0 ? 'text-[#34D399]' : 'text-[#F87171]'}>
+                    ct0 {parsedPaste.ct0 ? '✓' : '✗'}
                   </span>
                 </>
               ) : (
-                <span className="text-[#9EA6B5]">
+                <span className="text-[#A1A1AA]">
                   {hasSavedXCookie
-                    ? 'Cookie sudah tersimpan aman di SQLite lokal. Tempel baru jika ingin mengganti.'
-                    : 'Format JSON, cURL, Cookie header, dan Base64 dideteksi otomatis.'}
+                    ? 'Cookie tersimpan lokal di SQLite. Tempel baru untuk mengganti.'
+                    : 'RelayHub otomatis mengambil auth_token & ct0 dari teks yang ditempel.'}
                 </span>
               )}
             </div>
@@ -518,23 +480,22 @@ export function SettingsTab({ whatsappStatus, onOpenQr, onSaved, onNotify }: Set
               type="button"
               disabled={savingX || !parsedPaste.authToken || !parsedPaste.ct0}
               onClick={() => void handleSmartCookieApplyAndTest()}
-              className="btn-primary !min-h-9 shrink-0 !text-xs"
+              className="btn-primary !min-h-8 shrink-0 !px-3.5 !text-xs"
             >
               <ClipboardPaste className="h-3.5 w-3.5" />
-              {savingX ? 'Menyimpan & Menguji...' : 'Simpan & Tes Cookie X'}
+              {savingX ? 'Menyimpan...' : 'Simpan & Tes Cookie'}
             </button>
           </div>
         </div>
 
-        {/* Collapsible Manual Input for Advanced Users */}
-        <details className="mt-4 rounded-lg border border-white/[0.08] bg-[#12161D]">
-          <summary className="flex cursor-pointer list-none items-center justify-between px-3.5 py-2.5 text-xs font-medium text-[#9EA6B5] hover:text-[#F1F3F5]">
-            <span>Atau isi manual (auth_token & ct0 terpisah)</span>
+        <details className="rounded-lg border border-white/[0.08] bg-[#0F0F12]">
+          <summary className="flex cursor-pointer list-none items-center justify-between px-4 py-2.5 text-xs text-[#A1A1AA] hover:text-[#FAFAFA]">
+            <span>Input manual (auth_token & ct0)</span>
             <ChevronDown className="h-3.5 w-3.5" />
           </summary>
-          <div className="grid gap-4 border-t border-white/[0.08] p-3.5 sm:grid-cols-2">
+          <div className="grid gap-4 border-t border-white/[0.08] p-4 sm:grid-cols-2">
             <div>
-              <label htmlFor="set-x-auth" className="mb-1.5 block text-xs font-medium text-[#9EA6B5]">
+              <label htmlFor="set-x-auth" className="mb-1.5 block text-xs font-medium text-[#A1A1AA]">
                 auth_token
               </label>
               <input
@@ -546,9 +507,8 @@ export function SettingsTab({ whatsappStatus, onOpenQr, onSaved, onNotify }: Set
                 className="field-input font-mono text-xs"
               />
             </div>
-
             <div>
-              <label htmlFor="set-x-ct0" className="mb-1.5 block text-xs font-medium text-[#9EA6B5]">
+              <label htmlFor="set-x-ct0" className="mb-1.5 block text-xs font-medium text-[#A1A1AA]">
                 ct0
               </label>
               <input
@@ -564,136 +524,132 @@ export function SettingsTab({ whatsappStatus, onOpenQr, onSaved, onNotify }: Set
         </details>
       </section>
 
-      {/* WhatsApp & Delivery Settings Form */}
-      <form onSubmit={handleSave} className="space-y-6">
-        <section className="deck-surface p-5">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-            <div>
-              <h3 className="text-base font-semibold text-[#F1F3F5]">Driver & Sesi WhatsApp</h3>
-              <p className="mt-1 max-w-[64ch] text-xs leading-relaxed text-[#9EA6B5]">
-                <strong>Baileys Lokal</strong> jalan langsung tanpa Docker (nama perangkat di HP:{' '}
-                <code className="rounded bg-[#0E1116] px-1 font-mono text-[#F1F3F5]">Relayhub mocasus</code>). Pilih{' '}
-                <strong>WAHA HTTP</strong> untuk VPS dengan Docker Compose.
-              </p>
-            </div>
-
-            <div className="flex shrink-0 items-center gap-2">
-              {whatsappStatus?.status === 'CONNECTED' ? (
-                <button
-                  type="button"
-                  disabled={wipingWa}
-                  onClick={() => void handleWipeWaSession()}
-                  className="btn-danger !min-h-9 !text-xs"
-                >
-                  <LogOut className="h-3.5 w-3.5" />
-                  Hapus Sesi & Scan Ulang
-                </button>
-              ) : (
-                <button type="button" onClick={onOpenQr} className="btn-secondary !min-h-9 !text-xs">
-                  <QrCode className="h-3.5 w-3.5" />
-                  Scan QR
-                </button>
-              )}
-            </div>
+      {/* Section 2: WhatsApp & Anti-Spam */}
+      <form onSubmit={handleSave} className="space-y-6 border-t border-white/[0.08] pt-7">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div>
+            <h2 className="text-base font-medium text-[#FAFAFA]">WhatsApp & Pengiriman</h2>
+            <p className="mt-1 text-xs text-[#A1A1AA]">
+              Nama perangkat di HP: <span className="font-mono text-[#FAFAFA]">Relayhub mocasus</span>.
+            </p>
           </div>
 
-          <div className="mt-4 grid gap-4 sm:grid-cols-2">
-            <div>
-              <p className="mb-1.5 text-xs font-medium text-[#9EA6B5]">Mode Driver</p>
-              <div className="segmented-track w-full">
-                <button
-                  type="button"
-                  data-active={form.waDriver === 'baileys'}
-                  onClick={() => setForm({ ...form, waDriver: 'baileys' as WhatsAppDriver })}
-                  className="segmented-item flex-1 justify-center"
-                >
-                  Baileys Lokal
-                </button>
-                <button
-                  type="button"
-                  data-active={form.waDriver === 'waha'}
-                  onClick={() => setForm({ ...form, waDriver: 'waha' as WhatsAppDriver })}
-                  className="segmented-item flex-1 justify-center"
-                >
-                  WAHA HTTP
-                </button>
-              </div>
-            </div>
-
-            <div>
-              <label htmlFor="set-delay" className="mb-1.5 block text-xs font-medium text-[#9EA6B5]">
-                Jeda Minimum Anti-Spam (ms)
-              </label>
-              <input
-                id="set-delay"
-                type="number"
-                min={0}
-                max={300000}
-                step={1000}
-                value={form.minSendDelayMs}
-                onChange={(e) => setForm({ ...form, minSendDelayMs: Number(e.target.value) })}
-                className="field-input font-mono tabular-nums"
-              />
-            </div>
-
-            {form.waDriver === 'waha' && (
-              <>
-                <div>
-                  <label htmlFor="set-waha-url" className="mb-1.5 block text-xs font-medium text-[#9EA6B5]">
-                    WAHA Base URL
-                  </label>
-                  <input
-                    id="set-waha-url"
-                    type="url"
-                    value={form.wahaBaseUrl}
-                    onChange={(e) => setForm({ ...form, wahaBaseUrl: e.target.value })}
-                    placeholder="http://localhost:3000"
-                    className="field-input font-mono text-xs"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="set-waha-key" className="mb-1.5 block text-xs font-medium text-[#9EA6B5]">
-                    WAHA API Key
-                  </label>
-                  <input
-                    id="set-waha-key"
-                    type="password"
-                    value={form.wahaApiKey}
-                    onChange={(e) => setForm({ ...form, wahaApiKey: e.target.value })}
-                    className="field-input font-mono text-xs"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="set-waha-session" className="mb-1.5 block text-xs font-medium text-[#9EA6B5]">
-                    WAHA Session Name
-                  </label>
-                  <input
-                    id="set-waha-session"
-                    type="text"
-                    value={form.wahaSession}
-                    onChange={(e) => setForm({ ...form, wahaSession: e.target.value })}
-                    className="field-input font-mono text-xs"
-                  />
-                </div>
-                <div className="flex items-end">
-                  <button
-                    type="button"
-                    disabled={testingWaha}
-                    onClick={() => void handleTestWaha()}
-                    className="btn-secondary w-full"
-                  >
-                    <PlugZap className="h-4 w-4" />
-                    {testingWaha ? 'Menguji WAHA...' : 'Tes Koneksi WAHA'}
-                  </button>
-                </div>
-              </>
+          <div className="flex shrink-0 items-center gap-2">
+            {whatsappStatus?.status === 'CONNECTED' ? (
+              <button
+                type="button"
+                disabled={wipingWa}
+                onClick={() => void handleWipeWaSession()}
+                className="btn-danger !min-h-8 !px-3 !text-xs"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                Hapus Sesi & Scan Ulang
+              </button>
+            ) : (
+              <button type="button" onClick={onOpenQr} className="btn-secondary !min-h-8 !px-3 !text-xs">
+                <QrCode className="h-3.5 w-3.5" />
+                Scan QR
+              </button>
             )}
           </div>
-        </section>
+        </div>
+
+        <div className="grid gap-4 rounded-lg border border-white/[0.08] bg-[#0F0F12] p-4 sm:grid-cols-2">
+          <div>
+            <p className="mb-1.5 text-xs font-medium text-[#A1A1AA]">Driver WhatsApp</p>
+            <div className="segmented-track w-full">
+              <button
+                type="button"
+                data-active={form.waDriver === 'baileys'}
+                onClick={() => setForm({ ...form, waDriver: 'baileys' as WhatsAppDriver })}
+                className="segmented-item flex-1 justify-center"
+              >
+                Baileys Lokal
+              </button>
+              <button
+                type="button"
+                data-active={form.waDriver === 'waha'}
+                onClick={() => setForm({ ...form, waDriver: 'waha' as WhatsAppDriver })}
+                className="segmented-item flex-1 justify-center"
+              >
+                WAHA HTTP
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="set-delay" className="mb-1.5 block text-xs font-medium text-[#A1A1AA]">
+              Jeda Minimum Anti-Spam (ms)
+            </label>
+            <input
+              id="set-delay"
+              type="number"
+              min={0}
+              max={300000}
+              step={1000}
+              value={form.minSendDelayMs}
+              onChange={(e) => setForm({ ...form, minSendDelayMs: Number(e.target.value) })}
+              className="field-input font-mono tabular-nums"
+            />
+          </div>
+
+          {form.waDriver === 'waha' && (
+            <>
+              <div>
+                <label htmlFor="set-waha-url" className="mb-1.5 block text-xs font-medium text-[#A1A1AA]">
+                  WAHA Base URL
+                </label>
+                <input
+                  id="set-waha-url"
+                  type="url"
+                  value={form.wahaBaseUrl}
+                  onChange={(e) => setForm({ ...form, wahaBaseUrl: e.target.value })}
+                  placeholder="http://localhost:3000"
+                  className="field-input font-mono text-xs"
+                />
+              </div>
+              <div>
+                <label htmlFor="set-waha-key" className="mb-1.5 block text-xs font-medium text-[#A1A1AA]">
+                  WAHA API Key
+                </label>
+                <input
+                  id="set-waha-key"
+                  type="password"
+                  value={form.wahaApiKey}
+                  onChange={(e) => setForm({ ...form, wahaApiKey: e.target.value })}
+                  className="field-input font-mono text-xs"
+                />
+              </div>
+              <div>
+                <label htmlFor="set-waha-session" className="mb-1.5 block text-xs font-medium text-[#A1A1AA]">
+                  WAHA Session
+                </label>
+                <input
+                  id="set-waha-session"
+                  type="text"
+                  value={form.wahaSession}
+                  onChange={(e) => setForm({ ...form, wahaSession: e.target.value })}
+                  className="field-input font-mono text-xs"
+                />
+              </div>
+              <div className="flex items-end">
+                <button
+                  type="button"
+                  disabled={testingWaha}
+                  onClick={() => void handleTestWaha()}
+                  className="btn-secondary w-full"
+                >
+                  <PlugZap className="h-3.5 w-3.5" />
+                  {testingWaha ? 'Menguji WAHA...' : 'Tes Koneksi WAHA'}
+                </button>
+              </div>
+            </>
+          )}
+        </div>
 
         <div className="flex justify-end">
           <button type="submit" disabled={saving} className="btn-primary">
-            <Save className="h-4 w-4" />
+            <Save className="h-3.5 w-3.5" />
             {saving ? 'Menyimpan...' : 'Simpan Pengaturan'}
           </button>
         </div>

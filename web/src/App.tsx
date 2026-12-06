@@ -2,9 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   Activity,
   GitBranch,
-  KeyRound,
   ListChecks,
-  QrCode,
   Radio,
   Send,
   Settings,
@@ -29,11 +27,11 @@ import { QrModal } from './components/QrModal';
 export type TabKey = 'overview' | 'sources' | 'destinations' | 'routes' | 'queue' | 'settings';
 
 const NAV_ITEMS: Array<{ key: TabKey; label: string; icon: typeof Activity }> = [
-  { key: 'overview', label: 'Switchboard', icon: Activity },
+  { key: 'overview', label: 'Overview', icon: Activity },
   { key: 'sources', label: 'Sources', icon: Radio },
   { key: 'destinations', label: 'Destinations', icon: Send },
   { key: 'routes', label: 'Routes', icon: GitBranch },
-  { key: 'queue', label: 'Queue & Logs', icon: ListChecks },
+  { key: 'queue', label: 'Queue', icon: ListChecks },
   { key: 'settings', label: 'Settings', icon: Settings },
 ];
 
@@ -47,7 +45,6 @@ export function App() {
   const [queueFilter, setQueueFilter] = useState<DeliveryStatus | ''>('');
   const [loading, setLoading] = useState(false);
   const [qrOpen, setQrOpen] = useState(false);
-  const [sseConnected, setSseConnected] = useState(false);
   const [notice, setNotice] = useState<{ text: string; isError: boolean } | null>(null);
 
   const notify = useCallback((text: string, isError = false) => {
@@ -56,7 +53,7 @@ export function App() {
 
   useEffect(() => {
     if (!notice || notice.isError) return;
-    const timer = setTimeout(() => setNotice(null), 5500);
+    const timer = setTimeout(() => setNotice(null), 5000);
     return () => clearTimeout(timer);
   }, [notice]);
 
@@ -88,111 +85,65 @@ export function App() {
 
   useEffect(() => {
     const evtSource = new EventSource('/api/events');
-    evtSource.onopen = () => setSseConnected(true);
-    evtSource.onerror = () => setSseConnected(false);
     evtSource.onmessage = () => {
-      setSseConnected(true);
       void loadAll();
     };
-    return () => {
-      evtSource.close();
-      setSseConnected(false);
-    };
+    return () => evtSource.close();
   }, [loadAll]);
 
   const wa = overview?.whatsapp;
   const waConnected = wa?.status === 'CONNECTED';
-  const waDotColor = waConnected
-    ? 'bg-[#34D399]'
-    : wa?.status === 'ERROR'
-      ? 'bg-[#F98383]'
-      : 'bg-[#E5A93C]';
-
   const xConfigured = Boolean(overview?.xAuth?.configured);
+  const activeNav = NAV_ITEMS.find((n) => n.key === tab) ?? NAV_ITEMS[0];
 
-  function getBadge(key: TabKey): { text: string; tone?: 'neutral' | 'warn' | 'danger' } | null {
+  function getCount(key: TabKey): { text: string; danger?: boolean } | null {
     if (!overview) return null;
-    if (key === 'sources' && overview.counts.sources > 0) {
-      return { text: String(overview.counts.sources), tone: 'neutral' };
-    }
+    if (key === 'sources' && overview.counts.sources > 0) return { text: String(overview.counts.sources) };
     if (key === 'destinations' && overview.counts.destinations > 0) {
-      return { text: String(overview.counts.destinations), tone: 'neutral' };
+      return { text: String(overview.counts.destinations) };
     }
-    if (key === 'routes' && overview.counts.routes > 0) {
-      return { text: String(overview.counts.routes), tone: 'neutral' };
-    }
+    if (key === 'routes' && overview.counts.routes > 0) return { text: String(overview.counts.routes) };
     if (key === 'queue') {
-      if (overview.counts.failed > 0) {
-        return { text: String(overview.counts.failed), tone: 'danger' };
-      }
-      const attention = overview.counts.pending + overview.counts.drafts;
-      if (attention > 0) {
-        return { text: String(attention), tone: 'warn' };
-      }
+      if (overview.counts.failed > 0) return { text: String(overview.counts.failed), danger: true };
+      const pending = overview.counts.pending + overview.counts.drafts;
+      if (pending > 0) return { text: String(pending) };
     }
     return null;
   }
 
   return (
-    <div className="min-h-dvh bg-[#0E1116] text-[#F1F3F5] lg:flex">
-      {/* Desktop Console Rail */}
-      <aside className="hidden lg:sticky lg:top-0 lg:flex lg:h-dvh lg:w-64 lg:shrink-0 lg:flex-col lg:border-r lg:border-white/[0.09] lg:bg-[#12161D]">
-        <div className="border-b border-white/[0.09] px-5 py-5">
-          <div className="flex items-center justify-between">
-            <h1 className="font-display text-lg font-bold tracking-[-0.03em] text-[#F1F3F5]">
-              RelayHub
-            </h1>
-            <span
-              className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-[#0E1116] px-2 py-0.5 font-mono text-[11px] text-[#9EA6B5]"
-              title={sseConnected ? 'Event stream terhubung' : 'Menyambungkan ulang event stream'}
-            >
-              <span
-                className={`h-1.5 w-1.5 rounded-full ${sseConnected ? 'bg-[#34D399]' : 'bg-[#E5A93C]'}`}
-                aria-hidden="true"
-              />
-              {sseConnected ? 'sync' : 'wait'}
-            </span>
-          </div>
-          <p className="mt-1 text-xs text-[#9EA6B5]">Broadcast relay switchboard</p>
+    <div className="min-h-dvh bg-[#09090B] text-[#FAFAFA] lg:flex">
+      {/* Minimal Seamless Left Rail */}
+      <aside className="hidden lg:sticky lg:top-0 lg:flex lg:h-dvh lg:w-56 lg:shrink-0 lg:flex-col lg:border-r lg:border-white/[0.08] lg:bg-[#09090B]">
+        <div className="flex h-14 items-center gap-2.5 border-b border-white/[0.08] px-5">
+          <span className="h-2 w-2 rounded-full bg-[#FAFAFA]" aria-hidden="true" />
+          <span className="text-sm font-semibold tracking-[-0.02em] text-[#FAFAFA]">RelayHub</span>
         </div>
 
-        <nav aria-label="Navigasi utama" className="flex-1 space-y-1 overflow-y-auto px-3 py-4">
+        <nav aria-label="Navigasi utama" className="flex-1 space-y-0.5 px-3 py-4">
           {NAV_ITEMS.map(({ key, label, icon: Icon }) => {
             const active = tab === key;
-            const badge = getBadge(key);
+            const badge = getCount(key);
             return (
               <button
                 key={key}
                 type="button"
                 onClick={() => setTab(key)}
                 aria-current={active ? 'page' : undefined}
-                className={`relative flex min-h-10 w-full items-center justify-between rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+                className={`flex min-h-9 w-full items-center justify-between rounded-md px-2.5 py-1.5 text-[13px] font-medium transition-colors ${
                   active
-                    ? 'bg-[#1D232E] text-[#F1F3F5] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
-                    : 'text-[#9EA6B5] hover:bg-white/[0.04] hover:text-[#F1F3F5]'
+                    ? 'bg-white/[0.08] text-[#FAFAFA]'
+                    : 'text-[#A1A1AA] hover:bg-white/[0.04] hover:text-[#FAFAFA]'
                 }`}
               >
-                {active && (
-                  <span
-                    className="absolute inset-y-2 left-0 w-0.5 rounded-r bg-[#E5A93C]"
-                    aria-hidden="true"
-                  />
-                )}
                 <span className="flex items-center gap-2.5">
-                  <Icon
-                    className={`h-4 w-4 ${active ? 'text-[#E5A93C]' : 'text-[#9EA6B5]'}`}
-                    strokeWidth={1.8}
-                  />
+                  <Icon className="h-4 w-4" strokeWidth={1.7} />
                   <span>{label}</span>
                 </span>
                 {badge && (
                   <span
-                    className={`rounded px-1.5 py-0.5 font-mono text-[11px] font-medium tabular-nums ${
-                      badge.tone === 'danger'
-                        ? 'bg-[#F98383]/15 text-[#F98383]'
-                        : badge.tone === 'warn'
-                          ? 'bg-[#E5A93C]/15 text-[#E5A93C]'
-                          : 'bg-white/[0.07] text-[#9EA6B5]'
+                    className={`font-mono text-[11px] tabular-nums ${
+                      badge.danger ? 'text-[#F87171]' : 'text-[#A1A1AA]'
                     }`}
                   >
                     {badge.text}
@@ -203,87 +154,64 @@ export function App() {
           })}
         </nav>
 
-        {/* Dual Transport Rack: WhatsApp + X Session */}
-        <div className="space-y-2 border-t border-white/[0.09] p-3.5">
-          <div className="rounded-lg border border-white/[0.08] bg-[#161B23] p-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="flex items-center gap-2 text-xs font-semibold text-[#F1F3F5]">
-                <span className={`h-2 w-2 rounded-full ${waDotColor}`} aria-hidden="true" />
-                WhatsApp
-              </span>
-              <span className="rounded bg-[#0E1116] px-1.5 py-0.5 font-mono text-[10px] text-[#9EA6B5]">
-                {wa?.driver ?? 'baileys'}
-              </span>
-            </div>
-            <p className="mt-1 truncate font-mono text-xs text-[#9EA6B5]">
-              {waConnected && wa?.phone ? `+${wa.phone}` : wa?.status ?? 'Memuat...'}
-            </p>
-            {!waConnected && (
-              <button
-                type="button"
-                onClick={() => setQrOpen(true)}
-                className="btn-primary mt-2.5 w-full !min-h-8 !text-xs"
-              >
-                <QrCode className="h-3.5 w-3.5" />
-                Hubungkan QR
-              </button>
-            )}
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setTab('settings')}
-            className="flex w-full items-center justify-between rounded-lg border border-white/[0.08] bg-[#161B23] px-3 py-2.5 text-left transition-colors hover:border-white/20"
-          >
-            <span className="flex items-center gap-2 text-xs font-medium text-[#F1F3F5]">
-              <KeyRound className={`h-3.5 w-3.5 ${xConfigured ? 'text-[#34D399]' : 'text-[#E5A93C]'}`} />
-              Cookie X
-            </span>
-            <span
-              className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-medium ${
-                xConfigured
-                  ? 'bg-[#34D399]/15 text-[#34D399]'
-                  : 'bg-[#E5A93C]/15 text-[#E5A93C]'
-              }`}
-            >
-              {xConfigured ? 'Aktif' : 'Pasang'}
-            </span>
-          </button>
+        <div className="border-t border-white/[0.08] px-5 py-3.5 font-mono text-[11px] text-[#A1A1AA]">
+          Relayhub mocasus
         </div>
       </aside>
 
-      {/* Main Workspace */}
+      {/* Main Column */}
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Mobile Header */}
-        <header className="sticky top-0 z-30 border-b border-white/[0.09] bg-[#12161D]/95 backdrop-blur-xs lg:hidden">
-          <div className="flex items-center justify-between gap-3 px-4 py-3">
-            <h1 className="font-display text-base font-bold tracking-[-0.02em] text-[#F1F3F5]">
-              RelayHub
-            </h1>
+        {/* Unified Top Bar (Single source of live connection status — no duplicate cards) */}
+        <header className="sticky top-0 z-30 border-b border-white/[0.08] bg-[#09090B]/90 backdrop-blur-xs">
+          <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-3 px-4 sm:px-8">
+            <div className="flex items-center gap-2.5">
+              <span className="h-2 w-2 rounded-full bg-[#FAFAFA] lg:hidden" aria-hidden="true" />
+              <span className="text-sm font-semibold tracking-[-0.02em] text-[#FAFAFA] lg:hidden">
+                RelayHub
+              </span>
+              <span className="hidden text-sm font-medium text-[#FAFAFA] lg:inline">
+                {activeNav.label}
+              </span>
+            </div>
 
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => setTab('settings')}
-                className="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-white/10 bg-[#161B23] px-2.5 font-mono text-[11px] text-[#9EA6B5]"
+                onClick={() => (waConnected ? setTab('settings') : setQrOpen(true))}
+                className="inline-flex min-h-8 items-center gap-2 rounded-full border border-white/[0.1] bg-white/[0.03] px-3 text-xs text-[#FAFAFA] transition-colors hover:border-white/[0.22] hover:bg-white/[0.06]"
+                title={wa?.detail || 'Status koneksi WhatsApp'}
               >
-                <span className={`h-1.5 w-1.5 rounded-full ${xConfigured ? 'bg-[#34D399]' : 'bg-[#E5A93C]'}`} />
-                X
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    waConnected ? 'bg-[#34D399]' : wa?.status === 'ERROR' ? 'bg-[#F87171]' : 'bg-[#A1A1AA]'
+                  }`}
+                />
+                <span className="font-mono text-[11px]">
+                  {waConnected && wa?.phone ? `WA +${wa.phone}` : `WA ${wa?.status ?? '...'}`}
+                </span>
               </button>
-              {wa && (
-                <button
-                  type="button"
-                  onClick={() => (waConnected ? setTab('overview') : setQrOpen(true))}
-                  className="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-white/10 bg-[#161B23] px-2.5 font-mono text-[11px] text-[#F1F3F5]"
-                >
-                  <span className={`h-1.5 w-1.5 rounded-full ${waDotColor}`} />
-                  WA {waConnected ? 'ON' : wa.status}
-                </button>
-              )}
+
+              <button
+                type="button"
+                onClick={() => setTab('settings')}
+                className="inline-flex min-h-8 items-center gap-2 rounded-full border border-white/[0.1] bg-white/[0.03] px-3 text-xs text-[#FAFAFA] transition-colors hover:border-white/[0.22] hover:bg-white/[0.06]"
+                title={xConfigured ? 'Cookie X aktif' : 'Guest Mode — klik untuk tempel Cookie X'}
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    xConfigured ? 'bg-[#34D399]' : 'bg-[#A1A1AA]'
+                  }`}
+                />
+                <span className="font-mono text-[11px]">{xConfigured ? 'X Cookie' : 'X Guest'}</span>
+              </button>
             </div>
           </div>
 
-          <nav aria-label="Navigasi mobile" className="flex gap-1 overflow-x-auto px-3 pb-2.5">
+          {/* Mobile Tab Bar */}
+          <nav
+            aria-label="Navigasi mobile"
+            className="flex gap-1 overflow-x-auto border-t border-white/[0.06] px-3 py-2 lg:hidden"
+          >
             {NAV_ITEMS.map(({ key, label, icon: Icon }) => {
               const active = tab === key;
               return (
@@ -293,12 +221,10 @@ export function App() {
                   onClick={() => setTab(key)}
                   aria-current={active ? 'page' : undefined}
                   className={`inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-md px-3 text-xs font-medium transition-colors ${
-                    active
-                      ? 'bg-[#1D232E] text-[#F1F3F5] ring-1 ring-white/10'
-                      : 'text-[#9EA6B5] hover:text-[#F1F3F5]'
+                    active ? 'bg-white/[0.1] text-[#FAFAFA]' : 'text-[#A1A1AA] hover:text-[#FAFAFA]'
                   }`}
                 >
-                  <Icon className={`h-3.5 w-3.5 ${active ? 'text-[#E5A93C]' : ''}`} strokeWidth={1.8} />
+                  <Icon className="h-3.5 w-3.5" strokeWidth={1.7} />
                   <span>{label}</span>
                 </button>
               );
@@ -306,14 +232,14 @@ export function App() {
           </nav>
         </header>
 
-        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 lg:px-10 lg:py-8">
+        <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-8 sm:px-8">
           {notice && (
             <div
               role="status"
-              className={`mb-6 flex items-start justify-between gap-3 rounded-lg border px-4 py-3 text-sm ${
+              className={`mb-7 flex items-start justify-between gap-3 rounded-lg border px-4 py-3 text-sm ${
                 notice.isError
-                  ? 'border-[#F98383]/30 bg-[#F98383]/10 text-[#F98383]'
-                  : 'border-[#34D399]/30 bg-[#34D399]/10 text-[#34D399]'
+                  ? 'border-[#F87171]/30 bg-[#F87171]/[0.08] text-[#F87171]'
+                  : 'border-[#34D399]/30 bg-[#34D399]/[0.08] text-[#34D399]'
               }`}
             >
               <p className="leading-relaxed">{notice.text}</p>
