@@ -2,8 +2,10 @@ import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom';
 import {
   Activity,
+  AlertTriangle,
   BarChart3,
   Check,
+  CheckCircle2,
   ChevronDown,
   Eye,
   EyeOff,
@@ -15,6 +17,7 @@ import {
   PenSquare,
   PlayCircle,
   Radio,
+  Search,
   Send,
   Settings,
   ShieldCheck,
@@ -43,6 +46,7 @@ import { RefreshButton } from './components/RefreshButton';
 import { OverviewTab } from './components/OverviewTab';
 import { LoginGate } from './components/LoginGate';
 import { TabSkeleton } from './components/TabSkeleton';
+import { CommandPalette } from './components/CommandPalette';
 import { QrModal } from './components/QrModal';
 
 const ComposeTab = lazy(() =>
@@ -167,7 +171,8 @@ export function App() {
     stars: null,
     url: 'https://github.com/mocasus/relay-hub',
   });
-  const [notice, setNotice] = useState<{ text: string; isError: boolean } | null>(null);
+  const [notice, setNotice] = useState<{ id: number; text: string; isError: boolean } | null>(null);
+  const [cmdOpen, setCmdOpen] = useState(false);
   const [authStatus, setAuthStatus] = useState<{
     checked: boolean;
     enabled: boolean;
@@ -277,7 +282,7 @@ export function App() {
   }, [modeMenuOpen]);
 
   const notify = useCallback((text: string, isError = false) => {
-    setNotice({ text, isError });
+    setNotice({ id: Date.now(), text, isError });
   }, []);
 
   useEffect(() => {
@@ -357,10 +362,15 @@ export function App() {
     }
   }, []);
 
-  // Global keyboard shortcuts (1-8 switch tabs, P privacy blur, R refresh)
+  // Global keyboard shortcuts (Ctrl/Cmd+K command palette, 1-8 tabs, P privacy, R refresh)
   useEffect(() => {
     if (!authStatus.checked || !authStatus.authenticated) return;
     function onKeyDown(e: KeyboardEvent) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCmdOpen((v) => !v);
+        return;
+      }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
       if (
@@ -404,7 +414,8 @@ export function App() {
   );
   const activeModeMeta = ENGINE_MODES[modeIndex] ?? ENGINE_MODES[0];
   const ActiveModeIcon = activeModeMeta.icon;
-  const activeNav = NAV_ITEMS.find((n) => n.key === tab) ?? NAV_ITEMS[0];
+  const activeNavIdx = Math.max(0, NAV_ITEMS.findIndex((n) => n.key === tab));
+  const activeNav = NAV_ITEMS[activeNavIdx] ?? NAV_ITEMS[0];
 
   useEffect(() => {
     applyModeFavicon(relayMode);
@@ -483,48 +494,49 @@ export function App() {
           />
         </div>
 
-        <nav aria-label="Navigasi utama" className="flex-1 space-y-0.5 px-3 py-3">
-          {NAV_ITEMS.map(({ key, label, icon: Icon }, navIdx) => {
-            const active = tab === key;
-            const badge = getCount(key);
-            return (
-              <button
-                key={key}
-                type="button"
-                onClick={() => setTab(key)}
-                aria-current={active ? 'page' : undefined}
-                title={`${label} (tombol ${navIdx + 1})`}
-                className={`group relative flex min-h-9 w-full items-center justify-between rounded-md px-2.5 py-1.5 text-[13px] font-medium transition-colors ${
-                  active
-                    ? 'bg-[var(--bg-active)] text-[var(--fg-primary)]'
-                    : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
-                }`}
-              >
-                <span
-                  aria-hidden="true"
-                  className={`absolute left-0 top-2 bottom-2 w-0.5 rounded-r-full bg-[var(--fg-primary)] transition-[transform,opacity] duration-200 ${
-                    active ? 'scale-y-100 opacity-100' : 'scale-y-0 opacity-0'
+        <nav aria-label="Navigasi utama" className="flex-1 px-3 py-3">
+          <div className="relative flex flex-col gap-0.5">
+            <span
+              aria-hidden="true"
+              className="nav-rail-indicator"
+              style={{ transform: `translateY(${activeNavIdx * 38}px)` }}
+            />
+            {NAV_ITEMS.map(({ key, label, icon: Icon }, navIdx) => {
+              const active = tab === key;
+              const badge = getCount(key);
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setTab(key)}
+                  aria-current={active ? 'page' : undefined}
+                  title={`${label} (tombol ${navIdx + 1})`}
+                  className={`group relative z-10 flex h-9 w-full items-center justify-between rounded-md px-2.5 text-[13px] font-medium transition-colors ${
+                    active
+                      ? 'text-[var(--fg-primary)]'
+                      : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
                   }`}
-                />
-                <span className="flex items-center gap-2.5">
-                  <Icon
-                    className="h-4 w-4 transition-transform duration-150 group-hover:translate-x-0.5"
-                    strokeWidth={1.7}
-                  />
-                  <span>{label}</span>
-                </span>
-                {badge && (
-                  <span
-                    className={`font-mono text-[11px] tabular-nums ${
-                      badge.danger ? 'text-[var(--signal-err)]' : 'text-[var(--fg-secondary)]'
-                    }`}
-                  >
-                    {badge.text}
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Icon
+                      className="h-4 w-4 transition-transform duration-150 group-hover:translate-x-0.5"
+                      strokeWidth={1.7}
+                    />
+                    <span>{label}</span>
                   </span>
-                )}
-              </button>
-            );
-          })}
+                  {badge && (
+                    <span
+                      className={`font-mono text-[11px] tabular-nums ${
+                        badge.danger ? 'text-[var(--signal-err)]' : 'text-[var(--fg-secondary)]'
+                      }`}
+                    >
+                      {badge.text}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
         </nav>
 
         {/* Integrated Engine Mode Controller */}
@@ -619,6 +631,17 @@ export function App() {
               <span className="hidden truncate text-sm font-medium text-[var(--fg-primary)] lg:inline">
                 {activeNav.label}
               </span>
+              <button
+                type="button"
+                onClick={() => setCmdOpen(true)}
+                className="inline-flex min-h-8 items-center gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--fg-secondary)] transition-[border-color,color,background-color] duration-150 hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]"
+                aria-label="Buka Command Palette (Ctrl+K)"
+                title="Command Palette (Ctrl+K)"
+              >
+                <Search className="h-3.5 w-3.5 shrink-0" />
+                <span className="hidden md:inline">Perintah...</span>
+                <kbd className="kbd-cap hidden sm:inline-flex">Ctrl K</kbd>
+              </button>
             </div>
 
             {/* Unified Pill Status Cluster */}
@@ -947,30 +970,71 @@ export function App() {
         </main>
       </div>
 
-      {/* Non-intrusive Floating Toast (never jumps layout or clips on sync) */}
+      {/* Sonner-style Floating Toast with Pause-on-Hover Progress Bar */}
       {notice &&
         createPortal(
           <div
+            key={notice.id}
             role="status"
             style={{
               borderColor: notice.isError ? 'var(--signal-err-border)' : 'var(--signal-live-border)',
               backgroundColor: 'var(--bg-surface)',
-              color: notice.isError ? 'var(--signal-err)' : 'var(--signal-live)',
+              color: 'var(--fg-primary)',
             }}
-            className="animate-toast fixed right-4 bottom-4 left-4 z-50 flex items-start justify-between gap-3 rounded-xl border px-4 py-3 text-sm shadow-2xl sm:left-auto sm:w-full sm:max-w-md"
+            className="toast-shell animate-toast fixed right-4 bottom-4 left-4 z-50 overflow-hidden rounded-xl border px-4 py-3 text-sm shadow-2xl sm:left-auto sm:w-full sm:max-w-md"
           >
-            <p className="min-w-0 flex-1 break-words leading-relaxed">{notice.text}</p>
-            <button
-              type="button"
-              onClick={() => setNotice(null)}
-              className="shrink-0 rounded p-1 text-[var(--fg-secondary)] hover:bg-[var(--bg-active)] hover:text-[var(--fg-primary)]"
-              aria-label="Tutup notifikasi"
-            >
-              <X className="h-4 w-4" />
-            </button>
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                {notice.isError ? (
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--signal-err)]" />
+                ) : (
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[var(--signal-live)]" />
+                )}
+                <p className="min-w-0 flex-1 break-words text-xs leading-relaxed text-[var(--fg-primary)]">
+                  {notice.text}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setNotice(null)}
+                className="shrink-0 rounded p-1 text-[var(--fg-secondary)] hover:bg-[var(--bg-active)] hover:text-[var(--fg-primary)]"
+                aria-label="Tutup notifikasi"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            {!notice.isError && (
+              <div
+                aria-hidden="true"
+                className="toast-progress"
+                style={{ backgroundColor: 'var(--signal-live)' }}
+              />
+            )}
           </div>,
           document.body
         )}
+
+      <CommandPalette
+        open={cmdOpen}
+        activeTab={tab}
+        relayMode={relayMode}
+        theme={theme}
+        privacyHidden={privacyHidden}
+        authEnabled={authStatus.enabled}
+        workspaces={workspaces}
+        activeWorkspaceId={workspaceId}
+        sources={sources}
+        destinations={destinations}
+        onClose={() => setCmdOpen(false)}
+        onNavigate={(nextTab) => setTab(nextTab)}
+        onSelectMode={(mode) => void handleModeChange(mode)}
+        onSelectWorkspace={handleSelectWorkspace}
+        onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+        onTogglePrivacy={() => setPrivacyHidden((v) => !v)}
+        onRefresh={() => void loadAll()}
+        onOpenQr={() => openQrFor()}
+        onLockNow={() => void handleLogout()}
+      />
 
       <QrModal
         open={qrTarget.open}

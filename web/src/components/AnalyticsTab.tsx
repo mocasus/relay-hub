@@ -2,8 +2,10 @@ import { useCallback, useEffect, useState } from 'react';
 import { BarChart3 } from 'lucide-react';
 import type { AnalyticsResponse } from '../../../src/shared/types';
 import { api } from '../api';
+import { AnimatedNumber } from './AnimatedNumber';
 import { PlatformIcon } from './PlatformIcon';
 import { RefreshButton } from './RefreshButton';
+import { SpotlightCard } from './SpotlightCard';
 import { TabSkeleton } from './TabSkeleton';
 
 interface AnalyticsTabProps {
@@ -13,6 +15,7 @@ interface AnalyticsTabProps {
 export function AnalyticsTab({ onNotify }: AnalyticsTabProps) {
   const [data, setData] = useState<AnalyticsResponse | null>(null);
   const [loading, setLoading] = useState(false);
+  const [hoveredDate, setHoveredDate] = useState<string | null>(null);
 
   const loadAnalytics = useCallback(async () => {
     setLoading(true);
@@ -65,68 +68,106 @@ export function AnalyticsTab({ onNotify }: AnalyticsTabProps) {
       </div>
 
       {/* KPI Summary */}
-      <section className="surface-panel stagger-1 grid grid-cols-2 divide-[var(--border-hairline)] overflow-hidden sm:grid-cols-4 sm:divide-x">
+      <SpotlightCard
+        asSection
+        className="stagger-1 grid grid-cols-2 divide-[var(--border-hairline)] overflow-hidden sm:grid-cols-4 sm:divide-x"
+      >
         <div className="px-5 py-4">
           <span className="block text-xs text-[var(--fg-secondary)]">Total Terkirim</span>
           <span className="mt-2 block font-mono text-3xl font-semibold tabular-nums text-[var(--fg-primary)]">
-            {data.summary.totalDelivered}
+            <AnimatedNumber value={data.summary.totalDelivered} />
           </span>
         </div>
         <div className="border-l border-[var(--border-hairline)] px-5 py-4 sm:border-l-0">
           <span className="block text-xs text-[var(--fg-secondary)]">Tingkat Sukses</span>
           <span className="mt-2 block font-mono text-3xl font-semibold tabular-nums text-[var(--signal-live)]">
-            {data.summary.successRate}%
+            <AnimatedNumber value={data.summary.successRate} suffix="%" />
           </span>
         </div>
         <div className="border-t border-[var(--border-hairline)] px-5 py-4 sm:border-t-0">
           <span className="block text-xs text-[var(--fg-secondary)]">Rata-rata / Hari</span>
           <span className="mt-2 block font-mono text-3xl font-semibold tabular-nums text-[var(--fg-primary)]">
-            {data.summary.avgPerDay}
+            <AnimatedNumber value={data.summary.avgPerDay} />
           </span>
         </div>
         <div className="border-t border-l border-[var(--border-hairline)] px-5 py-4 sm:border-t-0 sm:border-l-0">
           <span className="block text-xs text-[var(--fg-secondary)]">Broadcast Aktif</span>
           <span className="mt-2 block font-mono text-3xl font-semibold tabular-nums text-[var(--fg-primary)]">
-            {data.summary.activeBroadcasts}
+            <AnimatedNumber value={data.summary.activeBroadcasts} />
           </span>
         </div>
-      </section>
+      </SpotlightCard>
 
-      {/* 7-Day Activity Chart (Monochrome + Single Signal Accent) */}
-      <section className="surface-panel stagger-2 p-5">
+      {/* 7-Day Activity Chart (Hover Focus Dimming + Live Tabular Pill) */}
+      <SpotlightCard asSection className="stagger-2 p-5">
         <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <BarChart3 className="h-4 w-4 text-[var(--fg-secondary)]" />
             <h2 className="text-sm font-medium text-[var(--fg-primary)]">Pengiriman 7 Hari Terakhir</h2>
           </div>
-          <div className="flex items-center gap-4 font-mono text-[11px] text-[var(--fg-secondary)]">
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-2 w-2 rounded-xs bg-[var(--signal-live)]" />
-              Terkirim
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-2 w-2 rounded-xs bg-[var(--signal-err)]" />
-              Gagal
-            </span>
-          </div>
+          {(() => {
+            const focused = hoveredDate ? data.daily.find((d) => d.date === hoveredDate) : null;
+            if (focused) {
+              return (
+                <div className="inline-flex items-center gap-2.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3 py-0.5 font-mono text-[11px] tabular-nums">
+                  <span className="text-[var(--fg-primary)]">{focused.label}</span>
+                  <span className="text-[var(--signal-live)]">{focused.delivered} terkirim</span>
+                  {focused.failed > 0 && (
+                    <span className="text-[var(--signal-err)]">{focused.failed} gagal</span>
+                  )}
+                </div>
+              );
+            }
+            return (
+              <div className="flex items-center gap-4 font-mono text-[11px] text-[var(--fg-secondary)]">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2 w-2 rounded-xs bg-[var(--signal-live)]" />
+                  Terkirim
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2 w-2 rounded-xs bg-[var(--signal-err)]" />
+                  Gagal
+                </span>
+              </div>
+            );
+          })()}
         </div>
 
-        <div className="grid grid-cols-7 items-end gap-2 sm:gap-4" style={{ height: '180px' }}>
+        <div
+          className="grid grid-cols-7 items-end gap-2 sm:gap-4"
+          style={{ height: '180px' }}
+          onMouseLeave={() => setHoveredDate(null)}
+        >
           {data.daily.map((day) => {
             const total = day.delivered + day.failed;
             const okPct = Math.round((day.delivered / maxDay) * 100);
             const errPct = Math.round((day.failed / maxDay) * 100);
+            const isFocused = hoveredDate === day.date;
+            const isDimmed = hoveredDate !== null && !isFocused;
 
             return (
               <div
                 key={day.date}
-                className="flex h-full flex-col items-center justify-end gap-2"
+                onMouseEnter={() => setHoveredDate(day.date)}
+                className={`flex h-full cursor-default flex-col items-center justify-end gap-2 transition-opacity duration-150 ${
+                  isDimmed ? 'opacity-40' : 'opacity-100'
+                }`}
                 title={`${day.label}: ${day.delivered} terkirim, ${day.failed} gagal`}
               >
-                <span className="font-mono text-[11px] tabular-nums text-[var(--fg-secondary)]">
+                <span
+                  className={`font-mono text-[11px] tabular-nums transition-colors ${
+                    isFocused ? 'font-semibold text-[var(--fg-primary)]' : 'text-[var(--fg-secondary)]'
+                  }`}
+                >
                   {total}
                 </span>
-                <div className="flex h-32 w-full max-w-[38px] flex-col justify-end overflow-hidden rounded-md bg-[var(--bg-elevated)] p-0.5">
+                <div
+                  className={`flex h-32 w-full max-w-[38px] flex-col justify-end overflow-hidden rounded-md bg-[var(--bg-elevated)] p-0.5 transition-[border-color,transform] duration-150 ${
+                    isFocused
+                      ? '-translate-y-0.5 border border-[var(--border-strong)]'
+                      : 'border border-transparent'
+                  }`}
+                >
                   {day.failed > 0 && (
                     <div
                       style={{ height: `${Math.max(8, errPct)}%`, backgroundColor: 'var(--signal-err)' }}
@@ -140,14 +181,18 @@ export function AnalyticsTab({ onNotify }: AnalyticsTabProps) {
                     />
                   )}
                 </div>
-                <span className="truncate font-mono text-[10px] text-[var(--fg-secondary)]">
+                <span
+                  className={`truncate font-mono text-[10px] transition-colors ${
+                    isFocused ? 'text-[var(--fg-primary)]' : 'text-[var(--fg-secondary)]'
+                  }`}
+                >
                   {day.label}
                 </span>
               </div>
             );
           })}
         </div>
-      </section>
+      </SpotlightCard>
 
       {/* Top Sources & Top Destinations */}
       <section className="stagger-3 grid gap-6 md:grid-cols-2">

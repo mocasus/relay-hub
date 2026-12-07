@@ -30,10 +30,12 @@ import type {
 } from '../../../src/shared/types';
 import { parseXCookieInput } from '../../../src/shared/x-cookie';
 import { api, formatRelativeTime, formatTime } from '../api';
+import { AnimatedNumber } from './AnimatedNumber';
 import { Drawer } from './Drawer';
 import { PlatformIcon } from './PlatformIcon';
 import { PrivacyValue } from './PrivacyValue';
 import { RefreshButton } from './RefreshButton';
+import { SpotlightCard } from './SpotlightCard';
 import { TabSkeleton } from './TabSkeleton';
 
 interface OverviewTabProps {
@@ -398,10 +400,11 @@ export function OverviewTab({
         </div>
       </div>
 
-      {/* Structured KPI Metrics Strip */}
-      <section
+      {/* Structured KPI Metrics Strip with Cursor Specular Spotlight & Rolling Numbers */}
+      <SpotlightCard
+        asSection
         aria-label="Metrik pengiriman"
-        className="surface-panel stagger-1 grid grid-cols-2 divide-[var(--border-hairline)] overflow-hidden sm:grid-cols-4 sm:divide-x"
+        className="stagger-1 grid grid-cols-2 divide-[var(--border-hairline)] overflow-hidden sm:grid-cols-4 sm:divide-x"
       >
         <button
           type="button"
@@ -413,7 +416,7 @@ export function OverviewTab({
             <ArrowUpRight className="h-3.5 w-3.5 opacity-0 transition-[transform,opacity] duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:opacity-100" />
           </span>
           <span className="mt-2 block font-mono text-3xl font-semibold tracking-tight tabular-nums text-[var(--fg-primary)]">
-            {overview.counts.delivered24h}
+            <AnimatedNumber value={overview.counts.delivered24h} />
           </span>
         </button>
 
@@ -427,7 +430,7 @@ export function OverviewTab({
             <ArrowUpRight className="h-3.5 w-3.5 opacity-0 transition-[transform,opacity] duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:opacity-100" />
           </span>
           <span className="mt-2 block font-mono text-3xl font-semibold tracking-tight tabular-nums text-[var(--fg-primary)]">
-            {overview.counts.activeSources}
+            <AnimatedNumber value={overview.counts.activeSources} />
             <span className="text-base font-normal text-[var(--fg-secondary)]">
               /{overview.counts.sources}
             </span>
@@ -444,7 +447,7 @@ export function OverviewTab({
             <ArrowUpRight className="h-3.5 w-3.5 opacity-0 transition-[transform,opacity] duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:opacity-100" />
           </span>
           <span className="mt-2 block font-mono text-3xl font-semibold tracking-tight tabular-nums text-[var(--fg-primary)]">
-            {overview.counts.routes}
+            <AnimatedNumber value={overview.counts.routes} />
           </span>
         </button>
 
@@ -458,7 +461,7 @@ export function OverviewTab({
             <ArrowUpRight className="h-3.5 w-3.5 opacity-0 transition-[transform,opacity] duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:opacity-100" />
           </span>
           <span className="mt-2 block font-mono text-3xl font-semibold tracking-tight tabular-nums text-[var(--fg-primary)]">
-            {overview.counts.pending + overview.counts.drafts}
+            <AnimatedNumber value={overview.counts.pending + overview.counts.drafts} />
             <span className="mx-1.5 text-base font-normal text-[var(--fg-secondary)]">/</span>
             <span
               className={
@@ -467,11 +470,11 @@ export function OverviewTab({
                   : 'text-[var(--fg-secondary)]'
               }
             >
-              {overview.counts.failed}
+              <AnimatedNumber value={overview.counts.failed} />
             </span>
           </span>
         </button>
-      </section>
+      </SpotlightCard>
 
       {/* One-Click Settings / Persiapan Cepat */}
       <section aria-label="Persiapan cepat satu klik" className="stagger-2">
@@ -658,7 +661,7 @@ export function OverviewTab({
           </span>
         </div>
 
-        <div className="surface-panel overflow-hidden">
+        <SpotlightCard className="overflow-hidden">
           <div className="pipeline-beam" aria-hidden="true">
             {relayMode !== 'paused' && (
               <div
@@ -792,7 +795,7 @@ export function OverviewTab({
               )}
             </div>
           </div>
-        </div>
+        </SpotlightCard>
       </section>
 
       {/* Connections 2-row List with Telegram-Style Privacy Blur */}
