@@ -31,11 +31,97 @@ async function fetchViaRssBridge(feedUrl: string, username: string): Promise<Nor
   }));
 }
 
+function decodeTikTokSnowflakeIso(id: string): string {
+  try {
+    if (/^\d{15,22}$/.test(id)) {
+      const unixSec = Number(BigInt(id) >> 32n);
+      if (unixSec > 1_450_000_000 && unixSec < 4_102_444_800) {
+        return new Date(unixSec * 1000).toISOString();
+      }
+    }
+  } catch {
+    // Fallback to current timestamp
+  }
+  return new Date().toISOString();
+}
+
+async function fetchViaOfficialEmbed(username: string): Promise<NormalizedPost[]> {
+  const res = await fetch(`https://www.tiktok.com/embed/@${encodeURIComponent(username)}`, {
+    headers: {
+      'User-Agent':
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+      'Accept-Language': 'id-ID,id;q=0.9,en;q=0.8',
+    },
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!res.ok) throw new Error(`TikTok Embed HTTP ${res.status}`);
+
+  const html = await res.text();
+  const match = html.match(
+    /<script id="__FRONTITY_CONNECT_STATE__"[^>]*>([\s\S]*?)<\/script>/
+  );
+  if (!match) return [];
+
+  const state = JSON.parse(match[1]) as {
+    source?: {
+      data?: Record<
+        string,
+        {
+          userInfo?: { uniqueId?: string; nickname?: string };
+          videoList?: Array<{
+            id?: string;
+            desc?: string;
+            coverUrl?: string;
+            originCoverUrl?: string;
+            authorUniqueId?: string;
+            createTime?: number;
+          }>;
+        }
+      >;
+    };
+  };
+
+  const entry = Object.values(state.source?.data ?? {}).find((v) => Array.isArray(v?.videoList));
+  if (!entry?.videoList?.length) return [];
+
+  const handle = entry.userInfo?.uniqueId || username;
+  const authorName = entry.userInfo?.nickname || `@${handle}`;
+
+  return entry.videoList
+    .filter((item): item is NonNullable<typeof item> & { id: string } => Boolean(item?.id))
+    .map((item): NormalizedPost => {
+      const id = String(item.id);
+      const author = item.authorUniqueId || handle;
+      const desc = String(item.desc ?? '').trim();
+      const cover = item.coverUrl || item.originCoverUrl || '';
+      const media: MediaAttachment[] = cover
+        ? [{ type: 'image', url: cover, mimeType: 'image/jpeg', filename: `tiktok-${id}.jpg` }]
+        : [];
+      const publishedAt = item.createTime
+        ? new Date(item.createTime * 1000).toISOString()
+        : decodeTikTokSnowflakeIso(id);
+
+      return {
+        externalId: id,
+        sourceType: 'tiktok',
+        authorHandle: author,
+        authorName,
+        text: desc || `Video TikTok baru dari @${author}`,
+        url: `https://www.tiktok.com/@${author}/video/${id}`,
+        publishedAt,
+        media,
+        metadata: {},
+      };
+    })
+    .sort((a, b) => new Date(a.publishedAt).getTime() - new Date(b.publishedAt).getTime());
+}
+
 async function fetchViaPublicProfile(username: string): Promise<NormalizedPost[]> {
   const res = await fetch(`https://www.tiktok.com/@${encodeURIComponent(username)}`, {
     headers: {
       'User-Agent':
-        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
       'Accept-Language': 'id-ID,id;q=0.9,en;q=0.8',
     },
     signal: AbortSignal.timeout(15_000),
@@ -72,7 +158,7 @@ async function fetchViaPublicProfile(username: string): Promise<NormalizedPost[]
         authorName: `@${username}`,
         text: desc || `Video TikTok baru dari @${username}`,
         url: `https://www.tiktok.com/@${username}/video/${id}`,
-        publishedAt: createTime ? new Date(createTime * 1000).toISOString() : new Date().toISOString(),
+        publishedAt: createTime ? new Date(createTime * 1000).toISOString() : decodeTikTokSnowflakeIso(id),
         media,
         metadata: {},
       };
@@ -105,6 +191,13 @@ export const tiktokAdapter: SourceAdapter = {
     }
 
     try {
+      const embedPosts = await fetchViaOfficialEmbed(username);
+      if (embedPosts.length > 0) return embedPosts;
+    } catch {
+      // Fallback to profile HTML or bridge
+    }
+
+    try {
       const posts = await fetchViaPublicProfile(username);
       if (posts.length > 0) return posts;
     } catch {
@@ -119,7 +212,7 @@ export const tiktokAdapter: SourceAdapter = {
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);
       throw new Error(
-        `TikTok membatasi akses publik @${username} (${detail}). Isi URL Bridge RSSHub sendiri di konfigurasi sumber agar stabil.`
+        `TikTok tidak mengembalikan video publik untuk @${username} (${detail}). Pastikan akun bersifat publik atau isi URL Bridge RSSHub kustom.`
       );
     }
   },

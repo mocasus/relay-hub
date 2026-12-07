@@ -36,18 +36,26 @@ async function fetchViaRssBridge(feedUrl: string, username: string): Promise<Nor
 async function fetchViaWebProfile(username: string, sessionId?: string): Promise<NormalizedPost[]> {
   const headers: Record<string, string> = {
     'User-Agent':
-      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
     'X-IG-App-ID': '936619743392459',
-    Accept: 'application/json',
+    'X-Requested-With': 'XMLHttpRequest',
+    Referer: `https://www.instagram.com/${encodeURIComponent(username)}/`,
+    Accept: '*/*',
   };
   if (sessionId?.trim()) {
     headers.Cookie = `sessionid=${sessionId.trim()};`;
   }
 
-  const res = await fetch(
-    `https://i.instagram.com/api/v1/users/web_profile_info/?username=${encodeURIComponent(username)}`,
+  let res = await fetch(
+    `https://www.instagram.com/api/v1/users/web_profile_info/?username=${encodeURIComponent(username)}`,
     { headers, signal: AbortSignal.timeout(15_000) }
   );
+  if (!res.ok) {
+    res = await fetch(
+      `https://i.instagram.com/api/v1/users/web_profile_info/?username=${encodeURIComponent(username)}`,
+      { headers, signal: AbortSignal.timeout(15_000) }
+    );
+  }
   if (!res.ok) {
     throw new Error(`Instagram API HTTP ${res.status}`);
   }
@@ -133,19 +141,21 @@ export const instagramAdapter: SourceAdapter = {
       return fetchViaRssBridge(cfg.bridgeUrl.trim(), username);
     }
 
+    let webErr = '';
     try {
       const posts = await fetchViaWebProfile(username, cfg.sessionId);
       if (posts.length > 0) return posts;
-    } catch {
-      // Fallback to public RSSHub bridge
+    } catch (err) {
+      webErr = err instanceof Error ? err.message : String(err);
     }
 
     try {
       return await fetchViaRssBridge(`https://rsshub.app/instagram/user/${encodeURIComponent(username)}`, username);
     } catch (err) {
-      const detail = err instanceof Error ? err.message : String(err);
+      const bridgeErr = err instanceof Error ? err.message : String(err);
+      const detail = webErr || bridgeErr;
       throw new Error(
-        `Instagram membatasi akses publik @${username} (${detail}). Isi URL Bridge RSSHub sendiri atau cookie sessionid di konfigurasi sumber.`
+        `Instagram membatasi akses tanpa login untuk @${username} (${detail}). Isi cookie sessionid Instagram atau URL RSS Bridge (RSS.app / FetchRSS / RSSHub mandiri) di konfigurasi sumber.`
       );
     }
   },

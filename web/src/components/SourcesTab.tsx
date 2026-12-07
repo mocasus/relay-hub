@@ -1,5 +1,17 @@
 import { useMemo, useState, type FormEvent } from 'react';
-import { Check, Copy, Eye, Layers, Pause, Play, Plus, RefreshCw, Send, Trash2 } from 'lucide-react';
+import {
+  Check,
+  ChevronDown,
+  Copy,
+  Eye,
+  Layers,
+  Pause,
+  Play,
+  Plus,
+  RefreshCw,
+  Send,
+  Trash2,
+} from 'lucide-react';
 import type {
   DestinationRecord,
   PreviewPostItem,
@@ -11,6 +23,121 @@ import { Drawer } from './Drawer';
 import { PlatformIcon } from './PlatformIcon';
 import { PostPreviewDrawer } from './PostPreviewDrawer';
 import { PrivacyValue } from './PrivacyValue';
+
+interface SourcePlatformMeta {
+  id: SourceType;
+  label: string;
+  shortLabel: string;
+  caption: string;
+  modeTag: string;
+  helpNote: string;
+  branded: boolean;
+}
+
+const SOURCE_PLATFORMS: readonly SourcePlatformMeta[] = [
+  {
+    id: 'x',
+    label: 'X / Twitter',
+    shortLabel: 'X',
+    caption: 'Timeline & media akun publik',
+    modeTag: 'Cookie / Guest',
+    helpNote: 'Memantau postingan terbaru akun X lengkap dengan foto dan video.',
+    branded: false,
+  },
+  {
+    id: 'youtube',
+    label: 'YouTube',
+    shortLabel: 'YouTube',
+    caption: 'Video & Shorts channel baru',
+    modeTag: 'Tanpa API Key',
+    helpNote: 'Memakai Atom Feed resmi YouTube lengkap dengan judul, deskripsi ringkas, dan thumbnail.',
+    branded: true,
+  },
+  {
+    id: 'telegram-public',
+    label: 'Telegram Publik',
+    shortLabel: 'Telegram',
+    caption: 'Channel t.me/s tanpa bot',
+    modeTag: 'Publik t.me',
+    helpNote: 'Membaca preview publik t.me/s/... tanpa perlu Bot Token atau API key Telegram.',
+    branded: true,
+  },
+  {
+    id: 'bluesky',
+    label: 'Bluesky',
+    shortLabel: 'Bluesky',
+    caption: 'Profil & feed ATProto resmi',
+    modeTag: 'API Publik',
+    helpNote: 'Menggunakan API publik resmi Bluesky — gratis, cepat, dan tanpa login.',
+    branded: true,
+  },
+  {
+    id: 'tiktok',
+    label: 'TikTok',
+    shortLabel: 'TikTok',
+    caption: 'Video & cover profil publik',
+    modeTag: 'Embed Publik',
+    helpNote: 'Membaca daftar video profil TikTok publik secara langsung tanpa login atau RSSHub.',
+    branded: true,
+  },
+  {
+    id: 'threads',
+    label: 'Threads',
+    shortLabel: 'Threads',
+    caption: 'Postingan & media profil publik',
+    modeTag: 'Profil Publik',
+    helpNote: 'Membaca postingan terbaru akun Threads publik langsung dari halaman profil.',
+    branded: false,
+  },
+  {
+    id: 'instagram',
+    label: 'Instagram',
+    shortLabel: 'Instagram',
+    caption: 'Feed & Reels profil publik',
+    modeTag: 'Session / Bridge',
+    helpNote: 'Instagram membatasi akses anonim. Isi cookie sessionid atau URL RSS Bridge (RSS.app / FetchRSS / RSSHub mandiri) agar stabil.',
+    branded: true,
+  },
+  {
+    id: 'github-releases',
+    label: 'GitHub Releases',
+    shortLabel: 'GitHub',
+    caption: 'Rilis versi & changelog repo',
+    modeTag: 'API + Atom',
+    helpNote: 'Memantau rilis baru repositori GitHub lewat API resmi dengan fallback Atom Feed tanpa batas rate-limit.',
+    branded: false,
+  },
+  {
+    id: 'rss',
+    label: 'RSS / Atom Feed',
+    shortLabel: 'RSS',
+    caption: 'Blog, portal berita & bridge',
+    modeTag: 'Standar XML',
+    helpNote: 'Mendukung feed RSS 2.0 / Atom standar maupun bridge pihak ketiga seperti RSS-Bridge dan FetchRSS.',
+    branded: true,
+  },
+  {
+    id: 'webhook',
+    label: 'Custom Webhook',
+    shortLabel: 'Webhook',
+    caption: 'Terima push JSON dari luar',
+    modeTag: 'Inbound HTTP',
+    helpNote: 'Membuat endpoint URL unik untuk menerima kiriman POST JSON dari n8n, Make, Zapier, atau skrip kustom.',
+    branded: true,
+  },
+];
+
+const SOURCE_PLATFORM_MAP: Record<SourceType, SourcePlatformMeta> = Object.fromEntries(
+  SOURCE_PLATFORMS.map((p) => [p.id, p])
+) as Record<SourceType, SourcePlatformMeta>;
+
+const INTERVAL_PRESETS = [
+  { sec: 60, label: '60d' },
+  { sec: 90, label: '90d' },
+  { sec: 180, label: '3m' },
+  { sec: 300, label: '5m' },
+  { sec: 900, label: '15m' },
+] as const;
 
 interface SourcesTabProps {
   sources: SourceRecord[];
@@ -260,6 +387,7 @@ export function SourcesTab({
   }
 
   const hasXSource = sources.some((s) => s.type === 'x');
+  const activePlatform = SOURCE_PLATFORM_MAP[type];
 
   return (
     <div className="space-y-8">
@@ -267,7 +395,7 @@ export function SourcesTab({
         <div className="min-w-0">
           <h1 className="text-2xl font-semibold tracking-[-0.03em] text-[var(--fg-primary)]">Sources</h1>
           <p className="mt-1 text-sm text-[var(--fg-secondary)]">
-            Pantau X, YouTube, Telegram Publik, Bluesky, RSS Bridge, dan Custom Webhook.
+            Pantau 10 platform sumber — X, YouTube, Telegram, Bluesky, TikTok, Threads, Instagram, GitHub Releases, RSS, dan Webhook.
           </p>
         </div>
 
@@ -296,16 +424,7 @@ export function SourcesTab({
 
       {/* Quick Platform Shortcuts */}
       <div className="flex flex-wrap items-center gap-2" aria-label="Tambah cepat berdasarkan platform">
-        {(
-          [
-            { id: 'x', label: 'X / Twitter', branded: false },
-            { id: 'youtube', label: 'YouTube', branded: true },
-            { id: 'telegram-public', label: 'Telegram Publik', branded: true },
-            { id: 'bluesky', label: 'Bluesky', branded: true },
-            { id: 'rss', label: 'RSS / IG-TikTok Bridge', branded: true },
-            { id: 'webhook', label: 'Custom Webhook', branded: true },
-          ] as const
-        ).map((item) => (
+        {SOURCE_PLATFORMS.map((item) => (
           <button
             key={item.id}
             type="button"
@@ -313,7 +432,7 @@ export function SourcesTab({
               setType(item.id);
               setDrawerMode('single');
             }}
-            className="inline-flex min-h-8 items-center gap-2 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--fg-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]"
+            className="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--fg-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]"
           >
             <PlatformIcon platform={item.id} size={13} branded={item.branded} />
             <span>+ {item.label}</span>
@@ -368,7 +487,7 @@ export function SourcesTab({
                   />
                   <span className="truncate text-sm font-medium text-[var(--fg-primary)]">{s.name}</span>
                   <span className="shrink-0 rounded border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-1.5 py-0.5 font-mono text-[10px] uppercase text-[var(--fg-secondary)]">
-                    {s.type}
+                    {SOURCE_PLATFORM_MAP[s.type]?.shortLabel ?? s.type}
                   </span>
                   {!s.enabled && (
                     <span className="font-mono text-[11px] text-[var(--fg-secondary)]">Dijeda</span>
@@ -487,45 +606,147 @@ export function SourcesTab({
         open={drawerMode === 'single'}
         onClose={() => setDrawerMode(null)}
         title="Tambah Sumber"
-        subtitle="Pantau akun X, YouTube Channel, RSS/IG/TikTok Bridge, atau Custom Webhook."
+        subtitle="Pilih salah satu dari 10 platform sumber lalu masukkan identitas akun, repo, atau URL feed."
+        wide
       >
-        <form onSubmit={handleAdd} className="space-y-5">
+        <form onSubmit={handleAdd} className="space-y-6">
           <div>
-            <p className="mb-2 text-xs font-medium text-[var(--fg-secondary)]">Platform Sumber</p>
-            <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-1.5 sm:grid-cols-3">
-              {(
-                [
-                  { id: 'x', label: 'X / Twitter', branded: false },
-                  { id: 'youtube', label: 'YouTube', branded: true },
-                  { id: 'telegram-public', label: 'Telegram', branded: true },
-                  { id: 'bluesky', label: 'Bluesky', branded: true },
-                  { id: 'instagram', label: 'Instagram', branded: true },
-                  { id: 'tiktok', label: 'TikTok', branded: true },
-                  { id: 'threads', label: 'Threads', branded: false },
-                  { id: 'github-releases', label: 'GitHub Rel', branded: false },
-                  { id: 'rss', label: 'RSS / Bridge', branded: true },
-                  { id: 'webhook', label: 'Webhook', branded: true },
-                ] as const
-              ).map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  data-active={type === item.id}
-                  onClick={() => setType(item.id)}
-                  className="segmented-item justify-center !px-2 !text-xs"
-                >
-                  <PlatformIcon platform={item.id} size={13} branded={item.branded} />
-                  {item.label}
-                </button>
-              ))}
+            <div className="mb-2.5 flex items-center justify-between gap-2">
+              <p className="text-xs font-medium text-[var(--fg-secondary)]">Platform Sumber</p>
+              <span className="font-mono text-[11px] text-[var(--fg-secondary)]">10 platform tersedia</span>
+            </div>
+            <div
+              className="grid grid-cols-1 gap-2 sm:grid-cols-2"
+              role="radiogroup"
+              aria-label="Pilih platform sumber"
+            >
+              {SOURCE_PLATFORMS.map((item) => {
+                const selected = type === item.id;
+                const modeLabel =
+                  item.id === 'x' ? (xConfigured ? 'Cookie Aktif' : 'Guest Mode') : item.modeTag;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    onClick={() => setType(item.id)}
+                    className={`flex items-start gap-3 rounded-lg border px-3 py-2.5 text-left transition-colors ${
+                      selected
+                        ? 'border-[var(--signal-live-border)] bg-[var(--bg-elevated)] text-[var(--fg-primary)]'
+                        : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--fg-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]'
+                    }`}
+                  >
+                    <span className="mt-0.5 shrink-0">
+                      <PlatformIcon platform={item.id} size={16} branded={item.branded} />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-[var(--fg-primary)]">
+                          {item.label}
+                        </span>
+                        <span
+                          className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] ${
+                            selected
+                              ? 'border-[var(--signal-live-border)] bg-[var(--signal-live-bg)] text-[var(--signal-live)]'
+                              : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--fg-secondary)]'
+                          }`}
+                        >
+                          {modeLabel}
+                        </span>
+                      </span>
+                      <span className="mt-0.5 block text-[11px] leading-snug text-[var(--fg-secondary)]">
+                        {item.caption}
+                      </span>
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
-          {(type === 'instagram' || type === 'tiktok' || type === 'threads') && (
-            <div className="space-y-3">
+          <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3.5 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <PlatformIcon platform={activePlatform.id} size={15} branded={activePlatform.branded} />
+                <span className="text-xs font-semibold text-[var(--fg-primary)]">
+                  Konfigurasi {activePlatform.label}
+                </span>
+              </div>
+              {type === 'x' && !xConfigured && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDrawerMode(null);
+                    onOpenSettings();
+                  }}
+                  className="font-mono text-[11px] text-[var(--signal-live)] underline underline-offset-2 hover:opacity-80"
+                >
+                  Pasang Cookie X
+                </button>
+              )}
+            </div>
+            <p className="mt-1 text-xs leading-relaxed text-[var(--fg-secondary)]">
+              {activePlatform.helpNote}
+            </p>
+          </div>
+
+          {type === 'instagram' && (
+            <div className="space-y-4">
+              <div>
+                <label htmlFor="source-ig-user" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
+                  Username atau URL Profil Instagram
+                </label>
+                <input
+                  id="source-ig-user"
+                  type="text"
+                  required
+                  value={socialUser}
+                  onChange={(e) => setSocialUser(e.target.value)}
+                  placeholder="@infoteknologi atau https://instagram.com/infoteknologi"
+                  className="field-input font-mono text-xs"
+                />
+              </div>
+
+              <div className="space-y-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-3.5">
+                <p className="text-xs font-medium text-[var(--fg-primary)]">
+                  Akses Feed Instagram (pilih salah satu agar tidak terkena limit 429)
+                </p>
+                <div>
+                  <label htmlFor="source-ig-session" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
+                    Cookie sessionid Instagram
+                  </label>
+                  <input
+                    id="source-ig-session"
+                    type="password"
+                    value={igSessionId}
+                    onChange={(e) => setIgSessionId(e.target.value)}
+                    placeholder="Tempel nilai cookie sessionid dari browser"
+                    className="field-input font-mono text-xs"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="source-ig-bridge" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
+                    Atau URL RSS Bridge (RSS.app / FetchRSS / RSSHub mandiri)
+                  </label>
+                  <input
+                    id="source-ig-bridge"
+                    type="url"
+                    value={socialBridgeUrl}
+                    onChange={(e) => setSocialBridgeUrl(e.target.value)}
+                    placeholder="https://rss.app/feeds/xxxx.xml"
+                    className="field-input font-mono text-xs"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {(type === 'tiktok' || type === 'threads') && (
+            <div className="space-y-3.5">
               <div>
                 <label htmlFor="source-social-user" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
-                  Username atau URL Profil {type === 'instagram' ? 'Instagram' : type === 'tiktok' ? 'TikTok' : 'Threads'}
+                  Username atau URL Profil {type === 'tiktok' ? 'TikTok' : 'Threads'}
                 </label>
                 <input
                   id="source-social-user"
@@ -533,38 +754,37 @@ export function SourcesTab({
                   required
                   value={socialUser}
                   onChange={(e) => setSocialUser(e.target.value)}
-                  placeholder={type === 'instagram' ? '@infoteknologi' : type === 'tiktok' ? '@akun_tiktok' : '@zuck'}
+                  placeholder={
+                    type === 'tiktok'
+                      ? '@akun_tiktok atau https://www.tiktok.com/@akun_tiktok'
+                      : '@zuck atau https://www.threads.com/@zuck'
+                  }
                   className="field-input font-mono text-xs"
                 />
               </div>
-              <div>
-                <label htmlFor="source-social-bridge" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
-                  URL Bridge RSSHub Kustom (Opsional — disarankan agar stabil)
-                </label>
-                <input
-                  id="source-social-bridge"
-                  type="url"
-                  value={socialBridgeUrl}
-                  onChange={(e) => setSocialBridgeUrl(e.target.value)}
-                  placeholder={`https://rsshub.example.com/${type}/user/...`}
-                  className="field-input font-mono text-xs"
-                />
-              </div>
-              {type === 'instagram' && (
-                <div>
-                  <label htmlFor="source-ig-session" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
-                    Cookie sessionid Instagram (Opsional)
+
+              <details className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3.5 py-2.5">
+                <summary className="flex cursor-pointer list-none items-center justify-between text-xs font-medium text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]">
+                  <span>Opsi lanjutan: URL Bridge RSSHub kustom (opsional)</span>
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+                </summary>
+                <div className="mt-3">
+                  <label htmlFor="source-social-bridge" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
+                    URL Feed Bridge
                   </label>
                   <input
-                    id="source-ig-session"
-                    type="password"
-                    value={igSessionId}
-                    onChange={(e) => setIgSessionId(e.target.value)}
-                    placeholder="Isi jika ingin akses langsung profil Instagram tanpa bridge"
+                    id="source-social-bridge"
+                    type="url"
+                    value={socialBridgeUrl}
+                    onChange={(e) => setSocialBridgeUrl(e.target.value)}
+                    placeholder={`https://rsshub.example.com/${type}/user/...`}
                     className="field-input font-mono text-xs"
                   />
+                  <p className="mt-1.5 text-[11px] text-[var(--fg-secondary)]">
+                    Kosongkan untuk membaca profil publik langsung tanpa server bridge tambahan.
+                  </p>
                 </div>
-              )}
+              </details>
             </div>
           )}
 
@@ -580,12 +800,9 @@ export function SourcesTab({
                   required
                   value={ghRepo}
                   onChange={(e) => setGhRepo(e.target.value)}
-                  placeholder="mocasus/relay-hub"
+                  placeholder="mocasus/relay-hub atau https://github.com/owner/repo"
                   className="field-input font-mono text-xs"
                 />
-                <p className="mt-1.5 text-[11px] text-[var(--fg-secondary)]">
-                  Menggunakan GitHub Releases API resmi gratis tanpa token — otomatis kirim info versi & ringkasan changelog saat rilis baru keluar.
-                </p>
               </div>
               <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--fg-primary)]">
                 <input
@@ -613,9 +830,6 @@ export function SourcesTab({
                 placeholder="@infosemarang atau https://t.me/infosemarang"
                 className="field-input font-mono text-xs"
               />
-              <p className="mt-1.5 text-[11px] text-[var(--fg-secondary)]">
-                Membaca preview publik <code className="font-mono">t.me/s/...</code> — tanpa perlu Bot Token atau API key Telegram.
-              </p>
             </div>
           )}
 
@@ -633,16 +847,13 @@ export function SourcesTab({
                 placeholder="bsky.app atau akun.bsky.social"
                 className="field-input font-mono text-xs"
               />
-              <p className="mt-1.5 text-[11px] text-[var(--fg-secondary)]">
-                Memakai API publik resmi Bluesky — gratis, stabil, dan tanpa login/cookie.
-              </p>
             </div>
           )}
 
           {type === 'x' && (
             <div>
               <label htmlFor="source-x-user" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
-                Username atau URL profil X
+                Username atau URL Profil X
               </label>
               <input
                 id="source-x-user"
@@ -650,7 +861,7 @@ export function SourcesTab({
                 required
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                placeholder="@kulinersemarang"
+                placeholder="@kulinersemarang atau https://x.com/kulinersemarang"
                 className="field-input font-mono text-xs"
               />
             </div>
@@ -670,16 +881,13 @@ export function SourcesTab({
                 placeholder="@nexcarlos atau https://www.youtube.com/@namachannel"
                 className="field-input font-mono text-xs"
               />
-              <p className="mt-1.5 text-[11px] text-[var(--fg-secondary)]">
-                Menggunakan Atom Feed resmi YouTube tanpa perlu API key — lengkap dengan judul, deskripsi ringkas, link, dan thumbnail.
-              </p>
             </div>
           )}
 
           {type === 'rss' && (
             <div>
               <label htmlFor="source-rss-url" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
-                URL RSS / Atom Feed (termasuk IG/TikTok RSSHub Bridge)
+                URL RSS / Atom Feed
               </label>
               <input
                 id="source-rss-url"
@@ -687,12 +895,9 @@ export function SourcesTab({
                 required
                 value={feedUrl}
                 onChange={(e) => setFeedUrl(e.target.value)}
-                placeholder="https://rsshub.app/instagram/user/kulinersemarang"
+                placeholder="https://github.blog/feed/"
                 className="field-input font-mono text-xs"
               />
-              <p className="mt-1.5 text-[11px] text-[var(--fg-secondary)]">
-                Mendukung blog/berita RSS standar maupun bridge Instagram/TikTok (RSSHub, RSS-Bridge, FetchRSS).
-              </p>
             </div>
           )}
 
@@ -717,43 +922,63 @@ export function SourcesTab({
             </div>
           )}
 
-          <div>
-            <label htmlFor="source-label" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
-              Label (Opsional)
-            </label>
-            <input
-              id="source-label"
-              type="text"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder={type === 'webhook' ? 'Contoh: Webhook IG Kuliner' : 'Otomatis dari sumber'}
-              className="field-input"
-            />
-          </div>
-
-          {type !== 'webhook' && (
-            <div>
-              <label htmlFor="source-interval" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
-                Interval Cek (detik)
+          <div className="grid grid-cols-1 gap-4 border-t border-[var(--border-hairline)] pt-4 sm:grid-cols-2">
+            <div className={type === 'webhook' ? 'sm:col-span-2' : ''}>
+              <label htmlFor="source-label" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
+                Label Sumber (Opsional)
               </label>
               <input
-                id="source-interval"
-                type="number"
-                min={30}
-                max={86400}
-                value={pollIntervalSec}
-                onChange={(e) => setPollIntervalSec(Number(e.target.value))}
-                className="field-input font-mono tabular-nums"
+                id="source-label"
+                type="text"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder={type === 'webhook' ? 'Contoh: Webhook Berita n8n' : 'Otomatis dari nama akun / feed'}
+                className="field-input text-xs"
               />
             </div>
-          )}
+
+            {type !== 'webhook' && (
+              <div>
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <label htmlFor="source-interval" className="text-xs font-medium text-[var(--fg-secondary)]">
+                    Interval Cek (detik)
+                  </label>
+                  <div className="flex items-center gap-1">
+                    {INTERVAL_PRESETS.map((preset) => (
+                      <button
+                        key={preset.sec}
+                        type="button"
+                        onClick={() => setPollIntervalSec(preset.sec)}
+                        className={`rounded border px-1.5 py-0.5 font-mono text-[10px] tabular-nums transition-colors ${
+                          pollIntervalSec === preset.sec
+                            ? 'border-[var(--signal-live-border)] bg-[var(--signal-live-bg)] text-[var(--signal-live)]'
+                            : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <input
+                  id="source-interval"
+                  type="number"
+                  min={30}
+                  max={86400}
+                  value={pollIntervalSec}
+                  onChange={(e) => setPollIntervalSec(Number(e.target.value))}
+                  className="field-input font-mono text-xs tabular-nums"
+                />
+              </div>
+            )}
+          </div>
 
           <div className="flex justify-end gap-2 border-t border-[var(--border-hairline)] pt-4">
             <button type="button" onClick={() => setDrawerMode(null)} className="btn-secondary">
               Batal
             </button>
             <button type="submit" disabled={submitting} className="btn-primary">
-              {submitting ? 'Menyimpan...' : 'Simpan Sumber'}
+              {submitting ? 'Menyimpan...' : `Simpan ${activePlatform.label}`}
             </button>
           </div>
         </form>
