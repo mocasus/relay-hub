@@ -1,22 +1,12 @@
 import type { TuiTabKey, ViewDefinition } from '../state.js';
+import { analyticsView } from './analytics.js';
 import { composeView } from './compose.js';
 import { destinationsView } from './destinations.js';
 import { overviewView } from './overview.js';
+import { queueView } from './queue.js';
+import { routesView } from './routes.js';
+import { settingsView } from './settings.js';
 import { sourcesView } from './sources.js';
-
-function placeholderView(title: string): ViewDefinition {
-  return {
-    title,
-    footerHints: '[j/k] Gerak',
-    renderList: (buf, rect) => {
-      buf.writeText(rect.x, rect.y, `Memuat ${title}...`);
-    },
-    renderInspector: (buf, rect) => {
-      buf.writeText(rect.x, rect.y, `Inspector ${title}`);
-    },
-    handleKey: () => false,
-  };
-}
 
 export function createAllViews(): Record<TuiTabKey, ViewDefinition> {
   return {
@@ -24,9 +14,9 @@ export function createAllViews(): Record<TuiTabKey, ViewDefinition> {
     compose: composeView,
     sources: sourcesView,
     destinations: destinationsView,
-    routes: placeholderView('ROUTES'),
-    queue: placeholderView('QUEUE'),
-    analytics: placeholderView('ANALYTICS'),
-    settings: placeholderView('SETTINGS'),
+    routes: routesView,
+    queue: queueView,
+    analytics: analyticsView,
+    settings: settingsView,
   };
 }
