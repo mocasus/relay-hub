@@ -354,6 +354,25 @@ export function App() {
     return () => evtSource.close();
   }, [loadAll, authStatus.checked, authStatus.authenticated]);
 
+  const handleSyncSourceFromCmd = useCallback(
+    async (source: SourceRecord) => {
+      notify(`Menyinkronkan ${source.name}...`);
+      try {
+        const res = await api.syncSource(source.id);
+        notify(
+          `${source.name} tersinkron: ${res.result.fetchedCount} post terbaca, ${res.result.newItemsCount} baru.`
+        );
+        void loadAll();
+      } catch (err) {
+        notify(err instanceof Error ? err.message : String(err), true);
+      }
+    },
+    [notify, loadAll]
+  );
+
+  const isMac =
+    typeof navigator !== 'undefined' && /mac|iphone|ipad/i.test(navigator.platform || navigator.userAgent);
+
   const handleLogout = useCallback(async () => {
     try {
       await api.logout();
@@ -634,13 +653,13 @@ export function App() {
               <button
                 type="button"
                 onClick={() => setCmdOpen(true)}
-                className="inline-flex min-h-8 items-center gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--fg-secondary)] transition-[border-color,color,background-color] duration-150 hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]"
+                className="group inline-flex min-h-8 items-center gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--fg-secondary)] transition-[border-color,color,background-color] duration-150 hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]"
                 aria-label="Buka Command Palette (Ctrl+K)"
                 title="Command Palette (Ctrl+K)"
               >
-                <Search className="h-3.5 w-3.5 shrink-0" />
+                <Search className="h-3.5 w-3.5 shrink-0 transition-colors duration-150 group-hover:text-[var(--fg-primary)]" />
                 <span className="hidden md:inline">Perintah...</span>
-                <kbd className="kbd-cap hidden sm:inline-flex">Ctrl K</kbd>
+                <kbd className="kbd-cap hidden sm:inline-flex">{isMac ? '⌘K' : 'Ctrl K'}</kbd>
               </button>
             </div>
 
@@ -1019,6 +1038,8 @@ export function App() {
         activeTab={tab}
         relayMode={relayMode}
         theme={theme}
+        density={density}
+        accent={accent}
         privacyHidden={privacyHidden}
         authEnabled={authStatus.enabled}
         workspaces={workspaces}
@@ -1029,7 +1050,10 @@ export function App() {
         onNavigate={(nextTab) => setTab(nextTab)}
         onSelectMode={(mode) => void handleModeChange(mode)}
         onSelectWorkspace={handleSelectWorkspace}
+        onSyncSource={(src) => void handleSyncSourceFromCmd(src)}
         onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+        onChangeDensity={setDensity}
+        onChangeAccent={setAccent}
         onTogglePrivacy={() => setPrivacyHidden((v) => !v)}
         onRefresh={() => void loadAll()}
         onOpenQr={() => openQrFor()}
