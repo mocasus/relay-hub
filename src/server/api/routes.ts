@@ -15,6 +15,13 @@ import type { SourcePoller } from '../engine/poller.js';
 import type { BroadcastScheduler } from '../engine/broadcast-scheduler.js';
 import { getSourceAdapter, listSourceAdapters } from '../adapters/sources/registry.js';
 import {
+  buildClearSessionCookie,
+  buildSessionCookie,
+  createSessionToken,
+  isRequestAuthenticated,
+  verifyDashboardPassword,
+} from '../auth.js';
+import {
   buildRettiwtApiKey,
   cleanUsername,
   createRettiwtClient,
@@ -191,6 +198,15 @@ const updateSettingsSchema = z.object({
   wahaSession: z.string().trim().optional(),
   xAuthToken: z.string().trim().optional(),
   xCt0: z.string().trim().optional(),
+  xProxyUrl: z
+    .string()
+    .trim()
+    .max(500)
+    .refine(
+      (val) => !val || /^(https?|socks4a?|socks5h?|socks):\/\/.+/i.test(val),
+      'URL proxy harus diawali http://, https://, atau socks5://'
+    )
+    .optional(),
   xRawCookie: z.string().optional(),
   minSendDelayMs: z.number().int().min(0).max(300_000).optional(),
   maxSendJitterMs: z.number().int().min(0).max(60_000).optional(),
@@ -216,9 +232,63 @@ export function createApiRouter(deps: {
   scheduler?: BroadcastScheduler;
   dataDir: string;
   autoSeedOnCreate?: boolean;
+  dashboardPassword?: string;
 }) {
-  const { repo, poller, scheduler, dataDir, autoSeedOnCreate = true } = deps;
+  const {
+    repo,
+    poller,
+    scheduler,
+    dataDir,
+    autoSeedOnCreate = true,
+    dashboardPassword = '',
+  } = deps;
   const router = express.Router();
+
+  // Optional dashboard passcode auth (inactive when DASHBOARD_PASSWORD is empty)
+  router.get('/auth/status', (req, res) => {
+    const enabled = Boolean(dashboardPassword);
+    res.json({
+      enabled,
+      authenticated: enabled ? isRequestAuthenticated(req, dashboardPassword) : true,
+    });
+  });
+
+  router.post('/auth/login', (req, res) => {
+    if (!dashboardPassword) {
+      return res.json({ ok: true, enabled: false });
+    }
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    if (!verifyDashboardPassword(password, dashboardPassword)) {
+      return res.status(401).json({ error: 'Password salah.' });
+    }
+    const token = createSessionToken(dashboardPassword);
+    const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https';
+    res.setHeader('Set-Cookie', buildSessionCookie(token, { secure: isHttps }));
+    return res.json({ ok: true, enabled: true });
+  });
+
+  router.post('/auth/logout', (_req, res) => {
+    res.setHeader('Set-Cookie', buildClearSessionCookie());
+    res.json({ ok: true });
+  });
+
+  if (dashboardPassword) {
+    router.use((req, res, next) => {
+      if (
+        req.path === '/health' ||
+        req.path === '/auth/status' ||
+        req.path === '/auth/login' ||
+        req.path === '/auth/logout' ||
+        req.path.startsWith('/webhooks/in/')
+      ) {
+        return next();
+      }
+      if (isRequestAuthenticated(req, dashboardPassword)) {
+        return next();
+      }
+      return res.status(401).json({ error: 'Autentikasi diperlukan.', authRequired: true });
+    });
+  }
 
   function getWorkspaceId(req: Request): string {
     const raw = String(req.headers['x-workspace-id'] ?? req.query.workspaceId ?? 'default').trim();
@@ -1484,6 +1554,13 @@ export function createApiRouter(deps: {
     res.json({ delivery: updated });
   });
 
+  router.post('/deliveries/:id/send-now', (req, res) => {
+    const updated = repo.sendDeliveryNow(req.params.id);
+    if (!updated) return res.status(404).json({ error: 'Delivery tidak ditemukan' });
+    hubEvents.publish('delivery.updated', { deliveryId: updated.id, status: updated.status });
+    res.json({ delivery: updated });
+  });
+
   router.post('/deliveries/:id/approve', (req, res) => {
     const renderedText =
       typeof req.body?.renderedText === 'string' ? req.body.renderedText : undefined;
@@ -1541,6 +1618,8 @@ export function createApiRouter(deps: {
       const current = repo.getSettings();
       let authToken = typeof req.body?.xAuthToken === 'string' ? req.body.xAuthToken : current.xAuthToken;
       let ct0 = typeof req.body?.xCt0 === 'string' ? req.body.xCt0 : current.xCt0;
+      const proxyUrl =
+        typeof req.body?.xProxyUrl === 'string' ? req.body.xProxyUrl.trim() : current.xProxyUrl;
 
       if (typeof req.body?.xRawCookie === 'string' && req.body.xRawCookie.trim()) {
         const parsed = parseXCookieInput(req.body.xRawCookie);
@@ -1550,7 +1629,10 @@ export function createApiRouter(deps: {
 
       const apiKey = buildRettiwtApiKey(authToken, ct0);
       const probe = await withXRetry((attempt) =>
-        createRettiwtClient(apiKey, { useFetchAdapter: attempt > 0 }).user.details('X')
+        createRettiwtClient(apiKey, {
+          useFetchAdapter: attempt > 0,
+          proxyUrl: proxyUrl || undefined,
+        }).user.details('X')
       );
       res.json({
         ok: true,

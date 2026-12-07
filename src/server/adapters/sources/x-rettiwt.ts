@@ -85,9 +85,9 @@ const preservingRettiwtErrorHandler: IErrorHandler = {
 
 export function createRettiwtClient(
   apiKey?: string,
-  opts?: { useFetchAdapter?: boolean }
+  opts?: { useFetchAdapter?: boolean; proxyUrl?: string }
 ): Rettiwt {
-  const proxyUrl = process.env.X_PROXY_URL?.trim() || undefined;
+  const proxyUrl = (opts?.proxyUrl ?? process.env.X_PROXY_URL ?? '').trim() || undefined;
   const config: IRettiwtConfig = {
     ...(apiKey ? { apiKey } : {}),
     timeout: 20_000,
@@ -252,12 +252,13 @@ export const xRettiwtAdapter: SourceAdapter = {
     }
 
     const apiKey = buildRettiwtApiKey(ctx.settings.xAuthToken, ctx.settings.xCt0);
+    const proxyUrl = ctx.settings.xProxyUrl?.trim() || undefined;
 
     try {
       let userId = cfg.userId;
       if (!userId) {
         const details = await withXRetry((attempt) =>
-          createRettiwtClient(apiKey, { useFetchAdapter: attempt > 0 }).user.details(username)
+          createRettiwtClient(apiKey, { useFetchAdapter: attempt > 0, proxyUrl }).user.details(username)
         );
         if (!details?.id) {
           throw new Error(`Akun X @${username} tidak ditemukan atau tidak bisa diakses`);
@@ -267,7 +268,7 @@ export const xRettiwtAdapter: SourceAdapter = {
       }
 
       const timeline = await withXRetry((attempt) =>
-        createRettiwtClient(apiKey, { useFetchAdapter: attempt > 0 }).user.timeline(userId, 20)
+        createRettiwtClient(apiKey, { useFetchAdapter: attempt > 0, proxyUrl }).user.timeline(userId, 20)
       );
       const list = (timeline?.list ?? []) as unknown as RawRettiwtTweet[];
 

@@ -11,5 +11,7 @@ export const envConfig = {
   wahaSession: process.env.WAHA_SESSION ?? 'default',
   xAuthToken: process.env.X_COOKIE_AUTH_TOKEN ?? '',
   xCt0: process.env.X_COOKIE_CT0 ?? '',
+  xProxyUrl: (process.env.X_PROXY_URL ?? '').trim(),
+  dashboardPassword: (process.env.DASHBOARD_PASSWORD ?? '').trim(),
   minSendDelayMs: Number(process.env.MIN_SEND_DELAY_MS ?? 15000),
 };

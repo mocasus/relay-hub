@@ -352,6 +352,7 @@ export interface AppSettings {
   wahaSession: string;
   xAuthToken: string;
   xCt0: string;
+  xProxyUrl: string;
   minSendDelayMs: number;
   maxSendJitterMs: number;
   maxDeliveryAttempts: number;

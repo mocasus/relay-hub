@@ -236,6 +236,7 @@ export class RelayRepository {
       wahaSession: map.get('wahaSession') ?? envConfig.wahaSession,
       xAuthToken: map.get('xAuthToken') ?? envConfig.xAuthToken,
       xCt0: map.get('xCt0') ?? envConfig.xCt0,
+      xProxyUrl: (map.get('xProxyUrl') ?? envConfig.xProxyUrl).trim(),
       minSendDelayMs: Number(map.get('minSendDelayMs') ?? envConfig.minSendDelayMs),
       maxSendJitterMs: Number(map.get('maxSendJitterMs') ?? 5000),
       maxDeliveryAttempts: Math.max(1, Math.min(10, Number(map.get('maxDeliveryAttempts') ?? 4))),
@@ -1144,6 +1145,17 @@ export class RelayRepository {
          SET status = 'PENDING', attempts = 0, last_error = NULL,
              next_attempt_at = datetime('now'), updated_at = datetime('now')
          WHERE id = ?`
+      )
+      .run(id);
+    return this.getDelivery(id);
+  }
+
+  sendDeliveryNow(id: string): DeliveryRecord | null {
+    this.db
+      .prepare(
+        `UPDATE deliveries
+         SET next_attempt_at = datetime('now'), updated_at = datetime('now')
+         WHERE id = ? AND status = 'PENDING'`
       )
       .run(id);
     return this.getDelivery(id);

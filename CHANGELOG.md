@@ -24,6 +24,12 @@ Catatan lengkap setiap pembaruan, perbaikan, dan fungsi pada RelayHub.
   - **Grup WhatsApp (`whatsapp-group`, `@g.us`)** lengkap dengan tombol 1-klik **Pindai Grup** auto-discovery dari akun WA yang terhubung.
   - **Custom Outbound Webhook (`webhook-out`)**: Kirim payload JSON terstruktur + header secret opsional ke n8n, Make, Zapier, WordPress, atau bot kustom.
 
+### Pilar 4: Keandalan Polling X, Keamanan Akses & Performa Dashboard
+- **Auto-Retry Transien, Stagger & Proxy X (`xProxyUrl`)**: Adapter X (`src/server/adapters/sources/x-rettiwt.ts`) kini mendukung timeout 20 detik, auto-retry hingga 3x dengan fallback transport `fetch` Node 24 untuk gangguan `ECONNRESET`/`socket hang up`/`ETIMEDOUT`, pelestarian pesan error asli (tidak lagi tertelan menjadi `Unknown error`), polling X bergantian di `SourcePoller`, serta pengaturan **Proxy X (HTTP/HTTPS/SOCKS5)** langsung di Settings UI.
+- **Opsional Proteksi Password Dashboard (`DASHBOARD_PASSWORD`)**: Kunci akses dashboard & API memakai cookie sesi `HttpOnly` bertanda tangan HMAC-SHA256 (atau header `Authorization: Bearer`) saat dipasang di LAN/VPS, tanpa mengganggu endpoint `/api/health` dan `/api/webhooks/in/:sourceId`.
+- **Queue Countdown & Kirim Sekarang (`POST /api/deliveries/:id/send-now`)**: Menampilkan hitungan mundur live pada job `PENDING` yang sedang menunggu jadwal retry atau Quiet Hours, lengkap dengan tombol **Kirim Sekarang** untuk melepas penundaan seketika.
+- **Code-Splitting Tab Dashboard**: `QueueAndSettings.tsx` dipecah menjadi `QueueTab.tsx` dan `SettingsTab.tsx`, serta 7 tab sekunder dimuat secara `React.lazy`—memangkas bundle utama Vite dari `534 KB` menjadi `325 KB` tanpa peringatan chunk.
+
 ---
 
 ## v1.5.2 — 2026-12-07

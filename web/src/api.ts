@@ -80,7 +80,13 @@ async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
     );
   }
 
-  const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+  const data = (await res.json().catch(() => ({}))) as T & {
+    error?: string;
+    authRequired?: boolean;
+  };
+  if (res.status === 401 && data.authRequired && typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('relayhub:unauthorized'));
+  }
   if (!res.ok) {
     throw new Error(data.error || `Permintaan gagal (${res.status})`);
   }
@@ -88,6 +94,16 @@ async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  getAuthStatus: () =>
+    apiRequest<{ enabled: boolean; authenticated: boolean }>('/api/auth/status'),
+  login: (password: string) =>
+    apiRequest<{ ok: boolean; enabled: boolean }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    }),
+  logout: () =>
+    apiRequest<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+
   getOverview: () => apiRequest<OverviewResponse>('/api/overview'),
   getAnalytics: () => apiRequest<AnalyticsResponse>('/api/analytics'),
   getDiagnostics: () => apiRequest<DiagnosticsResponse>('/api/diagnostics'),
@@ -365,6 +381,8 @@ export const api = {
     ),
   retryDelivery: (id: string) =>
     apiRequest<{ delivery: DeliveryRecord }>(`/api/deliveries/${id}/retry`, { method: 'POST' }),
+  sendDeliveryNow: (id: string) =>
+    apiRequest<{ delivery: DeliveryRecord }>(`/api/deliveries/${id}/send-now`, { method: 'POST' }),
   approveDelivery: (id: string, renderedText?: string) =>
     apiRequest<{ delivery: DeliveryRecord }>(`/api/deliveries/${id}/approve`, {
       method: 'POST',
@@ -388,7 +406,12 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ watermark, tone }),
     }),
-  testXConnection: (payload?: { xAuthToken?: string; xCt0?: string; xRawCookie?: string }) =>
+  testXConnection: (payload?: {
+    xAuthToken?: string;
+    xCt0?: string;
+    xRawCookie?: string;
+    xProxyUrl?: string;
+  }) =>
     apiRequest<{ ok: boolean; mode: string; detail: string }>('/api/settings/test-x', {
       method: 'POST',
       body: JSON.stringify(payload ?? {}),
@@ -451,4 +474,19 @@ export function formatRelativeTime(iso: string | null | undefined): string {
   const diffHour = Math.floor(diffMin / 60);
   if (diffHour < 24) return `${diffHour}j lalu`;
   return formatTime(iso);
+}
+
+export function formatCountdown(iso: string | null | undefined, nowMs = Date.now()): string | null {
+  if (!iso) return null;
+  const date = new Date(iso.endsWith('Z') || iso.includes('+') ? iso : `${iso}Z`);
+  if (Number.isNaN(date.getTime())) return null;
+  const diffSec = Math.ceil((date.getTime() - nowMs) / 1000);
+  if (diffSec <= 2) return null;
+  if (diffSec < 60) return `dalam ${diffSec}d`;
+  const mins = Math.floor(diffSec / 60);
+  const secs = diffSec % 60;
+  if (mins < 60) return secs > 0 ? `dalam ${mins}m ${secs}d` : `dalam ${mins}m`;
+  const hours = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  return remMins > 0 ? `dalam ${hours}j ${remMins}m` : `dalam ${hours}j`;
 }

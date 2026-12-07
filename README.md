@@ -215,7 +215,8 @@ Runtime settings can also be edited live from **Settings** (persisted in SQLite,
 | `WAHA_SESSION` | `default` | WAHA session name |
 | `X_COOKIE_AUTH_TOKEN` | _(empty)_ | Browser `auth_token` cookie for authenticated X reads |
 | `X_COOKIE_CT0` | _(empty)_ | Browser `ct0` CSRF cookie paired with `auth_token` |
-| `X_PROXY_URL` | _(empty)_ | Optional HTTP/HTTPS/SOCKS proxy URL for X polling |
+| `X_PROXY_URL` | _(empty)_ | Optional HTTP/HTTPS/SOCKS proxy URL for X polling (also editable in Settings) |
+| `DASHBOARD_PASSWORD` | _(empty)_ | Optional login password to lock the dashboard and API with an HttpOnly session cookie |
 | `MIN_SEND_DELAY_MS` | `15000` | Minimum anti-spam gap (ms) + random jitter per channel |
 
 ---

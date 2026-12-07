@@ -11,9 +11,15 @@ import { BroadcastScheduler } from './engine/broadcast-scheduler.js';
 import { createApiRouter } from './api/routes.js';
 import { localBaileys } from './adapters/destinations/whatsapp-baileys.js';
 
-export function createApp(opts?: { dbPath?: string; dataDir?: string; startLoops?: boolean }) {
+export function createApp(opts?: {
+  dbPath?: string;
+  dataDir?: string;
+  startLoops?: boolean;
+  dashboardPassword?: string;
+}) {
   const dataDir = opts?.dataDir ?? envConfig.dataDir;
   const dbPath = opts?.dbPath ?? path.join(dataDir, 'relayhub.db');
+  const dashboardPassword = (opts?.dashboardPassword ?? envConfig.dashboardPassword).trim();
 
   const db = createDatabase(dbPath);
   const repo = new RelayRepository(db);
@@ -31,6 +37,7 @@ export function createApp(opts?: { dbPath?: string; dataDir?: string; startLoops
       scheduler,
       dataDir,
       autoSeedOnCreate: opts?.startLoops !== false,
+      dashboardPassword,
     })
   );
 

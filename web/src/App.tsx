@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Activity,
@@ -9,6 +9,7 @@ import {
   EyeOff,
   GitBranch,
   ListChecks,
+  LogOut,
   Moon,
   PauseCircle,
   PenSquare,
@@ -40,13 +41,30 @@ import { PlatformIcon } from './components/PlatformIcon';
 import { PrivacyValue } from './components/PrivacyValue';
 import { RefreshButton } from './components/RefreshButton';
 import { OverviewTab } from './components/OverviewTab';
-import { ComposeTab } from './components/ComposeTab';
-import { SourcesTab } from './components/SourcesTab';
-import { DestinationsTab } from './components/DestinationsTab';
-import { RoutesTab } from './components/RoutesTab';
-import { AnalyticsTab } from './components/AnalyticsTab';
-import { QueueTab, SettingsTab } from './components/QueueAndSettings';
+import { LoginGate } from './components/LoginGate';
 import { QrModal } from './components/QrModal';
+
+const ComposeTab = lazy(() =>
+  import('./components/ComposeTab').then((m) => ({ default: m.ComposeTab }))
+);
+const SourcesTab = lazy(() =>
+  import('./components/SourcesTab').then((m) => ({ default: m.SourcesTab }))
+);
+const DestinationsTab = lazy(() =>
+  import('./components/DestinationsTab').then((m) => ({ default: m.DestinationsTab }))
+);
+const RoutesTab = lazy(() =>
+  import('./components/RoutesTab').then((m) => ({ default: m.RoutesTab }))
+);
+const QueueTab = lazy(() =>
+  import('./components/QueueTab').then((m) => ({ default: m.QueueTab }))
+);
+const AnalyticsTab = lazy(() =>
+  import('./components/AnalyticsTab').then((m) => ({ default: m.AnalyticsTab }))
+);
+const SettingsTab = lazy(() =>
+  import('./components/SettingsTab').then((m) => ({ default: m.SettingsTab }))
+);
 
 export type TabKey =
   | 'overview'
@@ -149,6 +167,11 @@ export function App() {
     url: 'https://github.com/mocasus/relay-hub',
   });
   const [notice, setNotice] = useState<{ text: string; isError: boolean } | null>(null);
+  const [authStatus, setAuthStatus] = useState<{
+    checked: boolean;
+    enabled: boolean;
+    authenticated: boolean;
+  }>({ checked: false, enabled: false, authenticated: true });
   const modeMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -192,6 +215,32 @@ export function App() {
   useEffect(() => {
     let active = true;
     void api
+      .getAuthStatus()
+      .then((res) => {
+        if (active) {
+          setAuthStatus({ checked: true, enabled: res.enabled, authenticated: res.authenticated });
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setAuthStatus({ checked: true, enabled: false, authenticated: true });
+        }
+      });
+
+    function onUnauthorized() {
+      setAuthStatus({ checked: true, enabled: true, authenticated: false });
+    }
+    window.addEventListener('relayhub:unauthorized', onUnauthorized);
+    return () => {
+      active = false;
+      window.removeEventListener('relayhub:unauthorized', onUnauthorized);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!authStatus.checked || !authStatus.authenticated) return;
+    let active = true;
+    void api
       .getGithubStats()
       .then((res) => {
         if (active) setGithubStats({ stars: res.stars, url: res.url });
@@ -200,7 +249,7 @@ export function App() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [authStatus.checked, authStatus.authenticated]);
 
   useEffect(() => {
     if (!modeMenuOpen) return;
@@ -280,16 +329,26 @@ export function App() {
   );
 
   useEffect(() => {
+    if (!authStatus.checked || !authStatus.authenticated) return;
     void loadAll();
-  }, [loadAll]);
+  }, [loadAll, authStatus.checked, authStatus.authenticated]);
 
   useEffect(() => {
+    if (!authStatus.checked || !authStatus.authenticated) return;
     const evtSource = new EventSource('/api/events');
     evtSource.onmessage = () => {
       void loadAll();
     };
     return () => evtSource.close();
-  }, [loadAll]);
+  }, [loadAll, authStatus.checked, authStatus.authenticated]);
+
+  const handleLogout = useCallback(async () => {
+    try {
+      await api.logout();
+    } finally {
+      setAuthStatus({ checked: true, enabled: true, authenticated: false });
+    }
+  }, []);
 
   const wa = overview?.whatsapp;
   const waConnected = wa?.status === 'CONNECTED';
@@ -341,6 +400,22 @@ export function App() {
       if (pending > 0) return { text: String(pending) };
     }
     return null;
+  }
+
+  if (!authStatus.checked) {
+    return (
+      <div className="flex min-h-dvh items-center justify-center bg-[var(--bg-canvas)] text-sm text-[var(--fg-secondary)]">
+        Memuat RelayHub...
+      </div>
+    );
+  }
+
+  if (authStatus.enabled && !authStatus.authenticated) {
+    return (
+      <LoginGate
+        onUnlocked={() => setAuthStatus({ checked: true, enabled: true, authenticated: true })}
+      />
+    );
   }
 
   return (
@@ -457,15 +532,28 @@ export function App() {
             </svg>
             <span className="truncate">Relayhub mocasus</span>
           </a>
-          <button
-            type="button"
-            onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-            className="btn-ghost !min-h-7 !px-1.5"
-            aria-label={theme === 'dark' ? 'Ganti ke tema terang' : 'Ganti ke tema gelap'}
-            title={theme === 'dark' ? 'Mode Terang' : 'Mode Gelap'}
-          >
-            {theme === 'dark' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-          </button>
+          <div className="flex items-center gap-1">
+            {authStatus.enabled && (
+              <button
+                type="button"
+                onClick={() => void handleLogout()}
+                className="btn-ghost !min-h-7 !px-1.5"
+                aria-label="Kunci dashboard"
+                title="Kunci dashboard"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+              className="btn-ghost !min-h-7 !px-1.5"
+              aria-label={theme === 'dark' ? 'Ganti ke tema terang' : 'Ganti ke tema gelap'}
+              title={theme === 'dark' ? 'Mode Terang' : 'Mode Gelap'}
+            >
+              {theme === 'dark' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+            </button>
+          </div>
         </div>
       </aside>
 
@@ -637,6 +725,17 @@ export function App() {
                 className="inline-flex min-h-8 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[var(--fg-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]"
               />
 
+              {authStatus.enabled && (
+                <button
+                  type="button"
+                  onClick={() => void handleLogout()}
+                  className="btn-ghost !min-h-8 !px-2 lg:hidden"
+                  aria-label="Kunci dashboard"
+                  title="Kunci dashboard"
+                >
+                  <LogOut className="h-4 w-4" />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
@@ -693,84 +792,92 @@ export function App() {
               />
             )}
 
-            {tab === 'compose' && (
-              <ComposeTab
-                destinations={destinations}
-                onReloadAll={() => void loadAll()}
-                onNotify={notify}
-              />
-            )}
+            <Suspense
+              fallback={
+                <div className="py-16 text-center text-sm text-[var(--fg-secondary)]">
+                  Memuat tampilan...
+                </div>
+              }
+            >
+              {tab === 'compose' && (
+                <ComposeTab
+                  destinations={destinations}
+                  onReloadAll={() => void loadAll()}
+                  onNotify={notify}
+                />
+              )}
 
-            {tab === 'sources' && (
-              <SourcesTab
-                sources={sources}
-                destinations={destinations}
-                xConfigured={xConfigured}
-                privacyHidden={privacyHidden}
-                onOpenSettings={() => setTab('settings')}
-                onReload={() => void loadAll()}
-                onNotify={notify}
-              />
-            )}
+              {tab === 'sources' && (
+                <SourcesTab
+                  sources={sources}
+                  destinations={destinations}
+                  xConfigured={xConfigured}
+                  privacyHidden={privacyHidden}
+                  onOpenSettings={() => setTab('settings')}
+                  onReload={() => void loadAll()}
+                  onNotify={notify}
+                />
+              )}
 
-            {tab === 'destinations' && (
-              <DestinationsTab
-                key={workspaceId}
-                destinations={destinations}
-                routes={routes}
-                waAccounts={waAccounts}
-                whatsappStatus={wa ?? null}
-                privacyHidden={privacyHidden}
-                onOpenQr={(accId) => openQrFor(accId)}
-                onNavigateRoutes={() => setTab('routes')}
-                onReload={() => void loadAll()}
-                onNotify={notify}
-              />
-            )}
+              {tab === 'destinations' && (
+                <DestinationsTab
+                  key={workspaceId}
+                  destinations={destinations}
+                  routes={routes}
+                  waAccounts={waAccounts}
+                  whatsappStatus={wa ?? null}
+                  privacyHidden={privacyHidden}
+                  onOpenQr={(accId) => openQrFor(accId)}
+                  onNavigateRoutes={() => setTab('routes')}
+                  onReload={() => void loadAll()}
+                  onNotify={notify}
+                />
+              )}
 
-            {tab === 'routes' && (
-              <RoutesTab
-                routes={routes}
-                sources={sources}
-                destinations={destinations}
-                onReload={() => void loadAll()}
-                onNotify={notify}
-              />
-            )}
+              {tab === 'routes' && (
+                <RoutesTab
+                  routes={routes}
+                  sources={sources}
+                  destinations={destinations}
+                  onReload={() => void loadAll()}
+                  onNotify={notify}
+                />
+              )}
 
-            {tab === 'queue' && (
-              <QueueTab
-                deliveries={deliveries}
-                filterStatus={queueFilter}
-                loading={loading}
-                onFilterChange={setQueueFilter}
-                onReload={loadAll}
-                onNotify={notify}
-              />
-            )}
+              {tab === 'queue' && (
+                <QueueTab
+                  deliveries={deliveries}
+                  filterStatus={queueFilter}
+                  loading={loading}
+                  onFilterChange={setQueueFilter}
+                  onReload={loadAll}
+                  onNotify={notify}
+                />
+              )}
 
-            {tab === 'analytics' && <AnalyticsTab onNotify={notify} />}
+              {tab === 'analytics' && <AnalyticsTab onNotify={notify} />}
 
-            {tab === 'settings' && (
-              <SettingsTab
-                key={workspaceId}
-                whatsappStatus={wa ?? null}
-                waAccounts={waAccounts}
-                theme={theme}
-                privacyHidden={privacyHidden}
-                autoPrivacy={autoPrivacy}
-                density={density}
-                accent={accent}
-                onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-                onTogglePrivacy={() => setPrivacyHidden((v) => !v)}
-                onToggleAutoPrivacy={() => setAutoPrivacy((v) => !v)}
-                onChangeDensity={setDensity}
-                onChangeAccent={setAccent}
-                onOpenQr={(accId) => openQrFor(accId)}
-                onSaved={() => void loadAll()}
-                onNotify={notify}
-              />
-            )}
+              {tab === 'settings' && (
+                <SettingsTab
+                  key={workspaceId}
+                  whatsappStatus={wa ?? null}
+                  waAccounts={waAccounts}
+                  theme={theme}
+                  privacyHidden={privacyHidden}
+                  autoPrivacy={autoPrivacy}
+                  density={density}
+                  accent={accent}
+                  onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+                  onTogglePrivacy={() => setPrivacyHidden((v) => !v)}
+                  onToggleAutoPrivacy={() => setAutoPrivacy((v) => !v)}
+                  onChangeDensity={setDensity}
+                  onChangeAccent={setAccent}
+                  onOpenQr={(accId) => openQrFor(accId)}
+                  onSaved={() => void loadAll()}
+                  onNotify={notify}
+                />
+              )}
+            </Suspense>
           </div>
         </main>
       </div>

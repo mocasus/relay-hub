@@ -392,5 +392,88 @@ describe('HTTP API smoke tests', () => {
     expect(waGroup.waAccountId).toBe(wa2.id);
     expect(waGroup.watermarkMode).toBe('custom');
     expect(waGroup.watermarkConfig.text).toBe('@grup_khusus');
+
+    // xProxyUrl validation & persistence
+    const badProxyRes = await fetch(`${baseUrl}/api/settings`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ xProxyUrl: 'ftp://invalid-proxy:21' }),
+    });
+    expect(badProxyRes.status).toBe(400);
+
+    const goodProxyRes = await fetch(`${baseUrl}/api/settings`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ xProxyUrl: 'socks5://127.0.0.1:1080' }),
+    });
+    expect(goodProxyRes.status).toBe(200);
+    const goodProxy = (await goodProxyRes.json()) as { settings: { xProxyUrl: string } };
+    expect(goodProxy.settings.xProxyUrl).toBe('socks5://127.0.0.1:1080');
+  });
+
+  it('enforces optional DASHBOARD_PASSWORD auth gate with login cookie, logout, and health bypass', async () => {
+    const authApp = createApp({
+      dbPath: ':memory:',
+      startLoops: false,
+      dashboardPassword: 'secret-relay-pass',
+    });
+    const authServer = authApp.app.listen(0);
+    const addr = authServer.address();
+    const authUrl = `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`;
+
+    try {
+      // Health and auth status stay reachable while unauthenticated
+      const health = await fetch(`${authUrl}/api/health`);
+      expect(health.status).toBe(200);
+
+      const statusLocked = (await (await fetch(`${authUrl}/api/auth/status`)).json()) as {
+        enabled: boolean;
+        authenticated: boolean;
+      };
+      expect(statusLocked).toEqual({ enabled: true, authenticated: false });
+
+      // Protected API returns 401 when locked
+      const lockedOverview = await fetch(`${authUrl}/api/overview`);
+      expect(lockedOverview.status).toBe(401);
+
+      // Wrong password rejected
+      const badLogin = await fetch(`${authUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: 'wrong' }),
+      });
+      expect(badLogin.status).toBe(401);
+
+      // Correct password issues HttpOnly session cookie
+      const okLogin = await fetch(`${authUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: 'secret-relay-pass' }),
+      });
+      expect(okLogin.status).toBe(200);
+      const setCookie = okLogin.headers.get('set-cookie') ?? '';
+      expect(setCookie).toContain('relayhub_session=');
+      const cookieHeader = setCookie.split(';')[0];
+
+      // Authenticated with session cookie
+      const unlockedOverview = await fetch(`${authUrl}/api/overview`, {
+        headers: { Cookie: cookieHeader },
+      });
+      expect(unlockedOverview.status).toBe(200);
+
+      // Bearer token auth also works for scripts
+      const bearerOverview = await fetch(`${authUrl}/api/overview`, {
+        headers: { Authorization: 'Bearer secret-relay-pass' },
+      });
+      expect(bearerOverview.status).toBe(200);
+
+      // Logout clears cookie
+      const logoutRes = await fetch(`${authUrl}/api/auth/logout`, { method: 'POST' });
+      expect(logoutRes.status).toBe(200);
+      expect(logoutRes.headers.get('set-cookie')).toContain('Max-Age=0');
+    } finally {
+      await new Promise<void>((resolve) => authServer.close(() => resolve()));
+      authApp.db.close();
+    }
   });
 });

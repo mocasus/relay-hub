@@ -253,4 +253,38 @@ describe('Poller baseline seeding, deduplication, and worker delivery', () => {
 
     db.close();
   });
+
+  it('sendDeliveryNow immediately releases a delayed PENDING job for claiming', () => {
+    const db = createDatabase(':memory:');
+    const repo = new RelayRepository(db);
+
+    const source = repo.createSource({ type: 'x', name: '@delay_demo', config: { username: 'delay_demo' } });
+    const dest = repo.createDestination({
+      type: 'whatsapp-channel',
+      name: 'Saluran Delay',
+      config: { channelJid: '120363000099@newsletter' },
+    });
+    const route = repo.createRoute({ sourceId: source.id, destinationId: dest.id });
+    const { item } = repo.insertItemIfNew(source.id, makePost('901', 'Quiet hours post'));
+    const job = repo.enqueueDelivery({
+      routeId: route.id,
+      itemId: item.id,
+      destinationId: dest.id,
+      status: 'PENDING',
+      renderedText: 'Quiet hours post',
+      delaySec: 3600,
+    });
+    expect(job).toBeTruthy();
+
+    // Delayed job must not be claimed yet
+    expect(repo.claimNextPendingDelivery()).toBeNull();
+
+    // Releasing via sendDeliveryNow makes it immediately claimable
+    const released = repo.sendDeliveryNow(job!.id);
+    expect(released?.status).toBe('PENDING');
+    const claimed = repo.claimNextPendingDelivery();
+    expect(claimed?.id).toBe(job!.id);
+
+    db.close();
+  });
 });
