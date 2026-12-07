@@ -1,4 +1,8 @@
 import type { TuiTabKey, ViewDefinition } from '../state.js';
+import { composeView } from './compose.js';
+import { destinationsView } from './destinations.js';
+import { overviewView } from './overview.js';
+import { sourcesView } from './sources.js';
 
 function placeholderView(title: string): ViewDefinition {
   return {
@@ -16,10 +20,10 @@ function placeholderView(title: string): ViewDefinition {
 
 export function createAllViews(): Record<TuiTabKey, ViewDefinition> {
   return {
-    overview: placeholderView('OVERVIEW'),
-    compose: placeholderView('COMPOSE'),
-    sources: placeholderView('SOURCES'),
-    destinations: placeholderView('DESTINATIONS'),
+    overview: overviewView,
+    compose: composeView,
+    sources: sourcesView,
+    destinations: destinationsView,
     routes: placeholderView('ROUTES'),
     queue: placeholderView('QUEUE'),
     analytics: placeholderView('ANALYTICS'),
