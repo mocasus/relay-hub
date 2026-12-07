@@ -4,6 +4,7 @@ import {
   passesRouteFilters,
   renderTemplate,
 } from '../src/server/engine/template.js';
+import { normalizeRettiwtTweet } from '../src/server/adapters/sources/x-rettiwt.js';
 import { DEFAULT_FILTERS } from '../src/server/db/repositories.js';
 
 describe('Route filters and template engine', () => {
@@ -144,5 +145,32 @@ describe('Route filters and template engine', () => {
     expect(
       renderTemplate('{{text}}', sample, { ...DEFAULT_FILTERS, stripRtPrefix: false })
     ).toBe('RT @bearnotbiru: Promo kopi sore ini diskon 40%!');
+  });
+
+  it('decodes HTML entities (&amp;, &gt;, &lt;, &quot;, &#39;, double-encoded) in X tweets and rendered templates', () => {
+    const normalized = normalizeRettiwtTweet(
+      {
+        id: '123456',
+        fullText: 'Kopi &amp; Roti: harga &gt; 20k &lt; 50k &amp;gt; &quot;enak&quot; &#39;banget&#39; https://t.co/abc?a=1&b=2',
+        tweetBy: { userName: 'kopi_smg', fullName: 'Kopi &amp; Teh' },
+        quoted: { fullText: 'A &amp; B &gt; C' },
+      },
+      'kopi_smg'
+    );
+
+    expect(normalized.text).toBe(
+      'Kopi & Roti: harga > 20k < 50k > "enak" \'banget\' https://t.co/abc?a=1&b=2'
+    );
+    expect(normalized.authorName).toBe('Kopi & Teh');
+    expect(normalized.metadata.quotedText).toBe('A & B > C');
+
+    const rendered = renderTemplate('{{authorName}}: {{text}}', {
+      text: 'Promo A &amp; B &gt; hemat &lt; 100k &#x27;ok&#x27;',
+      authorName: 'Info &amp; Promo',
+      authorHandle: 'infopromo',
+      url: 'https://x.com/infopromo/status/1',
+      publishedAt: '2026-12-08T00:00:00.000Z',
+    });
+    expect(rendered).toBe('Info & Promo: Promo A & B > hemat < 100k \'ok\'');
   });
 });

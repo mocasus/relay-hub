@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { decodeHtmlEntities } from '../../shared/html-entities.js';
 import type { DatabaseSync } from 'node:sqlite';
 import type {
   AnalyticsResponse,
@@ -142,8 +143,8 @@ function mapItem(row: Record<string, unknown>): ItemRecord {
     sourceId: String(row.source_id),
     externalId: String(row.external_id),
     authorHandle: String(row.author_handle),
-    authorName: String(row.author_name),
-    text: String(row.text),
+    authorName: decodeHtmlEntities(String(row.author_name)),
+    text: decodeHtmlEntities(String(row.text)),
     url: String(row.url),
     media: parseJson<MediaAttachment[]>(row.media_json, []),
     metadata: parseJson<NormalizedPost['metadata']>(row.metadata_json, {}),
@@ -163,7 +164,7 @@ function mapDelivery(row: Record<string, unknown>): DeliveryRecord {
     maxAttempts: Number(row.max_attempts),
     nextAttemptAt: String(row.next_attempt_at),
     externalMessageId: row.external_message_id ? String(row.external_message_id) : null,
-    renderedText: row.rendered_text ? String(row.rendered_text) : null,
+    renderedText: row.rendered_text ? decodeHtmlEntities(String(row.rendered_text)) : null,
     lastError: row.last_error ? String(row.last_error) : null,
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
@@ -175,8 +176,8 @@ function mapDelivery(row: Record<string, unknown>): DeliveryRecord {
       sourceId: String(row.item_source_id),
       externalId: String(row.item_external_id),
       authorHandle: String(row.item_author_handle),
-      authorName: String(row.item_author_name),
-      text: String(row.item_text),
+      authorName: decodeHtmlEntities(String(row.item_author_name)),
+      text: decodeHtmlEntities(String(row.item_text)),
       url: String(row.item_url),
       media: parseJson<MediaAttachment[]>(row.item_media_json, []),
       metadata: parseJson<NormalizedPost['metadata']>(row.item_metadata_json, {}),

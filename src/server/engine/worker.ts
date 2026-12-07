@@ -1,3 +1,4 @@
+import { decodeHtmlEntities } from '../../shared/html-entities.js';
 import type { DestinationType } from '../../shared/types.js';
 import type { RelayRepository } from '../db/repositories.js';
 import { getDestinationAdapter } from '../adapters/destinations/registry.js';
@@ -77,7 +78,7 @@ export class DeliveryWorker {
         const result = await adapter.publish(
           dest,
           {
-            text: job.renderedText ?? item.text,
+            text: decodeHtmlEntities(job.renderedText ?? item.text),
             media: preparedMedia,
             sourceUrl: item.url,
           },

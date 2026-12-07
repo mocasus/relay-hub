@@ -1,4 +1,5 @@
 import { XMLParser } from 'fast-xml-parser';
+import { decodeHtmlEntities } from '../../../shared/html-entities.js';
 import type { MediaAttachment, NormalizedPost, RssSourceConfig, SourceRecord } from '../../../shared/types.js';
 import type { SourceAdapter } from './types.js';
 
@@ -8,15 +9,12 @@ const parser = new XMLParser({
 });
 
 function stripHtml(html: string): string {
-  return html
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/p>/gi, '\n\n')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
+  return decodeHtmlEntities(
+    html
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<\/p>/gi, '\n\n')
+      .replace(/<[^>]+>/g, ' ')
+  )
     .replace(/[ \t]+/g, ' ')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
@@ -34,7 +32,7 @@ export function parseRssFeedXml(xml: string, fallbackName: string): NormalizedPo
     | undefined;
 
   if (rssChannel) {
-    const channelTitle = String(rssChannel.title ?? fallbackName);
+    const channelTitle = decodeHtmlEntities(String(rssChannel.title ?? fallbackName));
     const items = asArray(rssChannel.item as Record<string, unknown> | Record<string, unknown>[]);
     return items
       .map((item) => {
@@ -77,7 +75,7 @@ export function parseRssFeedXml(xml: string, fallbackName: string): NormalizedPo
 
   const atomFeed = parsed.feed as Record<string, unknown> | undefined;
   if (atomFeed) {
-    const feedTitle = String(atomFeed.title ?? fallbackName);
+    const feedTitle = decodeHtmlEntities(String(atomFeed.title ?? fallbackName));
     const entries = asArray(atomFeed.entry as Record<string, unknown> | Record<string, unknown>[]);
     return entries
       .map((entry) => {

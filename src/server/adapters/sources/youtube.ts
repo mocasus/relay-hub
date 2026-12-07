@@ -1,4 +1,5 @@
 import { XMLParser } from 'fast-xml-parser';
+import { decodeHtmlEntities } from '../../../shared/html-entities.js';
 import type {
   MediaAttachment,
   NormalizedPost,
@@ -84,7 +85,7 @@ export function parseYoutubeAtomXml(xml: string, fallbackName: string): Normaliz
   const feed = parsed.feed as Record<string, unknown> | undefined;
   if (!feed) return [];
 
-  const channelTitle = String(feed.title ?? fallbackName);
+  const channelTitle = decodeHtmlEntities(String(feed.title ?? fallbackName));
   const entries = asArray(feed.entry as Record<string, unknown> | Record<string, unknown>[]);
 
   return entries
@@ -98,9 +99,9 @@ export function parseYoutubeAtomXml(xml: string, fallbackName: string): Normaliz
           ? entry.link
           : String(linkObj?.['@_href'] ?? (videoId ? `https://www.youtube.com/watch?v=${videoId}` : ''));
 
-      const title = String(entry.title ?? '').trim();
+      const title = decodeHtmlEntities(String(entry.title ?? '').trim());
       const mediaGroup = entry['media:group'] as Record<string, unknown> | undefined;
-      const rawDesc = String(mediaGroup?.['media:description'] ?? '').trim();
+      const rawDesc = decodeHtmlEntities(String(mediaGroup?.['media:description'] ?? '').trim());
       const shortDesc = rawDesc.length > 260 ? `${rawDesc.slice(0, 257).trimEnd()}...` : rawDesc;
       const text = shortDesc && shortDesc !== title ? `${title}\n\n${shortDesc}` : title;
 
@@ -119,7 +120,7 @@ export function parseYoutubeAtomXml(xml: string, fallbackName: string): Normaliz
       }
 
       const authorNode = entry.author as Record<string, unknown> | undefined;
-      const authorName = String(authorNode?.name ?? channelTitle);
+      const authorName = decodeHtmlEntities(String(authorNode?.name ?? channelTitle));
       const dateRaw = String(entry.published ?? entry.updated ?? '');
       const date = dateRaw ? new Date(dateRaw) : new Date();
 

@@ -1,3 +1,4 @@
+import { decodeHtmlEntities as decodeEntities } from '../../../shared/html-entities.js';
 import type {
   MediaAttachment,
   NormalizedPost,
@@ -17,15 +18,7 @@ export function cleanTelegramChannelUsername(raw: string): string {
 }
 
 function decodeHtmlEntities(input: string): string {
-  return input
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<[^>]+>/g, '')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#039;|&#39;/g, "'")
-    .replace(/&nbsp;/g, ' ')
+  return decodeEntities(input.replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, ''))
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }

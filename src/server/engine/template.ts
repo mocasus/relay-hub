@@ -1,3 +1,4 @@
+import { decodeHtmlEntities } from '../../shared/html-entities.js';
 import type { NormalizedPost, RouteFilters } from '../../shared/types.js';
 
 export interface FilterEvaluation {
@@ -96,7 +97,7 @@ export function passesRouteFilters(
 }
 
 function applyTextTransforms(rawText: string, filters?: Partial<RouteFilters>): string {
-  let out = rawText;
+  let out = decodeHtmlEntities(rawText);
 
   if (filters?.stripRtPrefix !== false) {
     out = out.replace(/^\s*RT\s+@[\w.-]+:\s*/i, '');
@@ -127,7 +128,7 @@ export function renderTemplate(
   const processedText = applyTextTransforms(post.text, filters);
   const rendered = safeTemplate
     .replace(/\{\{\s*text\s*\}\}/gi, processedText)
-    .replace(/\{\{\s*authorName\s*\}\}/gi, post.authorName)
+    .replace(/\{\{\s*authorName\s*\}\}/gi, decodeHtmlEntities(post.authorName))
     .replace(/\{\{\s*authorHandle\s*\}\}/gi, post.authorHandle)
     .replace(/\{\{\s*url\s*\}\}/gi, post.url)
     .replace(/\{\{\s*publishedAt\s*\}\}/gi, post.publishedAt);

@@ -1,4 +1,5 @@
 import { Rettiwt, TwitterError, type IErrorHandler, type IRettiwtConfig } from 'rettiwt-api';
+import { decodeHtmlEntities } from '../../../shared/html-entities.js';
 import type { MediaAttachment, NormalizedPost, SourceRecord, XSourceConfig } from '../../../shared/types.js';
 import type { SourceAdapter, SourceAdapterContext } from './types.js';
 
@@ -194,13 +195,13 @@ export function normalizeRettiwtTweet(
   fallbackUsername: string
 ): NormalizedPost {
   const handle = tweet.tweetBy?.userName || fallbackUsername;
-  const name = tweet.tweetBy?.fullName || handle;
+  const name = decodeHtmlEntities(tweet.tweetBy?.fullName || handle);
   const media = extractRettiwtMedia(tweet.media);
 
-  const rawText = (tweet.fullText ?? tweet.text ?? '').trim();
+  const rawText = decodeHtmlEntities((tweet.fullText ?? tweet.text ?? '').trim());
   const rtFull =
     tweet.retweetedTweet && typeof tweet.retweetedTweet === 'object'
-      ? (tweet.retweetedTweet.fullText ?? tweet.retweetedTweet.text ?? '').trim()
+      ? decodeHtmlEntities((tweet.retweetedTweet.fullText ?? tweet.retweetedTweet.text ?? '').trim())
       : '';
   let text = rtFull && /^RT\s+@/i.test(rawText) ? rtFull : rawText;
   if (media.length > 0) {
@@ -227,7 +228,7 @@ export function normalizeRettiwtTweet(
       isReply: Boolean(tweet.replyTo),
       isRepost: Boolean(tweet.retweetedTweet),
       isQuote: Boolean(tweet.quoted),
-      quotedText: quotedText ? quotedText.trim() : undefined,
+      quotedText: quotedText ? decodeHtmlEntities(quotedText.trim()) : undefined,
       replyToId: tweet.replyTo ? String(tweet.replyTo) : undefined,
     },
   };
