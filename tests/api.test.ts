@@ -429,8 +429,9 @@ describe('HTTP API smoke tests', () => {
       const statusLocked = (await (await fetch(`${authUrl}/api/auth/status`)).json()) as {
         enabled: boolean;
         authenticated: boolean;
+        source: string;
       };
-      expect(statusLocked).toEqual({ enabled: true, authenticated: false });
+      expect(statusLocked).toEqual({ enabled: true, authenticated: false, source: 'env' });
 
       // Protected API returns 401 when locked
       const lockedOverview = await fetch(`${authUrl}/api/overview`);
@@ -474,6 +475,63 @@ describe('HTTP API smoke tests', () => {
     } finally {
       await new Promise<void>((resolve) => authServer.close(() => resolve()));
       authApp.db.close();
+    }
+  });
+
+  it('supports enabling, changing, and disabling dashboard password via Settings UI (SQLite scrypt)', async () => {
+    const dynApp = createApp({
+      dbPath: ':memory:',
+      startLoops: false,
+      dashboardPassword: '',
+    });
+    const dynServer = dynApp.app.listen(0);
+    const addr = dynServer.address();
+    const dynUrl = `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`;
+
+    try {
+      const initial = (await (await fetch(`${dynUrl}/api/auth/status`)).json()) as {
+        enabled: boolean;
+        source: string;
+      };
+      expect(initial).toMatchObject({ enabled: false, source: 'none' });
+
+      // Enable password directly from Settings UI
+      const enableRes = await fetch(`${dynUrl}/api/auth/password`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: 'my-pass-2026' }),
+      });
+      expect(enableRes.status).toBe(200);
+      const enableData = (await enableRes.json()) as { enabled: boolean; source: string };
+      expect(enableData).toMatchObject({ enabled: true, source: 'settings' });
+      const cookie = (enableRes.headers.get('set-cookie') ?? '').split(';')[0];
+      expect(cookie).toContain('relayhub_session=');
+
+      // Unauthenticated requests are now blocked
+      expect((await fetch(`${dynUrl}/api/overview`)).status).toBe(401);
+
+      // Session issued on enable works immediately
+      expect((await fetch(`${dynUrl}/api/overview`, { headers: { Cookie: cookie } })).status).toBe(200);
+
+      // Wrong current password cannot disable
+      const badDisable = await fetch(`${dynUrl}/api/auth/password`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Cookie: cookie },
+        body: JSON.stringify({ password: '', currentPassword: 'wrong' }),
+      });
+      expect(badDisable.status).toBe(400);
+
+      // Correct current password disables lock
+      const okDisable = await fetch(`${dynUrl}/api/auth/password`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Cookie: cookie },
+        body: JSON.stringify({ password: '', currentPassword: 'my-pass-2026' }),
+      });
+      expect(okDisable.status).toBe(200);
+      expect((await fetch(`${dynUrl}/api/overview`)).status).toBe(200);
+    } finally {
+      await new Promise<void>((resolve) => dynServer.close(() => resolve()));
+      dynApp.db.close();
     }
   });
 });

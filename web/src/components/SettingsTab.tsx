@@ -10,7 +10,10 @@ import {
   Eye,
   EyeOff,
   Globe,
+  HelpCircle,
+  KeyRound,
   LayoutGrid,
+  Lock,
   LogOut,
   Moon,
   Palette,
@@ -45,6 +48,10 @@ interface SettingsTabProps {
   autoPrivacy: boolean;
   density: 'comfortable' | 'compact';
   accent: 'emerald' | 'blue' | 'amber' | 'violet' | 'mono';
+  authEnabled: boolean;
+  authSource: 'env' | 'settings' | 'none';
+  onAuthChanged: (next: { enabled: boolean; source: 'env' | 'settings' | 'none' }) => void;
+  onLockNow: () => void;
   onToggleTheme: () => void;
   onTogglePrivacy: () => void;
   onToggleAutoPrivacy: () => void;
@@ -67,6 +74,13 @@ const ACCENT_CHOICES: Array<{
   { id: 'mono', label: 'Monokrom', swatch: '#A1A1AA' },
 ];
 
+const PROXY_PRESETS: Array<{ label: string; value: string; hint: string }> = [
+  { label: 'Clash / Mihomo (:7890)', value: 'http://127.0.0.1:7890', hint: 'Proxy lokal Clash Verge / Mihomo' },
+  { label: 'V2Ray / NekoBox (:10808)', value: 'socks5://127.0.0.1:10808', hint: 'SOCKS5 lokal V2RayN / NekoBox' },
+  { label: 'WARP Proxy (:40000)', value: 'socks5://127.0.0.1:40000', hint: 'Cloudflare WARP mode proxy' },
+  { label: 'SSH Tunnel (:1080)', value: 'socks5://127.0.0.1:1080', hint: 'Tunnel ssh -N -D 1080 user@vps' },
+];
+
 export function SettingsTab({
   whatsappStatus,
   waAccounts,
@@ -75,6 +89,10 @@ export function SettingsTab({
   autoPrivacy,
   density,
   accent,
+  authEnabled,
+  authSource,
+  onAuthChanged,
+  onLockNow,
   onToggleTheme,
   onTogglePrivacy,
   onToggleAutoPrivacy,
@@ -95,6 +113,10 @@ export function SettingsTab({
   const [savingX, setSavingX] = useState(false);
   const [savingProxy, setSavingProxy] = useState(false);
   const [testingX, setTestingX] = useState(false);
+  const [currentPass, setCurrentPass] = useState('');
+  const [newPass, setNewPass] = useState('');
+  const [confirmPass, setConfirmPass] = useState('');
+  const [savingAuth, setSavingAuth] = useState(false);
   const [testingWaha, setTestingWaha] = useState(false);
   const [testingAlert, setTestingAlert] = useState(false);
   const [cleaning, setCleaning] = useState(false);
@@ -157,22 +179,83 @@ export function SettingsTab({
     }
   }
 
-  async function handleSaveProxyOnly() {
+  async function handleSaveProxyOnly(overrideUrl?: string) {
     if (!form) return;
+    const nextUrl = (overrideUrl !== undefined ? overrideUrl : form.xProxyUrl).trim();
     setSavingProxy(true);
     try {
-      const updated = await api.updateSettings({ xProxyUrl: form.xProxyUrl.trim() });
+      const updated = await api.updateSettings({ xProxyUrl: nextUrl });
       setForm(updated.settings);
       onNotify(
         updated.settings.xProxyUrl
-          ? 'Proxy X tersimpan. Klik Tes Koneksi X untuk memverifikasi.'
-          : 'Proxy X dikosongkan (kembali ke koneksi langsung).'
+          ? 'Proxy X tersimpan. Klik Tes Proxy untuk memastikan koneksi lancar.'
+          : 'Proxy X dihapus — kembali ke koneksi langsung.'
       );
       onSaved();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
       setSavingProxy(false);
+    }
+  }
+
+  async function handleSaveDashboardPassword() {
+    const trimmed = newPass.trim();
+    if (trimmed.length < 4) {
+      onNotify('Password dashboard minimal 4 karakter.', true);
+      return;
+    }
+    if (trimmed !== confirmPass.trim()) {
+      onNotify('Konfirmasi password tidak sama.', true);
+      return;
+    }
+    if (authSource === 'settings' && !currentPass) {
+      onNotify('Masukkan password saat ini terlebih dahulu.', true);
+      return;
+    }
+    setSavingAuth(true);
+    try {
+      const res = await api.updateDashboardPassword({
+        password: trimmed,
+        currentPassword: currentPass || undefined,
+      });
+      setCurrentPass('');
+      setNewPass('');
+      setConfirmPass('');
+      onAuthChanged({ enabled: res.enabled, source: res.source });
+      onNotify(
+        authEnabled
+          ? 'Password dashboard berhasil diperbarui.'
+          : 'Password dashboard aktif. Perangkat lain wajib login saat membuka RelayHub.'
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setSavingAuth(false);
+    }
+  }
+
+  async function handleDisableDashboardPassword() {
+    if (authSource === 'settings' && !currentPass) {
+      onNotify('Masukkan password saat ini untuk mematikan kunci dashboard.', true);
+      return;
+    }
+    if (!window.confirm('Matikan proteksi password dashboard?')) return;
+    setSavingAuth(true);
+    try {
+      const res = await api.updateDashboardPassword({
+        password: '',
+        currentPassword: currentPass || undefined,
+      });
+      setCurrentPass('');
+      setNewPass('');
+      setConfirmPass('');
+      onAuthChanged({ enabled: res.enabled, source: res.source });
+      onNotify('Proteksi password dashboard dimatikan.');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setSavingAuth(false);
     }
   }
 
@@ -350,7 +433,7 @@ export function SettingsTab({
       <div>
         <h1 className="text-2xl font-semibold tracking-[-0.03em] text-[var(--fg-primary)]">Settings</h1>
         <p className="mt-1 text-sm text-[var(--fg-secondary)]">
-          Cookie & proxy X, driver WhatsApp, kontrol anti-spam & retry, alert kesehatan, backup JSON, privasi, dan diagnostik.
+          Cookie & proxy X, driver WhatsApp, kontrol anti-spam & retry, password dashboard, backup JSON, privasi, dan diagnostik.
         </p>
       </div>
 
@@ -451,35 +534,159 @@ export function SettingsTab({
         </div>
 
         {/* Optional HTTP / SOCKS5 Proxy for X */}
-        <div className="surface-panel space-y-2.5 p-4">
-          <div className="flex items-center gap-2">
-            <Globe className="h-4 w-4 text-[var(--fg-secondary)]" />
-            <label htmlFor="set-x-proxy" className="text-xs font-medium text-[var(--fg-primary)]">
-              Proxy X (Opsional — HTTP / HTTPS / SOCKS5)
-            </label>
-          </div>
-          <p className="text-xs text-[var(--fg-secondary)]">
-            Gunakan jika ISP/jaringan sering memutus koneksi ke <code className="font-mono text-[var(--fg-primary)]">x.com</code>. Kosongkan untuk koneksi langsung.
-          </p>
-          <div className="flex flex-col gap-2 sm:flex-row">
-            <input
-              id="set-x-proxy"
-              type="text"
-              value={form.xProxyUrl}
-              onChange={(e) => setForm({ ...form, xProxyUrl: e.target.value })}
-              placeholder="http://127.0.0.1:7890 atau socks5://127.0.0.1:1080"
-              className="field-input flex-1 font-mono text-xs"
-            />
-            <button
-              type="button"
-              disabled={savingProxy}
-              onClick={() => void handleSaveProxyOnly()}
-              className="btn-secondary shrink-0 !text-xs"
+        <div className="surface-panel overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)]/60 px-4 py-2.5">
+            <div className="flex items-center gap-2">
+              <Globe className="h-3.5 w-3.5 text-[var(--fg-secondary)]" />
+              <span className="font-mono text-[10px] font-medium uppercase tracking-[0.07em] text-[var(--fg-secondary)]">
+                Proxy X (Opsional)
+              </span>
+            </div>
+            <span
+              style={
+                form.xProxyUrl.trim()
+                  ? {
+                      color: 'var(--signal-live)',
+                      backgroundColor: 'var(--signal-live-bg)',
+                      borderColor: 'var(--signal-live-border)',
+                    }
+                  : undefined
+              }
+              className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2 py-0.5 font-mono text-[10px] text-[var(--fg-secondary)]"
             >
-              <Save className="h-3.5 w-3.5" />
-              {savingProxy ? 'Menyimpan...' : 'Simpan Proxy'}
-            </button>
+              {form.xProxyUrl.trim() ? 'Proxy Aktif' : 'Koneksi Langsung'}
+            </span>
           </div>
+
+          <div className="space-y-3 p-4">
+            <div className="space-y-1">
+              <label htmlFor="set-x-proxy" className="block text-xs font-medium text-[var(--fg-primary)]">
+                URL Proxy (HTTP / HTTPS / SOCKS5)
+              </label>
+              <p className="text-xs text-[var(--fg-secondary)]">
+                Pakai jika koneksi ke <code className="font-mono text-[var(--fg-primary)]">x.com</code> sering putus (<code className="font-mono">ECONNRESET</code> / <code className="font-mono">ETIMEDOUT</code>) atau diblokir ISP.
+              </p>
+            </div>
+
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <input
+                id="set-x-proxy"
+                type="text"
+                value={form.xProxyUrl}
+                onChange={(e) => setForm({ ...form, xProxyUrl: e.target.value })}
+                placeholder="http://127.0.0.1:7890 atau socks5://127.0.0.1:1080"
+                className="field-input flex-1 font-mono text-xs"
+              />
+              <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={savingProxy}
+                  onClick={() => void handleSaveProxyOnly()}
+                  className="btn-primary !min-h-9 !px-3 !text-xs"
+                >
+                  <Save className="h-3.5 w-3.5" />
+                  {savingProxy ? 'Menyimpan...' : 'Simpan Proxy'}
+                </button>
+                <button
+                  type="button"
+                  disabled={testingX}
+                  onClick={() => void handleTestX()}
+                  className="btn-secondary !min-h-9 !px-3 !text-xs"
+                >
+                  <PlugZap className="h-3.5 w-3.5" />
+                  {testingX ? 'Menguji...' : 'Tes Proxy'}
+                </button>
+                {form.xProxyUrl.trim() && (
+                  <button
+                    type="button"
+                    disabled={savingProxy}
+                    onClick={() => void handleSaveProxyOnly('')}
+                    className="btn-danger !min-h-9 !px-2.5"
+                    aria-label="Hapus Proxy X"
+                    title="Kosongkan Proxy (kembali langsung)"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Quick Local Proxy Presets */}
+            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+              <span className="text-[11px] text-[var(--fg-secondary)]">Preset cepat:</span>
+              {PROXY_PRESETS.map((preset) => {
+                const isSelected = form.xProxyUrl.trim() === preset.value;
+                return (
+                  <button
+                    key={preset.value}
+                    type="button"
+                    title={preset.hint}
+                    onClick={() => setForm({ ...form, xProxyUrl: preset.value })}
+                    className={`rounded-md border px-2 py-1 font-mono text-[11px] transition-colors ${
+                      isSelected
+                        ? 'border-[var(--fg-primary)] bg-[var(--bg-active)] text-[var(--fg-primary)]'
+                        : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--fg-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {form.xProxyUrl.trim() && (
+              <p className="font-mono text-[11px] text-[var(--fg-secondary)]">
+                Aktif:{' '}
+                <PrivacyValue
+                  value={form.xProxyUrl.trim()}
+                  hidden={privacyHidden}
+                  label="URL Proxy X"
+                  className="text-[var(--fg-primary)]"
+                />
+              </p>
+            )}
+          </div>
+
+          {/* Collapsible Proxy Tip & Tutorial */}
+          <details className="border-t border-[var(--border-hairline)]">
+            <summary className="flex cursor-pointer list-none items-center justify-between px-4 py-2.5 text-xs text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]">
+              <span className="inline-flex items-center gap-2">
+                <HelpCircle className="h-3.5 w-3.5" />
+                Tip & Tutorial: Cara Pakai Proxy X
+              </span>
+              <ChevronDown className="details-chevron h-3.5 w-3.5" />
+            </summary>
+            <div className="space-y-3 border-t border-[var(--border-hairline)] bg-[var(--bg-canvas)]/40 px-4 py-3.5 text-xs leading-relaxed text-[var(--fg-secondary)]">
+              <div>
+                <p className="font-medium text-[var(--fg-primary)]">1. Kapan perlu memakai proxy?</p>
+                <p className="mt-0.5">
+                  Kalau browser biasa bisa buka <code className="font-mono text-[var(--fg-primary)]">x.com</code> (karena pakai VPN/DoH browser) tapi RelayHub kena <code className="font-mono text-[var(--fg-primary)]">ECONNRESET</code> atau <code className="font-mono text-[var(--fg-primary)]">ETIMEDOUT</code>, Node.js tidak otomatis ikut ekstensi VPN browser. Isi alamat proxy lokal di atas agar polling X lewat jalur yang stabil.
+                </p>
+              </div>
+
+              <div>
+                <p className="font-medium text-[var(--fg-primary)]">2. Tiga cara paling praktis di Windows</p>
+                <ul className="mt-1 list-disc space-y-1 pl-4">
+                  <li>
+                    <strong className="text-[var(--fg-primary)]">Clash Verge / Mihomo / V2RayN:</strong> nyalakan proxy lokal aplikasi, lalu klik preset <code className="font-mono text-[var(--fg-primary)]">:7890</code> (HTTP) atau <code className="font-mono text-[var(--fg-primary)]">:10808</code> (SOCKS5).
+                  </li>
+                  <li>
+                    <strong className="text-[var(--fg-primary)]">Cloudflare WARP (Mode Proxy):</strong> jalankan <code className="font-mono text-[var(--fg-primary)]">warp-cli mode proxy</code> lalu pilih preset <code className="font-mono text-[var(--fg-primary)]">socks5://127.0.0.1:40000</code>.
+                  </li>
+                  <li>
+                    <strong className="text-[var(--fg-primary)]">SSH Tunnel dari VPS sendiri:</strong> jalankan <code className="font-mono text-[var(--fg-primary)]">ssh -N -D 1080 user@ip-vps</code> di terminal lalu pilih <code className="font-mono text-[var(--fg-primary)]">socks5://127.0.0.1:1080</code>.
+                  </li>
+                </ul>
+              </div>
+
+              <div>
+                <p className="font-medium text-[var(--fg-primary)]">3. Format proxy ber-password & cara verifikasi</p>
+                <p className="mt-0.5">
+                  Jika proxy memakai login, gunakan format <code className="font-mono text-[var(--fg-primary)]">http://user:pass@host:port</code> atau <code className="font-mono text-[var(--fg-primary)]">socks5://user:pass@host:port</code>. Setelah itu klik <strong className="text-[var(--fg-primary)]">Simpan Proxy</strong> lalu <strong className="text-[var(--fg-primary)]">Tes Proxy</strong> hingga muncul konfirmasi hijau.
+                </p>
+              </div>
+            </div>
+          </details>
         </div>
 
         <details className="surface-panel">
@@ -938,13 +1145,178 @@ export function SettingsTab({
         </div>
       </form>
 
-      {/* Section 3: Tampilan & Privasi */}
+      {/* Section 3: Tampilan, Privasi & Keamanan Akses */}
       <section className="space-y-4 border-t border-[var(--border-hairline)] pt-7">
         <div>
-          <h2 className="text-base font-semibold text-[var(--fg-primary)]">Tampilan & Privasi</h2>
+          <h2 className="text-base font-semibold text-[var(--fg-primary)]">Tampilan, Privasi & Keamanan</h2>
           <p className="mt-1 text-xs text-[var(--fg-secondary)]">
-            Lindungi info sensitif saat berbagi layar serta sesuaikan tema, kerapatan, dan warna aksen dashboard.
+            Kunci dashboard dengan password opsional, lindungi info sensitif saat berbagi layar, serta sesuaikan tema dan warna aksen.
           </p>
+        </div>
+
+        {/* Sub-card 0: Keamanan Akses (Password Dashboard Opsional) */}
+        <div className="surface-panel overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)]/60 px-4 py-2">
+            <span className="font-mono text-[10px] font-medium uppercase tracking-[0.07em] text-[var(--fg-secondary)]">
+              Keamanan Akses
+            </span>
+            <span
+              style={
+                authEnabled
+                  ? {
+                      color: 'var(--signal-live)',
+                      backgroundColor: 'var(--signal-live-bg)',
+                      borderColor: 'var(--signal-live-border)',
+                    }
+                  : undefined
+              }
+              className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2 py-0.5 font-mono text-[10px] text-[var(--fg-secondary)]"
+            >
+              {authEnabled
+                ? authSource === 'env'
+                  ? 'Aktif · .env'
+                  : 'Aktif · Settings'
+                : 'Nonaktif'}
+            </span>
+          </div>
+
+          <div className="space-y-4 p-4">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+              <div className="flex min-w-0 items-start gap-3">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--fg-primary)]">
+                  <Lock className="h-4 w-4" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-[var(--fg-primary)]">
+                    Password Dashboard (Opsional)
+                  </p>
+                  <p className="mt-0.5 text-xs text-[var(--fg-secondary)]">
+                    Kunci panel dan seluruh API dengan sesi login <code className="font-mono text-[var(--fg-primary)]">HttpOnly</code> (disarankan saat dibuka dari HP/LAN atau VPS).
+                  </p>
+                </div>
+              </div>
+
+              {authEnabled && (
+                <button
+                  type="button"
+                  onClick={onLockNow}
+                  className="btn-secondary !min-h-8 shrink-0 self-start !px-3 !text-xs sm:self-auto"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  Kunci Sekarang
+                </button>
+              )}
+            </div>
+
+            {authSource === 'env' ? (
+              <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3.5 py-3 text-xs text-[var(--fg-secondary)]">
+                Password saat ini dikunci lewat variabel lingkungan{' '}
+                <code className="font-mono text-[var(--fg-primary)]">DASHBOARD_PASSWORD</code> di file{' '}
+                <code className="font-mono text-[var(--fg-primary)]">.env</code>. Hapus baris tersebut lalu restart server jika ingin mengatur langsung dari Settings.
+              </div>
+            ) : (
+              <div className="space-y-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5">
+                <div className={`grid gap-3 ${authSource === 'settings' ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}>
+                  {authSource === 'settings' && (
+                    <div>
+                      <label htmlFor="auth-current-pass" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
+                        Password Saat Ini
+                      </label>
+                      <input
+                        id="auth-current-pass"
+                        type="password"
+                        autoComplete="current-password"
+                        value={currentPass}
+                        onChange={(e) => setCurrentPass(e.target.value)}
+                        placeholder="Wajib untuk ubah/matikan"
+                        className="field-input font-mono text-xs"
+                      />
+                    </div>
+                  )}
+                  <div>
+                    <label htmlFor="auth-new-pass" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
+                      {authSource === 'settings' ? 'Password Baru' : 'Password Baru (min. 4 karakter)'}
+                    </label>
+                    <input
+                      id="auth-new-pass"
+                      type="password"
+                      autoComplete="new-password"
+                      value={newPass}
+                      onChange={(e) => setNewPass(e.target.value)}
+                      placeholder="Minimal 4 karakter"
+                      className="field-input font-mono text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="auth-confirm-pass" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
+                      Ulangi Password Baru
+                    </label>
+                    <input
+                      id="auth-confirm-pass"
+                      type="password"
+                      autoComplete="new-password"
+                      value={confirmPass}
+                      onChange={(e) => setConfirmPass(e.target.value)}
+                      placeholder="Ketik ulang password"
+                      className="field-input font-mono text-xs"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <span className="text-[11px] text-[var(--fg-secondary)]">
+                    Disimpan terenkripsi (<code className="font-mono">scrypt</code>) di SQLite · sesi aktif 7 hari.
+                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {authSource === 'settings' && (
+                      <button
+                        type="button"
+                        disabled={savingAuth || !currentPass}
+                        onClick={() => void handleDisableDashboardPassword()}
+                        className="btn-danger !min-h-8 !px-3 !text-xs"
+                      >
+                        Matikan Password
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={savingAuth || newPass.trim().length < 4 || !confirmPass.trim()}
+                      onClick={() => void handleSaveDashboardPassword()}
+                      className="btn-primary !min-h-8 !px-3.5 !text-xs"
+                    >
+                      <KeyRound className="h-3.5 w-3.5" />
+                      {savingAuth
+                        ? 'Menyimpan...'
+                        : authSource === 'settings'
+                          ? 'Ubah Password'
+                          : 'Aktifkan Password'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <details className="border-t border-[var(--border-hairline)]">
+            <summary className="flex cursor-pointer list-none items-center justify-between px-4 py-2.5 text-xs text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]">
+              <span className="inline-flex items-center gap-2">
+                <HelpCircle className="h-3.5 w-3.5" />
+                Tip Keamanan Akses & Cara Reset Jika Lupa
+              </span>
+              <ChevronDown className="details-chevron h-3.5 w-3.5" />
+            </summary>
+            <div className="space-y-2 border-t border-[var(--border-hairline)] bg-[var(--bg-canvas)]/40 px-4 py-3 text-xs leading-relaxed text-[var(--fg-secondary)]">
+              <p>
+                • Untuk pemakaian lokal di laptop sendiri (<code className="font-mono text-[var(--fg-primary)]">localhost:3001</code>), password opsional. Sangat disarankan aktifkan jika dibuka lewat Wi-Fi/Tailscale atau VPS.
+              </p>
+              <p>
+                • Endpoint <code className="font-mono text-[var(--fg-primary)]">/api/health</code> dan Inbound Webhook (<code className="font-mono text-[var(--fg-primary)]">/api/webhooks/in/:id</code>) tetap berjalan normal saat password aktif.
+              </p>
+              <p>
+                • Jika lupa password Settings: isi sementara <code className="font-mono text-[var(--fg-primary)]">DASHBOARD_PASSWORD=passwordbaru</code> di file <code className="font-mono text-[var(--fg-primary)]">.env</code> lalu restart server (nilai <code className="font-mono">.env</code> otomatis mengambil alih).
+              </p>
+            </div>
+          </details>
         </div>
 
         <div className="surface-panel overflow-hidden">

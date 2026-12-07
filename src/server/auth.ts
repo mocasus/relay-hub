@@ -22,28 +22,47 @@ export function parseCookieHeader(header: string | undefined): Record<string, st
   return result;
 }
 
-export function verifyDashboardPassword(input: string, expected: string): boolean {
-  if (!expected) return true;
+export function hashDashboardPassword(password: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(password, salt, 32).toString('hex');
+  return `scrypt$${salt}$${derived}`;
+}
+
+export function verifyDashboardPassword(input: string, storedOrPlain: string): boolean {
+  if (!storedOrPlain) return true;
+  if (storedOrPlain.startsWith('scrypt$')) {
+    const parts = storedOrPlain.split('$');
+    if (parts.length !== 3) return false;
+    const [, salt, expectedHex] = parts;
+    try {
+      const actual = crypto.scryptSync(input, salt, 32);
+      const expected = Buffer.from(expectedHex, 'hex');
+      if (actual.length !== expected.length) return false;
+      return crypto.timingSafeEqual(actual, expected);
+    } catch {
+      return false;
+    }
+  }
   const a = crypto.createHash('sha256').update(input, 'utf8').digest();
-  const b = crypto.createHash('sha256').update(expected, 'utf8').digest();
+  const b = crypto.createHash('sha256').update(storedOrPlain, 'utf8').digest();
   return crypto.timingSafeEqual(a, b);
 }
 
-function signExpiry(expStr: string, password: string): Buffer {
+function signExpiry(expStr: string, secret: string): Buffer {
   return crypto
-    .createHmac('sha256', `relayhub-session-v1:${password}`)
+    .createHmac('sha256', `relayhub-session-v1:${secret}`)
     .update(expStr, 'utf8')
     .digest();
 }
 
-export function createSessionToken(password: string, ttlSec = DEFAULT_SESSION_TTL_SEC): string {
+export function createSessionToken(secret: string, ttlSec = DEFAULT_SESSION_TTL_SEC): string {
   const exp = String(Date.now() + Math.max(60, ttlSec) * 1000);
-  const sig = signExpiry(exp, password).toString('base64url');
+  const sig = signExpiry(exp, secret).toString('base64url');
   return `${exp}.${sig}`;
 }
 
-export function verifySessionToken(token: string | undefined, password: string): boolean {
-  if (!password) return true;
+export function verifySessionToken(token: string | undefined, secret: string): boolean {
+  if (!secret) return true;
   if (!token) return false;
   const parts = token.split('.');
   if (parts.length !== 2) return false;
@@ -51,7 +70,7 @@ export function verifySessionToken(token: string | undefined, password: string):
   const exp = Number(expStr);
   if (!Number.isFinite(exp) || Date.now() >= exp) return false;
 
-  const expected = signExpiry(expStr, password);
+  const expected = signExpiry(expStr, secret);
   let actual: Buffer;
   try {
     actual = Buffer.from(sigStr, 'base64url');
@@ -62,17 +81,17 @@ export function verifySessionToken(token: string | undefined, password: string):
   return crypto.timingSafeEqual(actual, expected);
 }
 
-export function isRequestAuthenticated(req: Request, password: string): boolean {
-  if (!password) return true;
+export function isRequestAuthenticated(req: Request, secret: string): boolean {
+  if (!secret) return true;
 
   const authHeader = req.headers.authorization;
   if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
     const bearer = authHeader.slice(7).trim();
-    if (verifyDashboardPassword(bearer, password)) return true;
+    if (verifyDashboardPassword(bearer, secret)) return true;
   }
 
   const cookies = parseCookieHeader(req.headers.cookie);
-  return verifySessionToken(cookies[SESSION_COOKIE_NAME], password);
+  return verifySessionToken(cookies[SESSION_COOKIE_NAME], secret);
 }
 
 export function buildSessionCookie(token: string, opts?: { maxAgeSec?: number; secure?: boolean }): string {

@@ -95,14 +95,24 @@ async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   getAuthStatus: () =>
-    apiRequest<{ enabled: boolean; authenticated: boolean }>('/api/auth/status'),
+    apiRequest<{ enabled: boolean; authenticated: boolean; source: 'env' | 'settings' | 'none' }>(
+      '/api/auth/status'
+    ),
   login: (password: string) =>
-    apiRequest<{ ok: boolean; enabled: boolean }>('/api/auth/login', {
+    apiRequest<{ ok: boolean; enabled: boolean; source: 'env' | 'settings' | 'none' }>('/api/auth/login', {
       method: 'POST',
       body: JSON.stringify({ password }),
     }),
   logout: () =>
     apiRequest<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+  updateDashboardPassword: (payload: { password: string; currentPassword?: string }) =>
+    apiRequest<{ ok: boolean; enabled: boolean; source: 'env' | 'settings' | 'none' }>(
+      '/api/auth/password',
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      }
+    ),
 
   getOverview: () => apiRequest<OverviewResponse>('/api/overview'),
   getAnalytics: () => apiRequest<AnalyticsResponse>('/api/analytics'),

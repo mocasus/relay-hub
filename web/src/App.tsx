@@ -171,7 +171,8 @@ export function App() {
     checked: boolean;
     enabled: boolean;
     authenticated: boolean;
-  }>({ checked: false, enabled: false, authenticated: true });
+    source: 'env' | 'settings' | 'none';
+  }>({ checked: false, enabled: false, authenticated: true, source: 'none' });
   const modeMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -218,17 +219,22 @@ export function App() {
       .getAuthStatus()
       .then((res) => {
         if (active) {
-          setAuthStatus({ checked: true, enabled: res.enabled, authenticated: res.authenticated });
+          setAuthStatus({
+            checked: true,
+            enabled: res.enabled,
+            authenticated: res.authenticated,
+            source: res.source,
+          });
         }
       })
       .catch(() => {
         if (active) {
-          setAuthStatus({ checked: true, enabled: false, authenticated: true });
+          setAuthStatus({ checked: true, enabled: false, authenticated: true, source: 'none' });
         }
       });
 
     function onUnauthorized() {
-      setAuthStatus({ checked: true, enabled: true, authenticated: false });
+      setAuthStatus((prev) => ({ ...prev, checked: true, enabled: true, authenticated: false }));
     }
     window.addEventListener('relayhub:unauthorized', onUnauthorized);
     return () => {
@@ -346,7 +352,7 @@ export function App() {
     try {
       await api.logout();
     } finally {
-      setAuthStatus({ checked: true, enabled: true, authenticated: false });
+      setAuthStatus((prev) => ({ ...prev, checked: true, enabled: true, authenticated: false }));
     }
   }, []);
 
@@ -413,7 +419,9 @@ export function App() {
   if (authStatus.enabled && !authStatus.authenticated) {
     return (
       <LoginGate
-        onUnlocked={() => setAuthStatus({ checked: true, enabled: true, authenticated: true })}
+        onUnlocked={() =>
+          setAuthStatus((prev) => ({ ...prev, checked: true, enabled: true, authenticated: true }))
+        }
       />
     );
   }
@@ -867,6 +875,17 @@ export function App() {
                   autoPrivacy={autoPrivacy}
                   density={density}
                   accent={accent}
+                  authEnabled={authStatus.enabled}
+                  authSource={authStatus.source}
+                  onAuthChanged={(next) =>
+                    setAuthStatus({
+                      checked: true,
+                      enabled: next.enabled,
+                      source: next.source,
+                      authenticated: true,
+                    })
+                  }
+                  onLockNow={() => void handleLogout()}
                   onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
                   onTogglePrivacy={() => setPrivacyHidden((v) => !v)}
                   onToggleAutoPrivacy={() => setAutoPrivacy((v) => !v)}

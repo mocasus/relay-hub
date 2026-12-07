@@ -46,8 +46,7 @@ export function LoginGate({ onUnlocked }: LoginGateProps) {
           Masuk ke RelayHub
         </h1>
         <p className="mt-1 text-xs leading-relaxed text-[var(--fg-secondary)]">
-          Dashboard ini dilindungi oleh <code className="font-mono text-[var(--fg-primary)]">DASHBOARD_PASSWORD</code>.
-          Masukkan password untuk melanjutkan.
+          Dashboard ini dilindungi password akses. Masukkan password untuk melanjutkan ke panel RelayHub.
         </p>
 
         <form onSubmit={(e) => void handleSubmit(e)} className="mt-5 space-y-4">

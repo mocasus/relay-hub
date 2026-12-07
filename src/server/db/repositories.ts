@@ -286,6 +286,28 @@ export class RelayRepository {
     return this.getSettings(workspaceId);
   }
 
+  getDashboardPasswordHash(): string {
+    const row = this.db
+      .prepare('SELECT value FROM settings WHERE key = ?')
+      .get('dashboardPasswordHash') as { value?: string } | undefined;
+    return (row?.value ?? '').trim();
+  }
+
+  setDashboardPasswordHash(hash: string): void {
+    const cleaned = hash.trim();
+    if (!cleaned) {
+      this.db.prepare('DELETE FROM settings WHERE key = ?').run('dashboardPasswordHash');
+      return;
+    }
+    this.db
+      .prepare(
+        `INSERT INTO settings (key, value, updated_at)
+         VALUES (?, ?, datetime('now'))
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')`
+      )
+      .run('dashboardPasswordHash', cleaned);
+  }
+
   // Workspaces
   listWorkspaces(): WorkspaceRecord[] {
     const rows = this.db

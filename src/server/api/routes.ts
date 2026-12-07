@@ -18,6 +18,7 @@ import {
   buildClearSessionCookie,
   buildSessionCookie,
   createSessionToken,
+  hashDashboardPassword,
   isRequestAuthenticated,
   verifyDashboardPassword,
 } from '../auth.js';
@@ -244,27 +245,44 @@ export function createApiRouter(deps: {
   } = deps;
   const router = express.Router();
 
-  // Optional dashboard passcode auth (inactive when DASHBOARD_PASSWORD is empty)
+  function getActiveAuthConfig(): {
+    enabled: boolean;
+    source: 'env' | 'settings' | 'none';
+    secret: string;
+  } {
+    if (dashboardPassword) {
+      return { enabled: true, source: 'env', secret: dashboardPassword };
+    }
+    const storedHash = repo.getDashboardPasswordHash();
+    if (storedHash) {
+      return { enabled: true, source: 'settings', secret: storedHash };
+    }
+    return { enabled: false, source: 'none', secret: '' };
+  }
+
+  // Optional dashboard passcode auth (configurable via DASHBOARD_PASSWORD env or Settings UI)
   router.get('/auth/status', (req, res) => {
-    const enabled = Boolean(dashboardPassword);
+    const cfg = getActiveAuthConfig();
     res.json({
-      enabled,
-      authenticated: enabled ? isRequestAuthenticated(req, dashboardPassword) : true,
+      enabled: cfg.enabled,
+      source: cfg.source,
+      authenticated: cfg.enabled ? isRequestAuthenticated(req, cfg.secret) : true,
     });
   });
 
   router.post('/auth/login', (req, res) => {
-    if (!dashboardPassword) {
-      return res.json({ ok: true, enabled: false });
+    const cfg = getActiveAuthConfig();
+    if (!cfg.enabled) {
+      return res.json({ ok: true, enabled: false, source: 'none' });
     }
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
-    if (!verifyDashboardPassword(password, dashboardPassword)) {
+    if (!verifyDashboardPassword(password, cfg.secret)) {
       return res.status(401).json({ error: 'Password salah.' });
     }
-    const token = createSessionToken(dashboardPassword);
+    const token = createSessionToken(cfg.secret);
     const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https';
     res.setHeader('Set-Cookie', buildSessionCookie(token, { secure: isHttps }));
-    return res.json({ ok: true, enabled: true });
+    return res.json({ ok: true, enabled: true, source: cfg.source });
   });
 
   router.post('/auth/logout', (_req, res) => {
@@ -272,23 +290,57 @@ export function createApiRouter(deps: {
     res.json({ ok: true });
   });
 
-  if (dashboardPassword) {
-    router.use((req, res, next) => {
-      if (
-        req.path === '/health' ||
-        req.path === '/auth/status' ||
-        req.path === '/auth/login' ||
-        req.path === '/auth/logout' ||
-        req.path.startsWith('/webhooks/in/')
-      ) {
-        return next();
-      }
-      if (isRequestAuthenticated(req, dashboardPassword)) {
-        return next();
-      }
-      return res.status(401).json({ error: 'Autentikasi diperlukan.', authRequired: true });
-    });
-  }
+  router.use((req, res, next) => {
+    const cfg = getActiveAuthConfig();
+    if (!cfg.enabled) return next();
+    if (
+      req.path === '/health' ||
+      req.path === '/auth/status' ||
+      req.path === '/auth/login' ||
+      req.path === '/auth/logout' ||
+      req.path.startsWith('/webhooks/in/')
+    ) {
+      return next();
+    }
+    if (isRequestAuthenticated(req, cfg.secret)) {
+      return next();
+    }
+    return res.status(401).json({ error: 'Autentikasi diperlukan.', authRequired: true });
+  });
+
+  router.put('/auth/password', (req, res) => {
+    const cfg = getActiveAuthConfig();
+    if (cfg.source === 'env') {
+      return res.status(400).json({
+        error: 'Password dikelola lewat DASHBOARD_PASSWORD di file .env. Hapus dari .env untuk mengatur lewat Settings.',
+      });
+    }
+
+    const nextPassword = typeof req.body?.password === 'string' ? req.body.password.trim() : '';
+    const currentPassword =
+      typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : '';
+
+    if (cfg.source === 'settings' && !verifyDashboardPassword(currentPassword, cfg.secret)) {
+      return res.status(400).json({ error: 'Password saat ini tidak cocok.' });
+    }
+
+    if (!nextPassword) {
+      repo.setDashboardPasswordHash('');
+      res.setHeader('Set-Cookie', buildClearSessionCookie());
+      return res.json({ ok: true, enabled: false, source: 'none' });
+    }
+
+    if (nextPassword.length < 4) {
+      return res.status(400).json({ error: 'Password baru minimal 4 karakter.' });
+    }
+
+    const hash = hashDashboardPassword(nextPassword);
+    repo.setDashboardPasswordHash(hash);
+    const token = createSessionToken(hash);
+    const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https';
+    res.setHeader('Set-Cookie', buildSessionCookie(token, { secure: isHttps }));
+    return res.json({ ok: true, enabled: true, source: 'settings' });
+  });
 
   function getWorkspaceId(req: Request): string {
     const raw = String(req.headers['x-workspace-id'] ?? req.query.workspaceId ?? 'default').trim();
