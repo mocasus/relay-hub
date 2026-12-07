@@ -42,6 +42,8 @@ export class SourcePoller {
   async tick(): Promise<void> {
     const sources = this.repo.listSources().filter((s) => s.enabled && s.type !== 'webhook');
     const now = Date.now();
+    // Serialize background X polls to 1 in-flight per tick to avoid concurrent socket resets
+    let startedXThisTick = sources.some((s) => s.type === 'x' && this.inFlight.has(s.id));
 
     for (const source of sources) {
       if (this.repo.getWorkspaceRelayMode(source.workspaceId) === 'paused') continue;
@@ -50,6 +52,11 @@ export class SourcePoller {
       const lastMs = source.lastPolledAt ? new Date(source.lastPolledAt).getTime() : 0;
       const due = !lastMs || now - lastMs >= source.pollIntervalSec * 1000;
       if (!due) continue;
+
+      if (source.type === 'x') {
+        if (startedXThisTick) continue;
+        startedXThisTick = true;
+      }
 
       void this.pollSource(source.id).catch(() => {
         // Error is already logged and persisted to source.lastError inside pollSource

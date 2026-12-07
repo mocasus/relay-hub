@@ -210,4 +210,47 @@ describe('Poller baseline seeding, deduplication, and worker delivery', () => {
 
     db.close();
   });
+
+  it('staggers concurrent X source polls in tick() to avoid connection storms', async () => {
+    const db = createDatabase(':memory:');
+    const repo = new RelayRepository(db);
+
+    repo.createSource({ type: 'x', name: '@acc_one', config: { username: 'acc_one' } });
+    repo.createSource({ type: 'x', name: '@acc_two', config: { username: 'acc_two' } });
+
+    const polledNames: string[] = [];
+    let releaseFirst!: () => void;
+    const firstBlocked = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+
+    const mockAdapter: SourceAdapter = {
+      type: 'x',
+      label: 'Mock X',
+      validateConfig: () => {},
+      fetchLatest: async (source) => {
+        polledNames.push(source.name);
+        if (source.name === '@acc_one') {
+          await firstBlocked;
+        }
+        return [];
+      },
+    };
+
+    const poller = new SourcePoller(repo, () => mockAdapter);
+    await poller.tick();
+    expect(polledNames).toEqual(['@acc_one']);
+
+    // While first X poll is still in flight, another tick must not launch the second X source
+    await poller.tick();
+    expect(polledNames).toEqual(['@acc_one']);
+
+    // Once first completes, next tick polls the second X source
+    releaseFirst();
+    await new Promise((r) => setTimeout(r, 15));
+    await poller.tick();
+    expect(polledNames).toEqual(['@acc_one', '@acc_two']);
+
+    db.close();
+  });
 });

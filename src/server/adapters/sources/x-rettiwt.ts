@@ -1,6 +1,103 @@
-import { Rettiwt } from 'rettiwt-api';
+import { Rettiwt, TwitterError, type IErrorHandler, type IRettiwtConfig } from 'rettiwt-api';
 import type { MediaAttachment, NormalizedPost, SourceRecord, XSourceConfig } from '../../../shared/types.js';
 import type { SourceAdapter, SourceAdapterContext } from './types.js';
+
+const TRANSIENT_X_ERROR_PATTERN =
+  /\b(econnreset|etimedout|enotfound|eai_again|econnrefused|epipe|ehostunreach|enetunreach|socket hang up|fetch failed|network error|timeout of|aborted|unknown error|502|503|504)\b/i;
+
+function extractRawXErrorMessage(err: unknown): string {
+  if (!err) return 'Unknown error';
+  if (typeof err === 'string') return err;
+  if (err instanceof Error) {
+    const cause = (err as Error & { cause?: unknown }).cause;
+    const causeCode =
+      cause && typeof cause === 'object' && 'code' in cause && typeof (cause as { code?: unknown }).code === 'string'
+        ? (cause as { code: string }).code
+        : '';
+    const causeMsg =
+      cause instanceof Error && cause.message && cause.message !== err.message ? cause.message : '';
+    const suffix = causeCode && !err.message.includes(causeCode)
+      ? ` (${causeCode})`
+      : causeMsg && !err.message.includes(causeMsg)
+        ? ` (${causeMsg})`
+        : '';
+    return `${err.message || 'Unknown error'}${suffix}`;
+  }
+  return String(err);
+}
+
+export function isTransientXNetworkError(err: unknown): boolean {
+  const msg = extractRawXErrorMessage(err);
+  if (TRANSIENT_X_ERROR_PATTERN.test(msg)) return true;
+  if (err && typeof err === 'object' && 'status' in err) {
+    const status = Number((err as { status?: unknown }).status);
+    if (status === 502 || status === 503 || status === 504) return true;
+  }
+  return false;
+}
+
+export function formatXErrorMessage(err: unknown): string {
+  const raw = extractRawXErrorMessage(err);
+  if (isTransientXNetworkError(err)) {
+    return `Koneksi ke x.com terputus sementara (${raw}). Akan dicoba ulang otomatis.`;
+  }
+  return raw;
+}
+
+export async function withXRetry<T>(
+  fn: (attempt: number) => Promise<T>,
+  opts?: { maxAttempts?: number; baseDelayMs?: number }
+): Promise<T> {
+  const maxAttempts = Math.max(1, opts?.maxAttempts ?? 3);
+  const baseDelayMs = Math.max(0, opts?.baseDelayMs ?? 1200);
+  let lastError: unknown;
+
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    try {
+      return await fn(attempt);
+    } catch (err) {
+      lastError = err;
+      const shouldRetry = attempt + 1 < maxAttempts && isTransientXNetworkError(err);
+      if (!shouldRetry) {
+        throw err;
+      }
+      if (baseDelayMs > 0) {
+        const delay = baseDelayMs * (attempt + 1);
+        await new Promise((resolve) => setTimeout(resolve, delay));
+      }
+    }
+  }
+
+  throw lastError;
+}
+
+const preservingRettiwtErrorHandler: IErrorHandler = {
+  handle(error: unknown): void {
+    if (error && typeof error === 'object' && 'isAxiosError' in error && (error as { isAxiosError?: unknown }).isAxiosError) {
+      throw new TwitterError(error as never);
+    }
+    if (error instanceof Error) {
+      throw new Error(extractRawXErrorMessage(error));
+    }
+    throw new Error(extractRawXErrorMessage(error));
+  },
+};
+
+export function createRettiwtClient(
+  apiKey?: string,
+  opts?: { useFetchAdapter?: boolean }
+): Rettiwt {
+  const proxyUrl = process.env.X_PROXY_URL?.trim() || undefined;
+  const config: IRettiwtConfig = {
+    ...(apiKey ? { apiKey } : {}),
+    timeout: 20_000,
+    maxRetries: 2,
+    errorHandler: preservingRettiwtErrorHandler,
+    ...(proxyUrl ? { proxy: proxyUrl } : {}),
+    ...(!proxyUrl && opts?.useFetchAdapter ? { fetch: globalThis.fetch } : {}),
+  };
+  return new Rettiwt(config);
+}
 
 export interface RawRettiwtMedia {
   type?: string;
@@ -155,30 +252,40 @@ export const xRettiwtAdapter: SourceAdapter = {
     }
 
     const apiKey = buildRettiwtApiKey(ctx.settings.xAuthToken, ctx.settings.xCt0);
-    const rettiwt = apiKey ? new Rettiwt({ apiKey }) : new Rettiwt();
 
-    let userId = cfg.userId;
-    if (!userId) {
-      const details = await rettiwt.user.details(username);
-      if (!details?.id) {
-        throw new Error(`Akun X @${username} tidak ditemukan atau tidak bisa diakses`);
+    try {
+      let userId = cfg.userId;
+      if (!userId) {
+        const details = await withXRetry((attempt) =>
+          createRettiwtClient(apiKey, { useFetchAdapter: attempt > 0 }).user.details(username)
+        );
+        if (!details?.id) {
+          throw new Error(`Akun X @${username} tidak ditemukan atau tidak bisa diakses`);
+        }
+        userId = String(details.id);
+        ctx.updateSourceConfig({ username, userId });
       }
-      userId = String(details.id);
-      ctx.updateSourceConfig({ username, userId });
-    }
 
-    const timeline = await rettiwt.user.timeline(userId, 20);
-    const list = (timeline?.list ?? []) as unknown as RawRettiwtTweet[];
-
-    if (list.length === 0 && !apiKey) {
-      throw new Error(
-        `X membatasi timeline @${username} pada Guest Mode (0 post). Pasang Cookie X di Settings (1x paste) agar postingan terbaru bisa terbaca.`
+      const timeline = await withXRetry((attempt) =>
+        createRettiwtClient(apiKey, { useFetchAdapter: attempt > 0 }).user.timeline(userId, 20)
       );
-    }
+      const list = (timeline?.list ?? []) as unknown as RawRettiwtTweet[];
 
-    return list
-      .filter((t) => Boolean(t?.id))
-      .map((t) => normalizeRettiwtTweet(t, username))
-      .sort((a, b) => new Date(a.publishedAt).getTime() - new Date(b.publishedAt).getTime());
+      if (list.length === 0 && !apiKey) {
+        throw new Error(
+          `X membatasi timeline @${username} pada Guest Mode (0 post). Pasang Cookie X di Settings (1x paste) agar postingan terbaru bisa terbaca.`
+        );
+      }
+
+      return list
+        .filter((t) => Boolean(t?.id))
+        .map((t) => normalizeRettiwtTweet(t, username))
+        .sort((a, b) => new Date(a.publishedAt).getTime() - new Date(b.publishedAt).getTime());
+    } catch (err) {
+      if (isTransientXNetworkError(err)) {
+        throw new Error(formatXErrorMessage(err));
+      }
+      throw err;
+    }
   },
 };

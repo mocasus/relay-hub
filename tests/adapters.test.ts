@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   buildRettiwtApiKey,
   cleanUsername,
+  formatXErrorMessage,
+  isTransientXNetworkError,
   normalizeRettiwtTweet,
+  withXRetry,
 } from '../src/server/adapters/sources/x-rettiwt.js';
 import { parseRssFeedXml } from '../src/server/adapters/sources/rss.js';
 import {
@@ -249,5 +252,41 @@ describe('Source & Destination adapters', () => {
     expect(bskyPosts).toHaveLength(1);
     expect(bskyPosts[0].externalId).toBe('3lbxyz');
     expect(bskyPosts[0].media[0]?.url).toBe('https://cdn.bsky.app/img1.jpg');
+  });
+
+  it('retries transient X network errors and formats clear network failure messages', async () => {
+    expect(isTransientXNetworkError(new Error('read ECONNRESET'))).toBe(true);
+    expect(isTransientXNetworkError(new Error('socket hang up'))).toBe(true);
+    expect(isTransientXNetworkError(new Error('connect ETIMEDOUT 172.66.0.227:443'))).toBe(true);
+    expect(isTransientXNetworkError(new Error('getaddrinfo ENOTFOUND x.com'))).toBe(true);
+    expect(isTransientXNetworkError(new Error('Unknown error'))).toBe(true);
+    expect(isTransientXNetworkError(new Error('Akun X @demo tidak ditemukan'))).toBe(false);
+
+    const seenAttempts: number[] = [];
+    const recovered = await withXRetry(
+      async (attempt) => {
+        seenAttempts.push(attempt);
+        if (attempt < 2) throw new Error(attempt === 0 ? 'read ECONNRESET' : 'socket hang up');
+        return 'ok';
+      },
+      { maxAttempts: 3, baseDelayMs: 0 }
+    );
+    expect(recovered).toBe('ok');
+    expect(seenAttempts).toEqual([0, 1, 2]);
+
+    let authAttempts = 0;
+    await expect(
+      withXRetry(
+        async () => {
+          authAttempts += 1;
+          throw new Error('Akun X @demo tidak ditemukan');
+        },
+        { maxAttempts: 3, baseDelayMs: 0 }
+      )
+    ).rejects.toThrow('Akun X @demo tidak ditemukan');
+    expect(authAttempts).toBe(1);
+
+    expect(formatXErrorMessage(new Error('read ECONNRESET'))).toContain('Koneksi ke x.com terputus sementara');
+    expect(formatXErrorMessage(new Error('read ECONNRESET'))).toContain('read ECONNRESET');
   });
 });

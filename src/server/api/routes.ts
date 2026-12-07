@@ -2,7 +2,6 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import express, { type Request, type Response } from 'express';
-import { Rettiwt } from 'rettiwt-api';
 import { z } from 'zod';
 import type {
   DeliveryStatus,
@@ -15,7 +14,13 @@ import type { RelayRepository } from '../db/repositories.js';
 import type { SourcePoller } from '../engine/poller.js';
 import type { BroadcastScheduler } from '../engine/broadcast-scheduler.js';
 import { getSourceAdapter, listSourceAdapters } from '../adapters/sources/registry.js';
-import { buildRettiwtApiKey, cleanUsername } from '../adapters/sources/x-rettiwt.js';
+import {
+  buildRettiwtApiKey,
+  cleanUsername,
+  createRettiwtClient,
+  formatXErrorMessage,
+  withXRetry,
+} from '../adapters/sources/x-rettiwt.js';
 import { normalizeYoutubeInput } from '../adapters/sources/youtube.js';
 import { cleanTelegramChannelUsername } from '../adapters/sources/telegram-public.js';
 import { cleanBlueskyHandle } from '../adapters/sources/bluesky.js';
@@ -1544,15 +1549,16 @@ export function createApiRouter(deps: {
       }
 
       const apiKey = buildRettiwtApiKey(authToken, ct0);
-      const client = apiKey ? new Rettiwt({ apiKey }) : new Rettiwt();
-      const probe = await client.user.details('X');
+      const probe = await withXRetry((attempt) =>
+        createRettiwtClient(apiKey, { useFetchAdapter: attempt > 0 }).user.details('X')
+      );
       res.json({
         ok: true,
         mode: apiKey ? 'Cookie Session (Stabil)' : 'Guest Mode (Terbatas)',
         detail: probe?.fullName ? `Koneksi X aktif (teruji pada @${probe.userName}).` : 'Koneksi X aktif.',
       });
     } catch (err) {
-      const msg = errorMessage(err);
+      const msg = formatXErrorMessage(err);
       const hint =
         !req.body?.xAuthToken && !repo.getSettings().xAuthToken
           ? ' Guest Mode sering dibatasi X — tempel Cookie X di atas agar stabil.'
