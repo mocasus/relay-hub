@@ -964,8 +964,8 @@ export function SourcesTab({
             </div>
           )}
 
-          <div className="grid grid-cols-1 gap-4 border-t border-[var(--border-hairline)] pt-4 sm:grid-cols-2">
-            <div className={type === 'webhook' ? 'sm:col-span-2' : ''}>
+          <div className="grid grid-cols-1 items-start gap-4 border-t border-[var(--border-hairline)] pt-4 sm:grid-cols-2">
+            <div className={type === 'webhook' ? 'min-w-0 sm:col-span-2' : 'min-w-0'}>
               <label htmlFor="source-label" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
                 Label Sumber (Opsional)
               </label>
@@ -980,28 +980,10 @@ export function SourcesTab({
             </div>
 
             {type !== 'webhook' && (
-              <div>
-                <div className="mb-1.5 flex items-center justify-between gap-2">
-                  <label htmlFor="source-interval" className="text-xs font-medium text-[var(--fg-secondary)]">
-                    Interval Cek (detik)
-                  </label>
-                  <div className="flex items-center gap-1">
-                    {INTERVAL_PRESETS.map((preset) => (
-                      <button
-                        key={preset.sec}
-                        type="button"
-                        onClick={() => setPollIntervalSec(preset.sec)}
-                        className={`rounded border px-1.5 py-0.5 font-mono text-[10px] tabular-nums transition-colors ${
-                          pollIntervalSec === preset.sec
-                            ? 'border-[var(--signal-live-border)] bg-[var(--signal-live-bg)] text-[var(--signal-live)]'
-                            : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
-                        }`}
-                      >
-                        {preset.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+              <div className="min-w-0">
+                <label htmlFor="source-interval" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
+                  Interval Cek (detik)
+                </label>
                 <input
                   id="source-interval"
                   type="number"
@@ -1011,6 +993,22 @@ export function SourcesTab({
                   onChange={(e) => setPollIntervalSec(Number(e.target.value))}
                   className="field-input font-mono text-xs tabular-nums"
                 />
+                <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                  {INTERVAL_PRESETS.map((preset) => (
+                    <button
+                      key={preset.sec}
+                      type="button"
+                      onClick={() => setPollIntervalSec(preset.sec)}
+                      className={`rounded border px-2 py-0.5 font-mono text-[10px] tabular-nums transition-colors ${
+                        pollIntervalSec === preset.sec
+                          ? 'border-[var(--signal-live-border)] bg-[var(--signal-live-bg)] text-[var(--signal-live)]'
+                          : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
           </div>

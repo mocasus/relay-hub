@@ -13,6 +13,8 @@ interface DrawerProps {
 
 export function Drawer({ open, title, subtitle, wide = false, onClose, children }: DrawerProps) {
   const panelRef = useRef<HTMLDivElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     if (!open) return;
@@ -22,7 +24,7 @@ export function Drawer({ open, title, subtitle, wide = false, onClose, children 
     panelRef.current?.focus();
 
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') onCloseRef.current();
     };
     window.addEventListener('keydown', onKey);
     return () => {
@@ -30,7 +32,7 @@ export function Drawer({ open, title, subtitle, wide = false, onClose, children 
       window.removeEventListener('keydown', onKey);
       previouslyFocused?.focus?.();
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 
@@ -41,13 +43,13 @@ export function Drawer({ open, title, subtitle, wide = false, onClose, children 
       aria-modal="true"
       aria-labelledby="drawer-heading"
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget) onCloseRef.current();
       }}
     >
       <div
         ref={panelRef}
         tabIndex={-1}
-        className={`animate-drawer flex h-dvh w-full flex-col border-l border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-2xl ${
+        className={`animate-drawer flex h-dvh w-full flex-col border-l border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-2xl outline-none ${
           wide ? 'max-w-2xl' : 'max-w-lg'
         }`}
       >
