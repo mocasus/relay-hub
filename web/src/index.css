@@ -6,6 +6,9 @@
 }
 
 :root {
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
   --bg-canvas: #09090B;
   --bg-surface: #0F0F12;
   --bg-elevated: #18181B;
@@ -187,6 +190,16 @@ textarea {
 :focus-visible {
   outline: 2px solid var(--fg-primary);
   outline-offset: 2px;
+}
+
+.field-input:focus-visible {
+  outline: 2px solid transparent;
+  border-color: var(--fg-primary);
+  box-shadow: 0 0 0 3px var(--bg-active);
+}
+
+.cmd-input:focus-visible {
+  outline: 2px solid transparent;
 }
 
 @layer components {
@@ -756,8 +769,38 @@ html.light .spotlight-card::before {
   );
 }
 
-.spotlight-card:hover::before {
-  opacity: 1;
+/* Architectural Dot-Grid Vault Canvas for Lock Screen */
+.vault-canvas {
+  position: relative;
+  background-color: var(--bg-canvas);
+  background-image: radial-gradient(rgba(255, 255, 255, 0.075) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+html.light .vault-canvas {
+  background-image: radial-gradient(rgba(9, 9, 11, 0.09) 1px, transparent 1px);
+}
+
+.vault-canvas::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(circle at 50% 42%, transparent 25%, var(--bg-canvas) 82%);
+}
+
+.vault-shake {
+  animation: vault-shake 360ms var(--ease-out);
+}
+
+.icon-morph {
+  transition: transform 200ms var(--ease-out), opacity 180ms ease, filter 180ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .spotlight-card:hover::before {
+    opacity: 1;
+  }
 }
 
 .spotlight-card > * {
@@ -775,7 +818,7 @@ html.light .spotlight-card::before {
   border-radius: 0.375rem;
   background-color: var(--bg-active);
   pointer-events: none;
-  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 240ms var(--ease-out);
 }
 
 .nav-rail-indicator::before {
@@ -804,9 +847,9 @@ html.light .spotlight-card::before {
   animation-play-state: paused;
 }
 
-/* Command Palette Spring Modal */
+/* Command Palette Spring Modal (mouse-triggered only; keyboard opens instantly like Raycast) */
 .animate-cmd {
-  animation: cmd-pop 190ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: cmd-pop 160ms var(--ease-out) both;
 }
 
 .cmd-search-bar {
@@ -842,6 +885,24 @@ html.light .spotlight-card::before {
   border-radius: 0 9999px 9999px 0;
   background-color: var(--fg-primary);
 }
+}
+
+@keyframes vault-shake {
+  0%, 100% {
+    transform: translateX(0);
+  }
+  18% {
+    transform: translateX(-7px);
+  }
+  36% {
+    transform: translateX(6px);
+  }
+  54% {
+    transform: translateX(-4px);
+  }
+  72% {
+    transform: translateX(3px);
+  }
 }
 
 @keyframes cmd-pop {

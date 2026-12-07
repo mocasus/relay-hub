@@ -173,6 +173,7 @@ export function App() {
   });
   const [notice, setNotice] = useState<{ id: number; text: string; isError: boolean } | null>(null);
   const [cmdOpen, setCmdOpen] = useState(false);
+  const [cmdInstant, setCmdInstant] = useState(false);
   const [authStatus, setAuthStatus] = useState<{
     checked: boolean;
     enabled: boolean;
@@ -387,6 +388,7 @@ export function App() {
     function onKeyDown(e: KeyboardEvent) {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
+        setCmdInstant(true);
         setCmdOpen((v) => !v);
         return;
       }
@@ -487,6 +489,8 @@ export function App() {
   if (authStatus.enabled && !authStatus.authenticated) {
     return (
       <LoginGate
+        theme={theme}
+        onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
         onUnlocked={() =>
           setAuthStatus((prev) => ({ ...prev, checked: true, enabled: true, authenticated: true }))
         }
@@ -502,8 +506,8 @@ export function App() {
           <RelayHubLogo size={22} mode={relayMode} />
         </div>
 
-        {/* Multi-Workspace Switcher */}
-        <div className="border-b border-[var(--border-hairline)] px-3 py-2.5">
+        {/* Multi-Workspace Switcher + Linear-Style Sidebar Command Trigger */}
+        <div className="space-y-2 border-b border-[var(--border-hairline)] px-3 py-2.5">
           <WorkspaceSwitcher
             workspaces={workspaces}
             activeId={workspaceId}
@@ -511,6 +515,22 @@ export function App() {
             onChanged={() => void loadAll()}
             onNotify={notify}
           />
+          <button
+            type="button"
+            onClick={() => {
+              setCmdInstant(false);
+              setCmdOpen(true);
+            }}
+            className="group flex min-h-8 w-full items-center justify-between gap-2 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--fg-secondary)] transition-[border-color,background-color,color,transform] duration-150 hover:border-[var(--border-strong)] hover:bg-[var(--bg-elevated)] hover:text-[var(--fg-primary)] active:scale-[0.985]"
+            aria-label="Buka Command Palette (Ctrl+K)"
+            title="Cari perintah, sumber, atau workspace (Ctrl+K)"
+          >
+            <span className="flex min-w-0 items-center gap-2">
+              <Search className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
+              <span className="truncate">Cari perintah...</span>
+            </span>
+            <kbd className="kbd-cap shrink-0">{isMac ? '⌘K' : 'Ctrl K'}</kbd>
+          </button>
         </div>
 
         <nav aria-label="Navigasi utama" className="flex-1 px-3 py-3">
@@ -650,17 +670,6 @@ export function App() {
               <span className="hidden truncate text-sm font-medium text-[var(--fg-primary)] lg:inline">
                 {activeNav.label}
               </span>
-              <button
-                type="button"
-                onClick={() => setCmdOpen(true)}
-                className="group inline-flex min-h-8 items-center gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--fg-secondary)] transition-[border-color,color,background-color] duration-150 hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]"
-                aria-label="Buka Command Palette (Ctrl+K)"
-                title="Command Palette (Ctrl+K)"
-              >
-                <Search className="h-3.5 w-3.5 shrink-0 transition-colors duration-150 group-hover:text-[var(--fg-primary)]" />
-                <span className="hidden md:inline">Perintah...</span>
-                <kbd className="kbd-cap hidden sm:inline-flex">{isMac ? '⌘K' : 'Ctrl K'}</kbd>
-              </button>
             </div>
 
             {/* Unified Pill Status Cluster */}
@@ -806,12 +815,25 @@ export function App() {
                 {privacyHidden ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
               </button>
 
+              <button
+                type="button"
+                onClick={() => {
+                  setCmdInstant(false);
+                  setCmdOpen(true);
+                }}
+                className="inline-flex min-h-8 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[var(--fg-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)] lg:hidden"
+                aria-label="Buka Command Palette"
+                title="Command Palette (Ctrl+K)"
+              >
+                <Search className="h-3.5 w-3.5" />
+              </button>
+
               <RefreshButton
                 onClick={loadAll}
                 loading={loading}
                 iconOnly
                 ariaLabel="Segarkan semua data"
-                className="inline-flex min-h-8 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[var(--fg-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]"
+                className="hidden min-h-8 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[var(--fg-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)] sm:inline-flex"
               />
 
               {authStatus.enabled && (
@@ -1035,6 +1057,7 @@ export function App() {
 
       <CommandPalette
         open={cmdOpen}
+        instant={cmdInstant}
         activeTab={tab}
         relayMode={relayMode}
         theme={theme}

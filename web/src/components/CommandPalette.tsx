@@ -124,6 +124,7 @@ interface CommandItem {
 
 interface CommandPaletteProps {
   open: boolean;
+  instant?: boolean;
   activeTab: TabKey;
   relayMode: RelayMode;
   theme: ThemeMode;
@@ -151,6 +152,7 @@ interface CommandPaletteProps {
 
 export function CommandPalette({
   open,
+  instant = false,
   activeTab,
   relayMode,
   theme,
@@ -427,7 +429,7 @@ export function CommandPalette({
 
   return createPortal(
     <div
-      className="animate-backdrop fixed inset-0 z-50 flex items-start justify-center bg-black/68 px-3 pt-[9vh] backdrop-blur-xs sm:px-4 sm:pt-[11vh]"
+      className={`${instant ? '' : 'animate-backdrop '}fixed inset-0 z-50 flex items-start justify-center bg-black/68 px-3 pt-[9vh] backdrop-blur-xs sm:px-4 sm:pt-[11vh]`}
       role="dialog"
       aria-modal="true"
       aria-label="Command Palette RelayHub"
@@ -435,7 +437,9 @@ export function CommandPalette({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="animate-cmd w-full max-w-xl overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-2xl">
+      <div
+        className={`${instant ? '' : 'animate-cmd '}w-full max-w-xl overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-2xl`}
+      >
         {/* Search Input Header */}
         <div className="cmd-search-bar flex items-center gap-2.5 px-4 py-3">
           <Search className="h-4 w-4 shrink-0 text-[var(--fg-secondary)]" />
