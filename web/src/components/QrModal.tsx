@@ -29,8 +29,27 @@ export function QrModal({
 
   const onCloseRef = useRef(onClose);
   const onConnectedRef = useRef(onConnected);
+  const modalRef = useRef<HTMLDivElement | null>(null);
   onCloseRef.current = onClose;
   onConnectedRef.current = onConnected;
+
+  useEffect(() => {
+    if (!open) return;
+    const previouslyFocused = document.activeElement as HTMLElement | null;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    modalRef.current?.focus();
+
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onCloseRef.current();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKey);
+      previouslyFocused?.focus?.();
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -102,7 +121,11 @@ export function QrModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="animate-modal w-full max-w-md rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-6 shadow-2xl">
+      <div
+        ref={modalRef}
+        tabIndex={-1}
+        className="animate-modal w-full max-w-md rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-6 shadow-2xl"
+      >
         <div className="flex items-start justify-between gap-4 border-b border-[var(--border-hairline)] pb-4">
           <div>
             <h2 id="qr-modal-title" className="text-base font-semibold text-[var(--fg-primary)]">

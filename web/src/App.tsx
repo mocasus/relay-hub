@@ -42,6 +42,7 @@ import { PrivacyValue } from './components/PrivacyValue';
 import { RefreshButton } from './components/RefreshButton';
 import { OverviewTab } from './components/OverviewTab';
 import { LoginGate } from './components/LoginGate';
+import { TabSkeleton } from './components/TabSkeleton';
 import { QrModal } from './components/QrModal';
 
 const ComposeTab = lazy(() =>
@@ -356,6 +357,43 @@ export function App() {
     }
   }, []);
 
+  // Global keyboard shortcuts (1-8 switch tabs, P privacy blur, R refresh)
+  useEffect(() => {
+    if (!authStatus.checked || !authStatus.authenticated) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (document.querySelector('[role="dialog"]')) return;
+
+      const idx = Number(e.key) - 1;
+      if (e.key >= '1' && e.key <= '8' && NAV_ITEMS[idx]) {
+        e.preventDefault();
+        setTab(NAV_ITEMS[idx].key);
+        return;
+      }
+      if (e.key.toLowerCase() === 'p') {
+        e.preventDefault();
+        setPrivacyHidden((v) => !v);
+        return;
+      }
+      if (e.key.toLowerCase() === 'r') {
+        e.preventDefault();
+        void loadAll();
+      }
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [authStatus.checked, authStatus.authenticated, loadAll]);
+
   const wa = overview?.whatsapp;
   const waConnected = wa?.status === 'CONNECTED';
   const xConfigured = Boolean(overview?.xAuth?.configured);
@@ -446,7 +484,7 @@ export function App() {
         </div>
 
         <nav aria-label="Navigasi utama" className="flex-1 space-y-0.5 px-3 py-3">
-          {NAV_ITEMS.map(({ key, label, icon: Icon }) => {
+          {NAV_ITEMS.map(({ key, label, icon: Icon }, navIdx) => {
             const active = tab === key;
             const badge = getCount(key);
             return (
@@ -455,6 +493,7 @@ export function App() {
                 type="button"
                 onClick={() => setTab(key)}
                 aria-current={active ? 'page' : undefined}
+                title={`${label} (tombol ${navIdx + 1})`}
                 className={`group relative flex min-h-9 w-full items-center justify-between rounded-md px-2.5 py-1.5 text-[13px] font-medium transition-colors ${
                   active
                     ? 'bg-[var(--bg-active)] text-[var(--fg-primary)]'
@@ -802,13 +841,20 @@ export function App() {
 
             <Suspense
               fallback={
-                <div className="py-16 text-center text-sm text-[var(--fg-secondary)]">
-                  Memuat tampilan...
-                </div>
+                <TabSkeleton
+                  variant={
+                    tab === 'analytics'
+                      ? 'analytics'
+                      : tab === 'settings'
+                        ? 'settings'
+                        : 'list'
+                  }
+                />
               }
             >
               {tab === 'compose' && (
                 <ComposeTab
+                  key={workspaceId}
                   destinations={destinations}
                   onReloadAll={() => void loadAll()}
                   onNotify={notify}
@@ -863,7 +909,7 @@ export function App() {
                 />
               )}
 
-              {tab === 'analytics' && <AnalyticsTab onNotify={notify} />}
+              {tab === 'analytics' && <AnalyticsTab key={workspaceId} onNotify={notify} />}
 
               {tab === 'settings' && (
                 <SettingsTab

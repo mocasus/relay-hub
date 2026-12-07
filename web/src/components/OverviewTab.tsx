@@ -34,6 +34,7 @@ import { Drawer } from './Drawer';
 import { PlatformIcon } from './PlatformIcon';
 import { PrivacyValue } from './PrivacyValue';
 import { RefreshButton } from './RefreshButton';
+import { TabSkeleton } from './TabSkeleton';
 
 interface OverviewTabProps {
   overview: OverviewResponse | null;
@@ -154,9 +155,10 @@ export function OverviewTab({
   const parsedCookie = useMemo(() => parseXCookieInput(rawCookiePaste), [rawCookiePaste]);
 
   if (!overview) {
+    if (loading) return <TabSkeleton variant="overview" />;
     return (
       <div className="py-20 text-center text-sm text-[var(--fg-secondary)]">
-        {loading ? 'Memuat...' : 'Belum ada data.'}
+        Belum ada data.
       </div>
     );
   }

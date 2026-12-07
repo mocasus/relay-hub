@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 
@@ -12,10 +12,14 @@ interface DrawerProps {
 }
 
 export function Drawer({ open, title, subtitle, wide = false, onClose, children }: DrawerProps) {
+  const panelRef = useRef<HTMLDivElement | null>(null);
+
   useEffect(() => {
     if (!open) return;
+    const previouslyFocused = document.activeElement as HTMLElement | null;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
+    panelRef.current?.focus();
 
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
@@ -24,6 +28,7 @@ export function Drawer({ open, title, subtitle, wide = false, onClose, children 
     return () => {
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', onKey);
+      previouslyFocused?.focus?.();
     };
   }, [open, onClose]);
 
@@ -40,6 +45,8 @@ export function Drawer({ open, title, subtitle, wide = false, onClose, children 
       }}
     >
       <div
+        ref={panelRef}
+        tabIndex={-1}
         className={`animate-drawer flex h-dvh w-full flex-col border-l border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-2xl ${
           wide ? 'max-w-2xl' : 'max-w-lg'
         }`}

@@ -38,6 +38,7 @@ import { api } from '../api';
 import { PlatformIcon } from './PlatformIcon';
 import { PrivacyValue } from './PrivacyValue';
 import { RefreshButton } from './RefreshButton';
+import { TabSkeleton } from './TabSkeleton';
 import { WatermarkStudio } from './WatermarkStudio';
 
 interface SettingsTabProps {
@@ -425,7 +426,7 @@ export function SettingsTab({
   }
 
   if (!form) {
-    return <div className="py-16 text-center text-sm text-[var(--fg-secondary)]">Memuat pengaturan...</div>;
+    return <TabSkeleton variant="settings" />;
   }
 
   return (

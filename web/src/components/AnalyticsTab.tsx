@@ -4,6 +4,7 @@ import type { AnalyticsResponse } from '../../../src/shared/types';
 import { api } from '../api';
 import { PlatformIcon } from './PlatformIcon';
 import { RefreshButton } from './RefreshButton';
+import { TabSkeleton } from './TabSkeleton';
 
 interface AnalyticsTabProps {
   onNotify: (msg: string, isError?: boolean) => void;
@@ -30,9 +31,10 @@ export function AnalyticsTab({ onNotify }: AnalyticsTabProps) {
   }, [loadAnalytics]);
 
   if (!data) {
+    if (loading) return <TabSkeleton variant="analytics" />;
     return (
       <div className="py-20 text-center text-sm text-[var(--fg-secondary)]">
-        {loading ? 'Memuat statistik...' : 'Belum ada data analitik.'}
+        Belum ada data analitik.
       </div>
     );
   }
