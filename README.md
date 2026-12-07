@@ -125,7 +125,7 @@ Separate Sources, Destinations, Routes, Queue, Compose, Analytics, Relay Mode (`
 
 ## Quick Start
 
-### Option A: Local Setup (No Docker)
+### Option A: Local Setup (Web GUI + CLI / TUI — No Docker)
 
 Requires **Node.js 24+**.
 
@@ -135,10 +135,33 @@ cd relay-hub
 cp .env.example .env
 npm install
 npm run build
-npm start
+
+# Versi Web GUI (buka http://localhost:3001)
+npm run gui          # atau: npm start
+
+# Versi CLI / Split Ops Console TUI (Smart Attach ke server aktif atau Embedded headless)
+npm run cli
 ```
 
-Open `http://localhost:3001` (or run `npm run dev` for hot-reloading Vite on `http://localhost:5173`).
+Optional global command (`relayhub`) from any folder:
+
+```bash
+npm link
+relayhub                       # Split Ops Console TUI (Smart Attach / Embedded)
+relayhub gui --open            # Jalankan Web GUI & buka browser otomatis
+relayhub server --no-gui       # Jalankan engine + API headless (tanpa Web GUI)
+relayhub status                # Ringkasan koneksi, pipeline, dan antrean
+relayhub wa qr                 # Scan QR WhatsApp langsung dari terminal
+relayhub queue approve-all     # Setujui semua draft kurasi
+relayhub logs                  # Stream SSE event real-time
+```
+
+#### Dual-Interface Highlights (CLI / TUI)
+- **Split Ops Console TUI**: True-Black monochrome 3-pane terminal UI (`1–8` tabs, permanent List + Inspector + expandable Live SSE Stream `L`), keyboard (`j/k`, `Tab`, `/`, `Ctrl+K`, `w`, `m`, `p` Privacy Mode, `?`) + mouse click/scroll + `$EDITOR` (`e`) for long captions and advanced JSON filter/watermark editing.
+- **Smart Attach + Embedded Engine**: Automatically attaches to an already-running local/Docker/VPS server (`--url`, `--token` / `RELAYHUB_TOKEN`, `-w`), or spins up a single-owner embedded headless engine if none is running.
+- **Scriptable Subcommands**: Every non-interactive subcommand (`status`, `mode`, `workspace`, `wa`, `sources`, `dest`, `routes`, `queue`, `compose`, `broadcasts`, `analytics`, `settings`, `logs`) supports `--json` and respects `NO_COLOR`.
+
+For development hot-reloading, run `npm run dev` (Web GUI on `http://localhost:5173`) or `npm run dev:cli` (TUI via `tsx`).
 
 ### Option B: Docker Compose with WAHA (Recommended for VPS)
 

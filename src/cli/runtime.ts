@@ -135,9 +135,9 @@ export async function resolveRuntime(opts: RuntimeOptions = {}): Promise<Runtime
     removeRuntimeFile(dataDir);
   }
 
-  // Case 2b: Probe default local port (skip when opts.port === 0 explicitly requests isolated ephemeral port)
-  const targetPort = opts.port ?? envConfig.port;
-  if (opts.port !== 0) {
+  // Case 2b: Probe default local port (skip when opts.port === 0 or custom --data-dir was explicitly requested)
+  const targetPort = opts.port ?? (opts.dataDir ? 0 : envConfig.port);
+  if (opts.port !== 0 && !opts.dataDir) {
     const defaultLocalUrl = `http://127.0.0.1:${targetPort}`;
     if (await probeHealth(defaultLocalUrl, 1200)) {
       return buildAttached(defaultLocalUrl);

@@ -5,6 +5,7 @@ import {
   Check,
   ChevronDown,
   ClipboardPaste,
+  Copy,
   Database,
   Download,
   Eye,
@@ -23,6 +24,7 @@ import {
   Save,
   Shield,
   Sun,
+  Terminal,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -34,7 +36,7 @@ import type {
   WhatsAppSessionStatus,
 } from '../../../src/shared/types';
 import { parseXCookieInput } from '../../../src/shared/x-cookie';
-import { api } from '../api';
+import { api, getActiveWorkspaceId } from '../api';
 import { PlatformIcon } from './PlatformIcon';
 import { PrivacyValue } from './PrivacyValue';
 import { RefreshButton } from './RefreshButton';
@@ -118,6 +120,7 @@ export function SettingsTab({
   const [newPass, setNewPass] = useState('');
   const [confirmPass, setConfirmPass] = useState('');
   const [savingAuth, setSavingAuth] = useState(false);
+  const [copiedCliKey, setCopiedCliKey] = useState<string | null>(null);
   const [testingWaha, setTestingWaha] = useState(false);
   const [testingAlert, setTestingAlert] = useState(false);
   const [cleaning, setCleaning] = useState(false);
@@ -1673,6 +1676,104 @@ export function SettingsTab({
             )}
           </div>
         )}
+      </section>
+
+      {/* Section 6: CLI & Terminal (Dual Interface) */}
+      <section className="space-y-4 border-t border-[var(--border-hairline)] pt-7">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Terminal className="h-4 w-4 text-[var(--fg-secondary)]" />
+            <h2 className="text-base font-medium text-[var(--fg-primary)]">CLI & Terminal (Split Ops TUI)</h2>
+          </div>
+          <span className="font-mono text-[11px] text-[var(--fg-secondary)]">
+            Attach ke server ini atau jalankan headless
+          </span>
+        </div>
+
+        <p className="text-xs leading-relaxed text-[var(--fg-secondary)]">
+          Kendalikan RelayHub langsung dari terminal lokal maupun SSH menggunakan antarmuka Split Ops Console TUI atau subcommand cepat. Setelah menjalankan <code className="font-mono text-[var(--fg-primary)]">npm link</code> di folder repo, perintah <code className="font-mono text-[var(--fg-primary)]">relayhub</code> bisa dipanggil dari direktori mana saja.
+        </p>
+
+        {(() => {
+          const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3001';
+          const wsId = getActiveWorkspaceId();
+          const wsFlag = wsId && wsId !== 'default' ? ` -w ${wsId}` : '';
+          const tokenFlag = authEnabled ? ' --token <password>' : '';
+          const commands = [
+            {
+              key: 'tui',
+              label: 'Buka Split Ops TUI (attach ke server ini)',
+              cmd: `npm run cli -- --url ${origin}${wsFlag}${tokenFlag}`,
+              alt: `relayhub --url ${origin}${wsFlag}${tokenFlag}`,
+            },
+            {
+              key: 'headless',
+              label: 'Jalankan mode headless (API + engine tanpa Web GUI)',
+              cmd: 'npm run cli -- server --no-gui',
+              alt: 'relayhub server --no-gui',
+            },
+            {
+              key: 'status',
+              label: 'Cek status & stream log live di terminal',
+              cmd: `npm run cli -- status --url ${origin}${wsFlag}${tokenFlag}`,
+              alt: `relayhub logs --url ${origin}${wsFlag}${tokenFlag}`,
+            },
+          ];
+
+          async function copyCommand(key: string, cmd: string) {
+            try {
+              await navigator.clipboard?.writeText(cmd);
+              setCopiedCliKey(key);
+              setTimeout(() => setCopiedCliKey(null), 1800);
+              onNotify('Perintah CLI disalin ke clipboard.');
+            } catch {
+              onNotify('Gagal menyalin ke clipboard.', true);
+            }
+          }
+
+          return (
+            <div className="surface-panel hairline-divider overflow-hidden text-xs">
+              {commands.map((item) => (
+                <div
+                  key={item.key}
+                  className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <p className="text-[11px] font-medium text-[var(--fg-secondary)]">{item.label}</p>
+                    <code className="block truncate font-mono text-xs text-[var(--fg-primary)]">
+                      {item.cmd}
+                    </code>
+                    <p className="truncate font-mono text-[10px] text-[var(--fg-secondary)]">
+                      Global: {item.alt}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void copyCommand(item.key, item.cmd)}
+                    className="btn-secondary shrink-0 !min-h-8 !px-2.5 !text-xs"
+                  >
+                    {copiedCliKey === item.key ? (
+                      <>
+                        <Check className="h-3.5 w-3.5 text-[var(--signal-live)]" />
+                        Disalin
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5" />
+                        Salin
+                      </>
+                    )}
+                  </button>
+                </div>
+              ))}
+              {authEnabled && (
+                <div className="px-4 py-2.5 text-[11px] text-[var(--signal-warn)]">
+                  Dashboard Password aktif: ganti <code className="font-mono">&lt;password&gt;</code> atau set environment variable <code className="font-mono">RELAYHUB_TOKEN</code>.
+                </div>
+              )}
+            </div>
+          );
+        })()}
       </section>
     </div>
   );
