@@ -534,4 +534,69 @@ describe('HTTP API smoke tests', () => {
       dynApp.db.close();
     }
   });
+
+  it('supports headless serveGui=false, qrText field, health metadata, and loopback internalToken', async () => {
+    const headless = createApp({
+      dbPath: ':memory:',
+      startLoops: false,
+      serveGui: false,
+      dashboardPassword: 'secret-password',
+      internalToken: 'ephemeral-internal-token',
+    });
+    const hServer = headless.app.listen(0, '127.0.0.1');
+    await new Promise<void>((resolve) => hServer.once('listening', () => resolve()));
+    const hPort = (hServer.address() as AddressInfo).port;
+    const hUrl = `http://127.0.0.1:${hPort}`;
+
+    try {
+      const health = (await (await fetch(`${hUrl}/api/health`)).json()) as {
+        ok: boolean;
+        version: string;
+        guiEnabled: boolean;
+      };
+      expect(health.ok).toBe(true);
+      expect(health.version).toBe('2.0.0');
+      expect(health.guiEnabled).toBe(false);
+
+      // Root does not serve SPA when serveGui is false
+      const rootRes = await fetch(`${hUrl}/`);
+      expect(rootRes.status).toBe(404);
+
+      // Without auth -> 401
+      expect((await fetch(`${hUrl}/api/overview`)).status).toBe(401);
+
+      // With loopback internalToken -> allowed, while auth/status still reports enabled: true
+      const statusRes = (await (
+        await fetch(`${hUrl}/api/auth/status`, {
+          headers: { Authorization: 'Bearer ephemeral-internal-token' },
+        })
+      ).json()) as { enabled: boolean; authenticated: boolean };
+      expect(statusRes).toMatchObject({ enabled: true, authenticated: true });
+
+      const ovRes = await fetch(`${hUrl}/api/overview`, {
+        headers: { Authorization: 'Bearer ephemeral-internal-token' },
+      });
+      expect(ovRes.status).toBe(200);
+
+      // QR endpoints include qrText alongside qrDataUrl
+      const qr1 = (await (
+        await fetch(`${hUrl}/api/whatsapp/qr`, {
+          headers: { Authorization: 'Bearer ephemeral-internal-token' },
+        })
+      ).json()) as { qrDataUrl: string | null; qrText?: string | null };
+      expect(qr1).toHaveProperty('qrDataUrl');
+      expect(qr1).toHaveProperty('qrText', null);
+
+      const qr2 = (await (
+        await fetch(`${hUrl}/api/wa-accounts/primary/qr`, {
+          headers: { Authorization: 'Bearer ephemeral-internal-token' },
+        })
+      ).json()) as { qrDataUrl: string | null; qrText?: string | null };
+      expect(qr2).toHaveProperty('qrDataUrl');
+      expect(qr2).toHaveProperty('qrText', null);
+    } finally {
+      await new Promise<void>((resolve) => hServer.close(() => resolve()));
+      headless.db.close();
+    }
+  });
 });

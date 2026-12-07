@@ -234,6 +234,8 @@ export function createApiRouter(deps: {
   dataDir: string;
   autoSeedOnCreate?: boolean;
   dashboardPassword?: string;
+  serveGui?: boolean;
+  internalToken?: string;
 }) {
   const {
     repo,
@@ -242,6 +244,8 @@ export function createApiRouter(deps: {
     dataDir,
     autoSeedOnCreate = true,
     dashboardPassword = '',
+    serveGui = true,
+    internalToken = '',
   } = deps;
   const router = express.Router();
 
@@ -266,7 +270,7 @@ export function createApiRouter(deps: {
     res.json({
       enabled: cfg.enabled,
       source: cfg.source,
-      authenticated: cfg.enabled ? isRequestAuthenticated(req, cfg.secret) : true,
+      authenticated: cfg.enabled ? isRequestAuthenticated(req, cfg.secret, internalToken) : true,
     });
   });
 
@@ -302,7 +306,7 @@ export function createApiRouter(deps: {
     ) {
       return next();
     }
-    if (isRequestAuthenticated(req, cfg.secret)) {
+    if (isRequestAuthenticated(req, cfg.secret, internalToken)) {
       return next();
     }
     return res.status(401).json({ error: 'Autentikasi diperlukan.', authRequired: true });
@@ -522,14 +526,17 @@ export function createApiRouter(deps: {
       const acc = repo.getWaAccount(accId);
       const settings = repo.getSettings();
       const driver = acc?.driver ?? settings.waDriver;
-      const qrDataUrl =
+      const qr =
         driver === 'baileys'
-          ? localBaileys.getQrDataUrl(accId)
+          ? {
+              qrDataUrl: localBaileys.getQrDataUrl(accId),
+              qrText: localBaileys.getQrText(accId),
+            }
           : await WahaClient.fromSettings({
               ...settings,
               wahaSession: acc?.wahaSession || settings.wahaSession,
-            }).getQrDataUrl();
-      res.json({ qrDataUrl });
+            }).getQr();
+      res.json(qr);
     } catch (err) {
       res.status(400).json({ error: errorMessage(err) });
     }
@@ -649,7 +656,12 @@ export function createApiRouter(deps: {
   });
 
   router.get('/health', (_req, res) => {
-    res.json({ ok: true, time: new Date().toISOString() });
+    res.json({
+      ok: true,
+      time: new Date().toISOString(),
+      version: '2.0.0',
+      guiEnabled: serveGui,
+    });
   });
 
   // Cached GitHub repository star counter for dashboard header badge
@@ -948,11 +960,14 @@ export function createApiRouter(deps: {
     try {
       const accId = getWaAccountId(req);
       const settings = repo.getSettings();
-      const qrDataUrl =
+      const qr =
         settings.waDriver === 'baileys'
-          ? localBaileys.getQrDataUrl(accId)
-          : await WahaClient.fromSettings(settings).getQrDataUrl();
-      res.json({ qrDataUrl });
+          ? {
+              qrDataUrl: localBaileys.getQrDataUrl(accId),
+              qrText: localBaileys.getQrText(accId),
+            }
+          : await WahaClient.fromSettings(settings).getQr();
+      res.json(qr);
     } catch (err) {
       res.status(400).json({ error: errorMessage(err) });
     }

@@ -16,10 +16,14 @@ export function createApp(opts?: {
   dataDir?: string;
   startLoops?: boolean;
   dashboardPassword?: string;
+  serveGui?: boolean;
+  internalToken?: string;
 }) {
   const dataDir = opts?.dataDir ?? envConfig.dataDir;
   const dbPath = opts?.dbPath ?? path.join(dataDir, 'relayhub.db');
   const dashboardPassword = (opts?.dashboardPassword ?? envConfig.dashboardPassword).trim();
+  const serveGui = opts?.serveGui !== false;
+  const internalToken = opts?.internalToken ?? '';
 
   const db = createDatabase(dbPath);
   const repo = new RelayRepository(db);
@@ -38,11 +42,13 @@ export function createApp(opts?: {
       dataDir,
       autoSeedOnCreate: opts?.startLoops !== false,
       dashboardPassword,
+      serveGui,
+      internalToken,
     })
   );
 
   const webDistDir = path.resolve(import.meta.dirname, '../web');
-  if (fs.existsSync(webDistDir)) {
+  if (serveGui && fs.existsSync(webDistDir)) {
     app.use(express.static(webDistDir));
     app.get('/{*splat}', (_req, res) => {
       res.sendFile(path.join(webDistDir, 'index.html'));
@@ -73,9 +79,13 @@ const isEntryPoint =
   path.resolve(process.argv[1]) === path.resolve(import.meta.filename);
 
 if (isEntryPoint) {
-  const { app, db, poller, worker, scheduler } = createApp();
+  const noGui = process.argv.includes('--no-gui') || process.env.RELAYHUB_NO_GUI === '1';
+  const { app, db, poller, worker, scheduler } = createApp({ serveGui: !noGui });
   const server = app.listen(envConfig.port, () => {
-    logger.info({ port: envConfig.port, dataDir: envConfig.dataDir }, 'RelayHub server listening');
+    logger.info(
+      { port: envConfig.port, dataDir: envConfig.dataDir, guiEnabled: !noGui },
+      'RelayHub server listening'
+    );
   });
 
   const shutdown = () => {

@@ -97,6 +97,7 @@ export class BaileysSessionManager {
   private detail = 'Siap dihubungkan (mode lokal tanpa Docker). Klik Scan QR untuk mulai.';
   private phone: string | undefined;
   private latestQrDataUrl: string | null = null;
+  private latestQrText: string | null = null;
   private connecting = false;
   private manualDisconnect = false;
   private reconnectTimer: NodeJS.Timeout | null = null;
@@ -118,6 +119,10 @@ export class BaileysSessionManager {
 
   getQrDataUrl(): string | null {
     return this.latestQrDataUrl;
+  }
+
+  getQrText(): string | null {
+    return this.latestQrText;
   }
 
   async connect(dataDir: string): Promise<void> {
@@ -167,6 +172,7 @@ export class BaileysSessionManager {
 
         if (qr) {
           this.status = 'SCAN_QR';
+          this.latestQrText = qr;
           this.detail = 'Scan QR menggunakan WhatsApp di HP kamu (Perangkat Tertaut).';
           void QRCode.toDataURL(qr, { margin: 2, width: 280 })
             .then((url) => {
@@ -180,6 +186,7 @@ export class BaileysSessionManager {
           this.connecting = false;
           this.status = 'CONNECTED';
           this.latestQrDataUrl = null;
+          this.latestQrText = null;
           this.phone = sock.user?.id?.split(':')[0] ?? sock.user?.id;
           this.detail = 'Terhubung langsung via Baileys lokal.';
           logger.info({ accountId: this.accountId, phone: this.phone }, 'Local Baileys WhatsApp connected');
@@ -200,10 +207,12 @@ export class BaileysSessionManager {
           if (this.manualDisconnect) {
             this.status = 'DISCONNECTED';
             this.latestQrDataUrl = null;
+            this.latestQrText = null;
             this.detail = 'Sesi WhatsApp diputus.';
           } else if (loggedOut) {
             this.status = 'DISCONNECTED';
             this.latestQrDataUrl = null;
+            this.latestQrText = null;
             this.phone = undefined;
             this.detail = 'Sesi WhatsApp logout dari HP. Klik Scan QR untuk menautkan ulang.';
             fs.rmSync(authDir, { recursive: true, force: true });
@@ -238,6 +247,7 @@ export class BaileysSessionManager {
     this.sock = null;
     this.connecting = false;
     this.latestQrDataUrl = null;
+    this.latestQrText = null;
     this.status = 'DISCONNECTED';
     this.phone = undefined;
     this.detail = wipeAuth ? 'Sesi WhatsApp dihapus.' : 'Sesi WhatsApp diputus.';
@@ -443,6 +453,10 @@ class LocalBaileysPool {
 
   getQrDataUrl(accountId = 'primary'): string | null {
     return this.getSession(accountId).getQrDataUrl();
+  }
+
+  getQrText(accountId = 'primary'): string | null {
+    return this.getSession(accountId).getQrText();
   }
 
   connect(dataDir: string, accountId = 'primary'): Promise<void> {

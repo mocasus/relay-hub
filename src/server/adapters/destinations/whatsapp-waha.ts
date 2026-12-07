@@ -134,7 +134,7 @@ export class WahaClient {
     await this.requestJson('POST', endpoint, {});
   }
 
-  async getQrDataUrl(): Promise<string | null> {
+  async getQr(): Promise<{ qrDataUrl: string | null; qrText: string | null }> {
     const res = await this.fetchImpl(
       `${this.baseUrl}/api/${encodeURIComponent(this.session)}/auth/qr?format=raw`,
       {
@@ -144,10 +144,16 @@ export class WahaClient {
       }
     );
 
-    if (!res.ok) return null;
+    if (!res.ok) return { qrDataUrl: null, qrText: null };
     const data = (await res.json()) as { value?: string };
-    if (!data.value) return null;
-    return QRCode.toDataURL(data.value, { margin: 2, width: 280 });
+    if (!data.value) return { qrDataUrl: null, qrText: null };
+    const qrDataUrl = await QRCode.toDataURL(data.value, { margin: 2, width: 280 });
+    return { qrDataUrl, qrText: data.value };
+  }
+
+  async getQrDataUrl(): Promise<string | null> {
+    const { qrDataUrl } = await this.getQr();
+    return qrDataUrl;
   }
 
   async listOwnedChannels(): Promise<WhatsAppChannelInfo[]> {

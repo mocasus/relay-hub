@@ -81,12 +81,28 @@ export function verifySessionToken(token: string | undefined, secret: string): b
   return crypto.timingSafeEqual(actual, expected);
 }
 
-export function isRequestAuthenticated(req: Request, secret: string): boolean {
+function isLoopbackAddress(addr: string | undefined): boolean {
+  if (!addr) return false;
+  return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
+}
+
+export function isRequestAuthenticated(
+  req: Request,
+  secret: string,
+  internalToken?: string
+): boolean {
   if (!secret) return true;
 
   const authHeader = req.headers.authorization;
   if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
     const bearer = authHeader.slice(7).trim();
+    if (
+      internalToken &&
+      isLoopbackAddress(req.socket?.remoteAddress ?? req.ip) &&
+      verifyDashboardPassword(bearer, internalToken)
+    ) {
+      return true;
+    }
     if (verifyDashboardPassword(bearer, secret)) return true;
   }
 

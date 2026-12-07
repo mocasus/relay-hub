@@ -4,6 +4,9 @@
   "description": "Self-hosted multi-platform auto-post hub for routing X and RSS feeds to WhatsApp Channels, Telegram, and Discord.",
   "license": "MIT",
   "type": "module",
+  "bin": {
+    "relayhub": "./dist/cli/index.js"
+  },
   "engines": {
     "node": ">=24.0.0"
   },
@@ -24,12 +27,16 @@
   ],
   "scripts": {
     "dev": "concurrently -k -n server,web -c cyan,green \"npm run dev:server\" \"npm run dev:web\"",
+    "dev:gui": "npm run dev",
+    "dev:cli": "tsx src/cli/index.ts",
     "dev:server": "tsx watch src/server/index.ts",
     "dev:web": "vite",
     "build": "npm run build:server && npm run build:web",
     "build:server": "tsc -p tsconfig.server.json",
     "build:web": "vite build",
     "start": "node dist/server/index.js",
+    "gui": "node dist/cli/index.js gui",
+    "cli": "node dist/cli/index.js",
     "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.web.json --noEmit",
     "test": "vitest run",
     "test:watch": "vitest"
