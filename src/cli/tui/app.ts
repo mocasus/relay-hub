@@ -1,0 +1,832 @@
+import QRCode from 'qrcode';
+import type { HubEvent } from '../../server/engine/events.js';
+import type { RelayMode } from '../../shared/types.js';
+import { saveCliPrefs } from '../config.js';
+import type { RuntimeHandle } from '../runtime.js';
+import { CellBuffer } from './core/buffer.js';
+import { openExternalEditor } from './core/editor.js';
+import { parseInputChunk, type InputEvent } from './core/input.js';
+import { AnsiRenderer } from './core/renderer.js';
+import { TerminalSession } from './core/terminal.js';
+import { THEME } from './core/theme.js';
+import { maskSensitive, statusColor, truncateWidth } from './core/widgets.js';
+import { handleOverlayKey, renderOverlay } from './overlays.js';
+import {
+  createInitialState,
+  TUI_TABS,
+  type HitRegion,
+  type LiveEventEntry,
+  type Rect,
+  type TuiActions,
+  type TuiState,
+  type TuiTabKey,
+  type ViewDefinition,
+} from './state.js';
+
+function summarizeHubEvent(evt: HubEvent, privacy: boolean): LiveEventEntry {
+  const payload = evt.payload ?? {};
+  if (evt.type === 'delivery.updated') {
+    const status = String(payload.status ?? 'UPDATED').toUpperCase();
+    const id = String(payload.deliveryId ?? payload.id ?? '').slice(0, 8);
+    const level =
+      status === 'DELIVERED' ? 'live' : status === 'FAILED' ? 'err' : status === 'DRAFT' ? 'warn' : 'muted';
+    return {
+      at: evt.at,
+      tag: status.padEnd(10),
+      summary: `delivery ${id || 'batch'} · ${String(payload.detail ?? payload.count ?? status)}`,
+      level,
+    };
+  }
+  if (evt.type === 'source.polled') {
+    const src = maskSensitive(String(payload.sourceName ?? payload.sourceId ?? 'source'), privacy);
+    return {
+      at: evt.at,
+      tag: 'POLLED    ',
+      summary: `${src} · fetched=${String(payload.fetchedCount ?? 0)} new=${String(payload.newItemsCount ?? 0)}`,
+      level: 'muted',
+    };
+  }
+  if (evt.type === 'whatsapp.updated') {
+    const st = String(payload.status ?? 'UPDATED').toUpperCase();
+    const phone = payload.phone ? ` (${maskSensitive(String(payload.phone), privacy)})` : '';
+    const level = st === 'CONNECTED' ? 'live' : st === 'ERROR' ? 'err' : 'warn';
+    return {
+      at: evt.at,
+      tag: 'WHATSAPP  ',
+      summary: `${String(payload.accountId ?? 'primary')} · ${st}${phone}`,
+      level,
+    };
+  }
+  return {
+    at: evt.at,
+    tag: 'SETTINGS  ',
+    summary: Object.keys(payload).join(', ') || 'updated',
+    level: 'muted',
+  };
+}
+
+export function renderShellFrame(
+  state: TuiState,
+  width: number,
+  height: number,
+  views: Record<TuiTabKey, ViewDefinition>
+): { buffer: CellBuffer; hitRegions: HitRegion[] } {
+  const W = Math.max(48, width);
+  const H = Math.max(16, height);
+  const buf = new CellBuffer(W, H, { fg: THEME.fgPrimary, bg: THEME.bgCanvas });
+  const hitRegions: HitRegion[] = [];
+
+  // Row 0: Top Status Bar
+  buf.fillRect(0, 0, W, 1, { bg: THEME.bgSurface });
+  let x = 1;
+  x += buf.writeText(x, 0, 'RELAYHUB', { fg: THEME.fgPrimary, bg: THEME.bgSurface, bold: true });
+  x += buf.writeText(x, 0, ` · ${state.workspaceId} · `, { fg: THEME.fgMuted, bg: THEME.bgSurface });
+  const mode = state.overview?.relayMode ?? 'autopilot';
+  const modeLabel = mode === 'autopilot' ? '● AUTOPILOT' : mode === 'review' ? '● KURASI' : '○ STANDBY';
+  x += buf.writeText(x, 0, modeLabel, { fg: statusColor(mode), bg: THEME.bgSurface, bold: true });
+  if (state.privacyMode) {
+    x += buf.writeText(x, 0, '  [PRIVACY]', { fg: THEME.signalWarn, bg: THEME.bgSurface, bold: true });
+  }
+
+  // Right status pills
+  const waStatus = state.overview?.whatsapp.status ?? 'DISCONNECTED';
+  const waPhone = state.overview?.whatsapp.phone
+    ? ` ${maskSensitive(state.overview.whatsapp.phone, state.privacyMode)}`
+    : '';
+  const xOk = state.overview?.xAuth.configured;
+  const sseText = state.sseConnected
+    ? `SSE ● ${state.sseLatencyMs ? `${state.sseLatencyMs}ms` : 'live'}`
+    : 'SSE ○ off';
+  const rtTag = state.runtimeMode === 'embedded' ? 'EMBEDDED' : 'ATTACHED';
+  const rightSummary = `WA ● ${waStatus}${waPhone}  X ${xOk ? '● OK' : '○ GUEST'}  ${sseText}  [${rtTag}]`;
+  const rx = Math.max(x + 2, W - rightSummary.length - 1);
+  if (rx < W - 4) {
+    let px = rx;
+    px += buf.writeText(px, 0, `WA ● ${waStatus}${waPhone}`, { fg: statusColor(waStatus), bg: THEME.bgSurface });
+    px += buf.writeText(px, 0, '  ', { bg: THEME.bgSurface });
+    px += buf.writeText(
+      px,
+      0,
+      `X ${xOk ? '● OK' : '○ GUEST'}`,
+      { fg: xOk ? THEME.signalLive : THEME.fgMuted, bg: THEME.bgSurface }
+    );
+    px += buf.writeText(px, 0, '  ', { bg: THEME.bgSurface });
+    px += buf.writeText(
+      px,
+      0,
+      sseText,
+      { fg: state.sseConnected ? THEME.signalLive : THEME.signalErr, bg: THEME.bgSurface }
+    );
+    px += buf.writeText(px, 0, `  [${rtTag}]`, { fg: THEME.fgMuted, bg: THEME.bgSurface });
+  }
+
+  // Row 1: Horizontal Tab Strip (clickable)
+  buf.fillRect(0, 1, W, 1, { bg: THEME.bgCanvas });
+  let tx = 1;
+  const draftCount = state.overview?.counts.drafts ?? 0;
+  for (const tab of TUI_TABS) {
+    const extra = tab.key === 'queue' && draftCount > 0 ? `(${draftCount})` : '';
+    const label = ` ${tab.num} ${tab.label}${extra} `;
+    const active = state.activeTab === tab.key;
+    const style = active
+      ? { fg: THEME.fgPrimary, bg: THEME.bgElevated, bold: true }
+      : { fg: THEME.fgSecondary, bg: THEME.bgCanvas };
+    if (tx + label.length < W) {
+      buf.writeText(tx, 1, label, style, label.length);
+      hitRegions.push({
+        rect: { x: tx, y: 1, w: label.length, h: 1 },
+        kind: 'tab',
+        tab: tab.key,
+      });
+      tx += label.length + 1;
+    }
+  }
+
+  // Layout dimensions
+  const footerHeight = 1;
+  const streamHeight =
+    state.streamMode === 'hidden'
+      ? 0
+      : state.streamMode === 'expanded'
+        ? Math.min(14, Math.max(6, Math.floor(H * 0.35)))
+        : Math.min(6, Math.max(4, Math.floor(H * 0.18)));
+
+  const middleTop = 2;
+  const middleHeight = Math.max(8, H - middleTop - streamHeight - footerHeight);
+  const activeView = views[state.activeTab];
+  const isNarrow = W < 100;
+
+  if (isNarrow) {
+    const showingInspector = state.focusedPane === 'inspector';
+    const boxRect: Rect = { x: 0, y: middleTop, w: W, h: middleHeight };
+    buf.drawBox(boxRect.x, boxRect.y, boxRect.w, boxRect.h, {
+      borderStyle: {
+        fg: state.focusedPane !== 'stream' ? THEME.borderFocus : THEME.borderDim,
+        bg: THEME.bgCanvas,
+      },
+      title: showingInspector ? `INSPECTOR · ${activeView.title}` : activeView.title,
+      titleStyle: { fg: THEME.fgPrimary, bg: THEME.bgCanvas, bold: true },
+      rightTitle: showingInspector ? 'Tab -> List' : 'Tab -> Inspector',
+      rightTitleStyle: { fg: THEME.fgMuted, bg: THEME.bgCanvas },
+    });
+    const inner: Rect = { x: 2, y: middleTop + 1, w: Math.max(1, W - 4), h: Math.max(1, middleHeight - 2) };
+    hitRegions.push({ rect: boxRect, kind: 'pane', pane: showingInspector ? 'inspector' : 'list' });
+    if (showingInspector) {
+      activeView.renderInspector(buf, inner, state);
+    } else {
+      activeView.renderList(buf, inner, state, hitRegions);
+    }
+  } else {
+    const leftW = Math.floor(W * 0.49);
+    const rightW = W - leftW;
+    const leftBox: Rect = { x: 0, y: middleTop, w: leftW, h: middleHeight };
+    const rightBox: Rect = { x: leftW, y: middleTop, w: rightW, h: middleHeight };
+
+    const listTitle = state.filterActive
+      ? `${activeView.title} · /${state.filterQuery}▏`
+      : state.filterQuery
+        ? `${activeView.title} · filter: ${state.filterQuery}`
+        : activeView.title;
+
+    buf.drawBox(leftBox.x, leftBox.y, leftBox.w, leftBox.h, {
+      borderStyle: {
+        fg: state.focusedPane === 'list' ? THEME.borderFocus : THEME.borderDim,
+        bg: THEME.bgCanvas,
+      },
+      title: listTitle,
+      titleStyle: {
+        fg: state.focusedPane === 'list' ? THEME.fgPrimary : THEME.fgSecondary,
+        bg: THEME.bgCanvas,
+        bold: state.focusedPane === 'list',
+      },
+    });
+    buf.drawBox(rightBox.x, rightBox.y, rightBox.w, rightBox.h, {
+      borderStyle: {
+        fg: state.focusedPane === 'inspector' ? THEME.borderFocus : THEME.borderDim,
+        bg: THEME.bgCanvas,
+      },
+      title: 'INSPECTOR',
+      titleStyle: {
+        fg: state.focusedPane === 'inspector' ? THEME.fgPrimary : THEME.fgSecondary,
+        bg: THEME.bgCanvas,
+        bold: state.focusedPane === 'inspector',
+      },
+    });
+
+    hitRegions.push({ rect: leftBox, kind: 'pane', pane: 'list' });
+    hitRegions.push({ rect: rightBox, kind: 'pane', pane: 'inspector' });
+
+    const leftInner: Rect = { x: 2, y: middleTop + 1, w: Math.max(1, leftW - 4), h: Math.max(1, middleHeight - 2) };
+    const rightInner: Rect = {
+      x: leftW + 2,
+      y: middleTop + 1,
+      w: Math.max(1, rightW - 4),
+      h: Math.max(1, middleHeight - 2),
+    };
+
+    activeView.renderList(buf, leftInner, state, hitRegions);
+    activeView.renderInspector(buf, rightInner, state);
+  }
+
+  // Bottom Pane: Live SSE Stream
+  if (streamHeight > 0) {
+    const streamTop = middleTop + middleHeight;
+    const streamRect: Rect = { x: 0, y: streamTop, w: W, h: streamHeight };
+    buf.drawBox(streamRect.x, streamRect.y, streamRect.w, streamRect.h, {
+      borderStyle: {
+        fg: state.focusedPane === 'stream' ? THEME.borderFocus : THEME.borderDim,
+        bg: THEME.bgCanvas,
+      },
+      title: `LIVE STREAM · SSE (${state.liveEvents.length})`,
+      titleStyle: {
+        fg: state.focusedPane === 'stream' ? THEME.fgPrimary : THEME.fgSecondary,
+        bg: THEME.bgCanvas,
+        bold: state.focusedPane === 'stream',
+      },
+      rightTitle: '[L] ukuran',
+      rightTitleStyle: { fg: THEME.fgMuted, bg: THEME.bgCanvas },
+    });
+    hitRegions.push({ rect: streamRect, kind: 'pane', pane: 'stream' });
+
+    const maxLines = Math.max(1, streamHeight - 2);
+    const total = state.liveEvents.length;
+    if (total === 0) {
+      buf.writeText(
+        2,
+        streamTop + 1,
+        'Menunggu event real-time dari server RelayHub (/api/events)...',
+        { fg: THEME.fgMuted },
+        W - 4
+      );
+    } else {
+      const clampedOffset = Math.max(0, Math.min(state.streamScroll, Math.max(0, total - maxLines)));
+      const start = Math.max(0, total - maxLines - clampedOffset);
+      const visible = state.liveEvents.slice(start, start + maxLines).reverse();
+      visible.forEach((entry, idx) => {
+        const y = streamTop + 1 + idx;
+        const time = new Date(entry.at).toTimeString().slice(0, 8);
+        const tagFg =
+          entry.level === 'live'
+            ? THEME.signalLive
+            : entry.level === 'warn'
+              ? THEME.signalWarn
+              : entry.level === 'err'
+                ? THEME.signalErr
+                : THEME.fgMuted;
+        buf.writeText(2, y, time, { fg: THEME.fgMuted }, 8);
+        buf.writeText(12, y, entry.tag, { fg: tagFg, bold: entry.level !== 'muted' }, 11);
+        buf.writeText(24, y, truncateWidth(entry.summary, Math.max(1, W - 26)), { fg: THEME.fgSecondary }, Math.max(1, W - 26));
+      });
+    }
+  }
+
+  // Last Row: Dynamic Keybind Footer (or active Toast banner)
+  const footerY = H - 1;
+  const now = Date.now();
+  if (state.toast && state.toast.expiresAt > now) {
+    const tFg =
+      state.toast.level === 'live'
+        ? THEME.signalLive
+        : state.toast.level === 'warn'
+          ? THEME.signalWarn
+          : THEME.signalErr;
+    buf.fillRect(0, footerY, W, 1, { bg: THEME.bgElevated });
+    buf.writeText(1, footerY, `● ${truncateWidth(state.toast.text, W - 4)}`, { fg: tFg, bg: THEME.bgElevated, bold: true }, W - 2);
+  } else {
+    buf.fillRect(0, footerY, W, 1, { bg: THEME.bgSurface });
+    const globalHints = '1-8 Tab  Tab Pane  / Filter  Ctrl+K Cmd  w Ws  m Mode  p Privasi  ? Help  q Keluar';
+    const text = activeView.footerHints ? `${activeView.footerHints}  │  ${globalHints}` : globalHints;
+    buf.writeText(1, footerY, truncateWidth(text, W - 2), { fg: THEME.fgSecondary, bg: THEME.bgSurface }, W - 2);
+  }
+
+  // Overlay on top
+  renderOverlay(buf, state);
+
+  return { buffer: buf, hitRegions };
+}
+
+function pointInRect(x: number, y: number, r: Rect): boolean {
+  return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+}
+
+export async function launchTui(
+  runtime: RuntimeHandle,
+  views: Record<TuiTabKey, ViewDefinition>
+): Promise<void> {
+  const session = new TerminalSession();
+  const renderer = new AnsiRenderer();
+  const state = createInitialState({
+    runtimeMode: runtime.mode,
+    serverUrl: runtime.url,
+    workspaceId: runtime.client.getWorkspaceId(),
+  });
+
+  let prevBuffer: CellBuffer | null = null;
+  let lastHitRegions: HitRegion[] = [];
+  let renderScheduled = false;
+  let qrPollTimer: NodeJS.Timeout | null = null;
+  let toastTimer: NodeJS.Timeout | null = null;
+  let sseSub: { close: () => void } | null = null;
+  let resolveDone: (() => void) | null = null;
+  let exiting = false;
+
+  const drawNow = () => {
+    renderScheduled = false;
+    if (exiting) return;
+    const { width, height } = session.getSize();
+    const { buffer, hitRegions } = renderShellFrame(state, width, height, views);
+    lastHitRegions = hitRegions;
+    const diff = renderer.renderDiff(buffer, prevBuffer);
+    if (diff) session.write(diff);
+    prevBuffer = buffer;
+  };
+
+  const requestRender = () => {
+    if (renderScheduled || exiting) return;
+    renderScheduled = true;
+    setImmediate(drawNow);
+  };
+
+  const stopQrPolling = () => {
+    if (qrPollTimer) {
+      clearInterval(qrPollTimer);
+      qrPollTimer = null;
+    }
+  };
+
+  const quit = () => {
+    if (exiting) return;
+    exiting = true;
+    stopQrPolling();
+    if (toastTimer) clearTimeout(toastTimer);
+    sseSub?.close();
+    session.stdin.off('data', onData);
+    session.stdout.off('resize', onResize);
+    process.off('SIGINT', quit);
+    process.off('SIGTERM', quit);
+    session.exit();
+    resolveDone?.();
+  };
+
+  const notify = (text: string, level: 'live' | 'warn' | 'err' = 'live') => {
+    state.toast = { text, level, expiresAt: Date.now() + 4500 };
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      state.toast = null;
+      requestRender();
+    }, 4600);
+    requestRender();
+  };
+
+  const refreshAll = async (silent = false) => {
+    if (!silent) {
+      state.loading = true;
+      requestRender();
+    }
+    try {
+      const [wsRes, waRes, ovRes, srcRes, dstRes, rtRes, delRes, bcRes, anRes, setRes, diagRes] =
+        await Promise.all([
+          runtime.client.listWorkspaces(),
+          runtime.client.listWaAccounts(),
+          runtime.client.getOverview(),
+          runtime.client.listSources(),
+          runtime.client.listDestinations(),
+          runtime.client.listRoutes(),
+          runtime.client.listDeliveries(
+            state.queueStatusFilter === 'ALL' ? undefined : state.queueStatusFilter,
+            100
+          ),
+          runtime.client.listBroadcasts(),
+          runtime.client.getAnalytics(),
+          runtime.client.getSettings(),
+          runtime.client.getDiagnostics(),
+        ]);
+
+      state.workspaces = wsRes.workspaces;
+      state.waAccounts = waRes.accounts;
+      state.overview = ovRes;
+      state.sources = srcRes.sources;
+      state.destinations = dstRes.destinations;
+      state.routes = rtRes.routes;
+      state.deliveries = delRes.deliveries;
+      state.broadcasts = bcRes.broadcasts;
+      state.analytics = anRes;
+      state.settings = setRes.settings;
+      state.diagnostics = diagRes;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes('Autentikasi') || msg.includes('401')) {
+        state.overlay = { type: 'password', value: '', error: null, submitting: false };
+      } else {
+        notify(`Gagal memuat data: ${msg}`, 'err');
+      }
+    } finally {
+      state.loading = false;
+      requestRender();
+    }
+  };
+
+  const openQrModal = async (accountId = 'primary') => {
+    stopQrPolling();
+    state.overlay = {
+      type: 'qr',
+      accountId,
+      status: 'CONNECTING',
+      qrLines: [],
+      detail: 'Memulai sesi WhatsApp...',
+    };
+    requestRender();
+
+    try {
+      await runtime.client.connectWaAccount(accountId);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : String(err), 'err');
+    }
+
+    const pollOnce = async () => {
+      if (state.overlay?.type !== 'qr') {
+        stopQrPolling();
+        return;
+      }
+      try {
+        const st = await runtime.client.getWhatsAppStatus(accountId);
+        if (st.status === 'CONNECTED') {
+          stopQrPolling();
+          state.overlay = null;
+          notify(`WhatsApp (${accountId}) terhubung${st.phone ? ` (${st.phone})` : ''}.`, 'live');
+          await refreshAll(true);
+          return;
+        }
+        const qr = await runtime.client.getWaAccountQr(accountId);
+        let qrLines = state.overlay.qrLines;
+        if (qr.qrText) {
+          const str = await QRCode.toString(qr.qrText, { type: 'terminal', small: true });
+          qrLines = str.split('\n').filter((l) => l.length > 0);
+        }
+        if (state.overlay?.type === 'qr') {
+          state.overlay = {
+            type: 'qr',
+            accountId,
+            status: st.status,
+            qrLines,
+            detail: st.detail ?? 'Menunggu scan QR...',
+          };
+          requestRender();
+        }
+      } catch {
+        // retry on next interval
+      }
+    };
+
+    void pollOnce();
+    qrPollTimer = setInterval(() => {
+      void pollOnce();
+    }, 1800);
+  };
+
+  const actions: TuiActions = {
+    client: runtime.client,
+    refreshAll,
+    notify,
+    setTab: (tab) => {
+      state.activeTab = tab;
+      state.filterActive = false;
+      state.filterQuery = '';
+      state.inspectorScroll = 0;
+      state.sourcePreview = null;
+      requestRender();
+    },
+    openQrModal,
+    openForm: (opts) => {
+      state.overlay = {
+        type: 'form',
+        title: opts.title,
+        subtitle: opts.subtitle,
+        fields: opts.fields.map((f) => ({ ...f })),
+        focusedIndex: 0,
+        error: null,
+        submitting: false,
+        onSubmit: opts.onSubmit,
+      };
+      requestRender();
+    },
+    openConfirm: (opts) => {
+      state.overlay = {
+        type: 'confirm',
+        title: opts.title,
+        message: opts.message,
+        danger: opts.danger,
+        onConfirm: opts.onConfirm,
+      };
+      requestRender();
+    },
+    openPicker: (opts) => {
+      state.overlay = {
+        type: 'picker',
+        title: opts.title,
+        subtitle: opts.subtitle,
+        items: opts.items,
+        selectedIndex: 0,
+        onSelect: opts.onSelect,
+      };
+      requestRender();
+    },
+    editInExternalEditor: async (initialText, ext) => {
+      const res = await openExternalEditor(session, initialText, ext);
+      prevBuffer = null;
+      requestRender();
+      return res;
+    },
+    switchWorkspace: async (workspaceId) => {
+      runtime.client.setWorkspaceId(workspaceId);
+      state.workspaceId = workspaceId;
+      saveCliPrefs({ workspaceId });
+      state.selectedIndex[state.activeTab] = 0;
+      notify(`Workspace aktif: ${workspaceId}`, 'live');
+      await refreshAll(true);
+    },
+    switchRelayMode: async (mode: RelayMode) => {
+      await runtime.client.updateWorkspace(state.workspaceId, { relayMode: mode });
+      notify(`Relay Mode diubah ke ${mode.toUpperCase()}.`, 'live');
+      await refreshAll(true);
+    },
+    requestRender,
+    quit,
+  };
+
+  const handleInputEvent = async (evt: InputEvent) => {
+    if (evt.type === 'mouse') {
+      if (state.overlay) return;
+      if (evt.action === 'wheelUp' || evt.action === 'wheelDown') {
+        const delta = evt.action === 'wheelUp' ? -1 : 1;
+        if (state.focusedPane === 'inspector') {
+          state.inspectorScroll = Math.max(0, state.inspectorScroll + delta * 2);
+        } else if (state.focusedPane === 'stream') {
+          state.streamScroll = Math.max(0, state.streamScroll - delta);
+        } else {
+          const cur = state.selectedIndex[state.activeTab] ?? 0;
+          const max = Math.max(0, (views[state.activeTab].getItemCount?.(state) ?? 1) - 1);
+          state.selectedIndex[state.activeTab] = Math.max(0, Math.min(max, cur + delta));
+          state.inspectorScroll = 0;
+        }
+        requestRender();
+        return;
+      }
+
+      if (evt.action === 'left' && !evt.release) {
+        // Check listRow first, then tab, then pane
+        for (let i = lastHitRegions.length - 1; i >= 0; i -= 1) {
+          const region = lastHitRegions[i];
+          if (!pointInRect(evt.x, evt.y, region.rect)) continue;
+          if (region.kind === 'listRow' && region.rowIndex !== undefined) {
+            state.focusedPane = 'list';
+            state.selectedIndex[state.activeTab] = region.rowIndex;
+            state.inspectorScroll = 0;
+            requestRender();
+            return;
+          }
+          if (region.kind === 'tab' && region.tab) {
+            actions.setTab(region.tab);
+            return;
+          }
+          if (region.kind === 'pane' && region.pane) {
+            state.focusedPane = region.pane;
+            requestRender();
+            return;
+          }
+        }
+      }
+      return;
+    }
+
+    // Keyboard event
+    if (evt.ctrl && evt.name === 'c') {
+      quit();
+      return;
+    }
+
+    if (state.overlay) {
+      await handleOverlayKey(evt, state, actions);
+      if (state.overlay?.type !== 'qr') stopQrPolling();
+      return;
+    }
+
+    // Inline filter mode
+    if (state.filterActive) {
+      if (evt.name === 'escape' || evt.name === 'enter') {
+        state.filterActive = false;
+        requestRender();
+        return;
+      }
+      if (evt.name === 'backspace') {
+        state.filterQuery = state.filterQuery.slice(0, -1);
+        state.selectedIndex[state.activeTab] = 0;
+        requestRender();
+        return;
+      }
+      if (!evt.ctrl && !evt.alt && evt.name.length === 1) {
+        state.filterQuery += evt.name;
+        state.selectedIndex[state.activeTab] = 0;
+        requestRender();
+        return;
+      }
+      return;
+    }
+
+    // Global shortcuts
+    if ((evt.ctrl && evt.name === 'k') || evt.name === ':') {
+      state.overlay = { type: 'command', query: '', selectedIndex: 0 };
+      requestRender();
+      return;
+    }
+    if (evt.name === '?') {
+      state.overlay = { type: 'help' };
+      requestRender();
+      return;
+    }
+    if (evt.name === 'q' && state.activeTab !== 'destinations') {
+      quit();
+      return;
+    }
+    if (evt.name === 'w') {
+      state.overlay = {
+        type: 'workspace',
+        selectedIndex: Math.max(0, state.workspaces.findIndex((w) => w.id === state.workspaceId)),
+      };
+      requestRender();
+      return;
+    }
+    if (evt.name === 'm') {
+      const cur = state.overview?.relayMode ?? 'autopilot';
+      const idx = cur === 'autopilot' ? 0 : cur === 'review' ? 1 : 2;
+      state.overlay = { type: 'mode', selectedIndex: idx };
+      requestRender();
+      return;
+    }
+    if (evt.name === 'p' && state.activeTab !== 'sources') {
+      state.privacyMode = !state.privacyMode;
+      notify(state.privacyMode ? 'Mode Privasi aktif.' : 'Mode Privasi nonaktif.', 'live');
+      return;
+    }
+    if (evt.name === 'L') {
+      state.streamMode =
+        state.streamMode === 'compact'
+          ? 'expanded'
+          : state.streamMode === 'expanded'
+            ? 'hidden'
+            : 'compact';
+      if (state.streamMode === 'hidden' && state.focusedPane === 'stream') {
+        state.focusedPane = 'list';
+      }
+      requestRender();
+      return;
+    }
+    if (evt.name === '/') {
+      state.filterActive = true;
+      requestRender();
+      return;
+    }
+    if (evt.name === 'r' && state.activeTab !== 'queue' && state.activeTab !== 'compose') {
+      void refreshAll();
+      return;
+    }
+    if (evt.name === 'tab') {
+      const panes: Array<'list' | 'inspector' | 'stream'> =
+        state.streamMode === 'hidden' ? ['list', 'inspector'] : ['list', 'inspector', 'stream'];
+      const curIdx = panes.indexOf(state.focusedPane);
+      const nextIdx = evt.shift
+        ? (curIdx - 1 + panes.length) % panes.length
+        : (curIdx + 1) % panes.length;
+      state.focusedPane = panes[nextIdx];
+      requestRender();
+      return;
+    }
+    if (evt.name === 'h') {
+      state.focusedPane = 'list';
+      requestRender();
+      return;
+    }
+    if (evt.name === 'l') {
+      state.focusedPane = 'inspector';
+      requestRender();
+      return;
+    }
+
+    // Number keys 1-8 switch tabs
+    const numIdx = Number(evt.name);
+    if (!evt.ctrl && !evt.alt && evt.name.length === 1 && numIdx >= 1 && numIdx <= TUI_TABS.length) {
+      actions.setTab(TUI_TABS[numIdx - 1].key);
+      return;
+    }
+
+    // Stream / Inspector scrolling when focused
+    if (state.focusedPane === 'stream') {
+      if (evt.name === 'j' || evt.name === 'down') {
+        state.streamScroll = Math.max(0, state.streamScroll - 1);
+        requestRender();
+        return;
+      }
+      if (evt.name === 'k' || evt.name === 'up') {
+        state.streamScroll += 1;
+        requestRender();
+        return;
+      }
+    }
+    if (state.focusedPane === 'inspector') {
+      if (evt.name === 'j' || evt.name === 'down') {
+        state.inspectorScroll += 1;
+        requestRender();
+        return;
+      }
+      if (evt.name === 'k' || evt.name === 'up') {
+        state.inspectorScroll = Math.max(0, state.inspectorScroll - 1);
+        requestRender();
+        return;
+      }
+    }
+
+    // Delegate to active view
+    const activeView = views[state.activeTab];
+    const handled = await activeView.handleKey(evt, state, actions);
+    if (handled) {
+      requestRender();
+      return;
+    }
+
+    // Default list up/down navigation
+    if (evt.name === 'j' || evt.name === 'down') {
+      const count = activeView.getItemCount?.(state) ?? 0;
+      if (count > 0) {
+        state.selectedIndex[state.activeTab] = Math.min(count - 1, (state.selectedIndex[state.activeTab] ?? 0) + 1);
+        state.inspectorScroll = 0;
+        requestRender();
+      }
+      return;
+    }
+    if (evt.name === 'k' || evt.name === 'up') {
+      state.selectedIndex[state.activeTab] = Math.max(0, (state.selectedIndex[state.activeTab] ?? 0) - 1);
+      state.inspectorScroll = 0;
+      requestRender();
+      return;
+    }
+    if (evt.name === 'q') {
+      quit();
+    }
+  };
+
+  const onData = (chunk: unknown) => {
+    const events = parseInputChunk(chunk as Buffer | string);
+    void (async () => {
+      for (const evt of events) {
+        if (exiting) break;
+        await handleInputEvent(evt);
+      }
+    })();
+  };
+
+  const onResize = () => {
+    prevBuffer = null;
+    requestRender();
+  };
+
+  session.enter();
+  session.stdin.on('data', onData);
+  session.stdout.on('resize', onResize);
+  process.once('SIGINT', quit);
+  process.once('SIGTERM', quit);
+
+  if (runtime.authRequired) {
+    state.overlay = { type: 'password', value: '', error: null, submitting: false };
+    drawNow();
+  } else {
+    drawNow();
+    void refreshAll();
+  }
+
+  // Subscribe live SSE stream
+  let refreshDebounce: NodeJS.Timeout | null = null;
+  sseSub = runtime.client.subscribeEvents(
+    (evt) => {
+      state.liveEvents.push(summarizeHubEvent(evt, state.privacyMode));
+      if (state.liveEvents.length > 200) {
+        state.liveEvents.splice(0, state.liveEvents.length - 200);
+      }
+      requestRender();
+      if (refreshDebounce) clearTimeout(refreshDebounce);
+      refreshDebounce = setTimeout(() => {
+        if (!exiting && !state.overlay) {
+          void refreshAll(true);
+        }
+      }, 600);
+    },
+    (st) => {
+      state.sseConnected = st.connected;
+      state.sseLatencyMs = st.latencyMs;
+      requestRender();
+    }
+  );
+
+  await new Promise<void>((resolve) => {
+    resolveDone = resolve;
+  });
+}

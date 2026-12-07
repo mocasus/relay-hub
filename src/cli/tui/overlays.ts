@@ -1,0 +1,762 @@
+import type { RelayMode } from '../../shared/types.js';
+import type { CellBuffer } from './core/buffer.js';
+import type { KeyEvent } from './core/input.js';
+import { THEME } from './core/theme.js';
+import { statusColor, truncateWidth, wrapLines } from './core/widgets.js';
+import { TUI_TABS, type TuiActions, type TuiState } from './state.js';
+
+export interface CommandPaletteItem {
+  id: string;
+  label: string;
+  category: string;
+  hint?: string;
+  run: (state: TuiState, actions: TuiActions) => Promise<void> | void;
+}
+
+export function buildCommandPaletteItems(state: TuiState): CommandPaletteItem[] {
+  const items: CommandPaletteItem[] = [];
+
+  for (const tab of TUI_TABS) {
+    items.push({
+      id: `tab:${tab.key}`,
+      label: `Buka ${tab.label}`,
+      category: 'Navigasi',
+      hint: tab.num,
+      run: (_s, a) => a.setTab(tab.key),
+    });
+  }
+
+  items.push(
+    {
+      id: 'act:qr',
+      label: 'WhatsApp: Scan QR Pairing',
+      category: 'Aksi',
+      hint: 'q',
+      run: (_s, a) => a.openQrModal('primary'),
+    },
+    {
+      id: 'act:approve-all',
+      label: 'Queue: Setujui Semua Draft',
+      category: 'Aksi',
+      run: async (_s, a) => {
+        const res = await a.client.approveAllDrafts();
+        a.notify(`${res.count} draft disetujui ke antrean kirim.`, 'live');
+        await a.refreshAll(true);
+      },
+    },
+    {
+      id: 'act:retry-all',
+      label: 'Queue: Ulangi Semua Gagal',
+      category: 'Aksi',
+      run: async (_s, a) => {
+        const res = await a.client.retryAllFailed();
+        a.notify(`${res.count} pengiriman gagal dijadwalkan ulang.`, 'live');
+        await a.refreshAll(true);
+      },
+    },
+    {
+      id: 'act:mode-autopilot',
+      label: 'Mode: Autopilot (Terbit otomatis)',
+      category: 'Mode',
+      run: (_s, a) => a.switchRelayMode('autopilot'),
+    },
+    {
+      id: 'act:mode-review',
+      label: 'Mode: Kurasi (Masuk Draft dulu)',
+      category: 'Mode',
+      run: (_s, a) => a.switchRelayMode('review'),
+    },
+    {
+      id: 'act:mode-paused',
+      label: 'Mode: Standby (Polling dijeda)',
+      category: 'Mode',
+      run: (_s, a) => a.switchRelayMode('paused'),
+    },
+    {
+      id: 'act:privacy',
+      label: state.privacyMode ? 'Privasi: Matikan Sensor' : 'Privasi: Aktifkan Sensor',
+      category: 'Tampilan',
+      hint: 'p',
+      run: (s, a) => {
+        s.privacyMode = !s.privacyMode;
+        a.notify(s.privacyMode ? 'Mode Privasi aktif.' : 'Mode Privasi nonaktif.', 'live');
+        a.requestRender();
+      },
+    },
+    {
+      id: 'act:workspace',
+      label: 'Workspace: Ganti / Buat Workspace',
+      category: 'Workspace',
+      hint: 'w',
+      run: (s, a) => {
+        s.overlay = { type: 'workspace', selectedIndex: 0 };
+        a.requestRender();
+      },
+    },
+    {
+      id: 'act:refresh',
+      label: 'Refresh Semua Data',
+      category: 'Aksi',
+      hint: 'r',
+      run: (_s, a) => a.refreshAll(),
+    },
+    {
+      id: 'act:quit',
+      label: 'Keluar dari RelayHub TUI',
+      category: 'Sistem',
+      hint: 'q',
+      run: (_s, a) => a.quit(),
+    }
+  );
+
+  for (const ws of state.workspaces) {
+    items.push({
+      id: `ws:${ws.id}`,
+      label: `Pindah ke Workspace: ${ws.name} (${ws.id})`,
+      category: 'Workspace',
+      run: (_s, a) => a.switchWorkspace(ws.id),
+    });
+  }
+
+  return items;
+}
+
+export function filterCommandPaletteItems(
+  items: CommandPaletteItem[],
+  query: string
+): CommandPaletteItem[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return items;
+  return items.filter(
+    (item) =>
+      item.label.toLowerCase().includes(q) || item.category.toLowerCase().includes(q)
+  );
+}
+
+const MODE_CHOICES: Array<{ mode: RelayMode; label: string; desc: string }> = [
+  { mode: 'autopilot', label: 'AUTOPILOT', desc: 'Terbit otomatis sesuai rute aktif' },
+  { mode: 'review', label: 'KURASI', desc: 'Semua post masuk DRAFT dulu sebelum kirim' },
+  { mode: 'paused', label: 'STANDBY', desc: 'Polling sumber dijeda sementara' },
+];
+
+export function renderOverlay(buf: CellBuffer, state: TuiState): void {
+  const ov = state.overlay;
+  if (!ov) return;
+
+  const W = buf.width;
+  const H = buf.height;
+
+  const drawCenteredBox = (boxW: number, boxH: number, title: string, rightTitle?: string) => {
+    const w = Math.min(W - 4, Math.max(36, boxW));
+    const h = Math.min(H - 4, Math.max(8, boxH));
+    const x = Math.max(1, Math.floor((W - w) / 2));
+    const y = Math.max(1, Math.floor((H - h) / 2));
+    buf.drawBox(x, y, w, h, {
+      borderStyle: { fg: THEME.borderFocus, bg: THEME.bgSurface },
+      fillStyle: { fg: THEME.fgPrimary, bg: THEME.bgSurface },
+      title,
+      titleStyle: { fg: THEME.fgPrimary, bg: THEME.bgSurface, bold: true },
+      rightTitle,
+      rightTitleStyle: { fg: THEME.fgMuted, bg: THEME.bgSurface },
+    });
+    return { x: x + 2, y: y + 1, w: w - 4, h: h - 2, boxX: x, boxY: y, boxW: w, boxH: h };
+  };
+
+  if (ov.type === 'help') {
+    const r = drawCenteredBox(74, 22, 'KEYBINDINGS · RELAYHUB TUI', 'Esc tutup');
+    const sections: Array<[string, string]> = [
+      ['1 – 8', 'Pindah tab (Overview, Compose, Sources, Dest, Routes, Queue, Analytics, Settings)'],
+      ['Tab / h / l', 'Pindah fokus pane (List / Inspector / Live Stream)'],
+      ['j / k / ↑ / ↓', 'Navigasi item ke bawah / atas (juga scroll mouse)'],
+      ['/', 'Filter cepat daftar aktif'],
+      ['Ctrl+K / :', 'Buka Command Palette'],
+      ['w', 'Buka Workspace Switcher'],
+      ['m', 'Ganti Relay Mode (Autopilot / Kurasi / Standby)'],
+      ['p', 'Toggle Privacy Mode (sensor nomor WA, handle, URL)'],
+      ['L', 'Ubah tinggi Live Stream SSE (compact / expanded / hidden)'],
+      ['r', 'Refresh semua data dari server'],
+      ['e', 'Edit teks panjang atau JSON config lanjutan di $EDITOR'],
+      ['?', 'Buka / tutup panduan keybindings ini'],
+      ['q / Ctrl+C', 'Keluar rapi dan pulihkan terminal'],
+    ];
+    let y = r.y + 1;
+    for (const [k, desc] of sections) {
+      if (y >= r.y + r.h - 1) break;
+      buf.writeText(r.x, y, k.padEnd(15), { fg: THEME.signalLive, bg: THEME.bgSurface, bold: true }, 15);
+      buf.writeText(r.x + 16, y, truncateWidth(desc, r.w - 16), { fg: THEME.fgPrimary, bg: THEME.bgSurface }, r.w - 16);
+      y += 1;
+    }
+    return;
+  }
+
+  if (ov.type === 'command') {
+    const all = buildCommandPaletteItems(state);
+    const filtered = filterCommandPaletteItems(all, ov.query);
+    const r = drawCenteredBox(68, 18, 'COMMAND PALETTE', 'Enter pilih · Esc tutup');
+    buf.writeText(r.x, r.y, `> ${ov.query}▏`, { fg: THEME.fgPrimary, bg: THEME.bgSurface, bold: true }, r.w);
+    buf.drawHLine(r.boxX + 1, r.y + 1, r.boxW - 2, { fg: THEME.borderDim, bg: THEME.bgSurface });
+
+    const maxRows = r.h - 3;
+    const sel = Math.max(0, Math.min(ov.selectedIndex, Math.max(0, filtered.length - 1)));
+    const start = Math.max(0, sel - Math.floor(maxRows / 2));
+    for (let i = 0; i < maxRows; i += 1) {
+      const idx = start + i;
+      const item = filtered[idx];
+      if (!item) break;
+      const rowY = r.y + 2 + i;
+      const isSel = idx === sel;
+      const bg = isSel ? THEME.bgSelected : THEME.bgSurface;
+      buf.fillRect(r.x - 1, rowY, r.w + 2, 1, { bg });
+      buf.writeText(r.x, rowY, isSel ? '▸ ' : '  ', { fg: THEME.signalLive, bg }, 2);
+      buf.writeText(r.x + 2, rowY, `[${item.category}] `, { fg: THEME.fgMuted, bg }, 13);
+      buf.writeText(
+        r.x + 14,
+        rowY,
+        truncateWidth(item.label, Math.max(1, r.w - 19)),
+        { fg: isSel ? THEME.fgPrimary : THEME.fgSecondary, bg, bold: isSel },
+        Math.max(1, r.w - 19)
+      );
+      if (item.hint) {
+        buf.writeText(r.x + r.w - 4, rowY, item.hint.padStart(4), { fg: THEME.fgMuted, bg }, 4);
+      }
+    }
+    if (filtered.length === 0) {
+      buf.writeText(r.x, r.y + 3, 'Tidak ada perintah yang cocok.', { fg: THEME.fgMuted, bg: THEME.bgSurface }, r.w);
+    }
+    return;
+  }
+
+  if (ov.type === 'workspace') {
+    const r = drawCenteredBox(58, Math.min(18, state.workspaces.length + 7), 'WORKSPACE SWITCHER', 'n baru · d hapus · Esc');
+    let y = r.y + 1;
+    state.workspaces.forEach((ws, idx) => {
+      if (y >= r.y + r.h - 2) return;
+      const isSel = idx === ov.selectedIndex;
+      const isActive = ws.id === state.workspaceId;
+      const bg = isSel ? THEME.bgSelected : THEME.bgSurface;
+      buf.fillRect(r.x - 1, y, r.w + 2, 1, { bg });
+      buf.writeText(r.x, y, isSel ? '▸ ' : '  ', { fg: THEME.signalLive, bg }, 2);
+      buf.writeText(
+        r.x + 2,
+        y,
+        truncateWidth(`${ws.name} (${ws.id})`, r.w - 18),
+        { fg: isSel ? THEME.fgPrimary : THEME.fgSecondary, bg, bold: isSel },
+        r.w - 18
+      );
+      buf.writeText(
+        r.x + r.w - 14,
+        y,
+        isActive ? '● AKTIF' : ws.relayMode.toUpperCase(),
+        { fg: isActive ? THEME.signalLive : THEME.fgMuted, bg },
+        14
+      );
+      y += 1;
+    });
+    buf.writeText(
+      r.x,
+      r.y + r.h - 1,
+      '[Enter] Pilih  [n] Buat Workspace  [d] Hapus',
+      { fg: THEME.fgMuted, bg: THEME.bgSurface },
+      r.w
+    );
+    return;
+  }
+
+  if (ov.type === 'mode') {
+    const r = drawCenteredBox(60, 10, 'RELAY MODE WORKSPACE', 'Enter pilih · Esc');
+    MODE_CHOICES.forEach((choice, idx) => {
+      const y = r.y + 1 + idx * 2;
+      const isSel = idx === ov.selectedIndex;
+      const bg = isSel ? THEME.bgSelected : THEME.bgSurface;
+      buf.fillRect(r.x - 1, y, r.w + 2, 1, { bg });
+      buf.writeText(r.x, y, isSel ? '▸ ● ' : '  ○ ', { fg: statusColor(choice.mode), bg }, 4);
+      buf.writeText(r.x + 4, y, choice.label.padEnd(11), { fg: THEME.fgPrimary, bg, bold: isSel }, 11);
+      buf.writeText(r.x + 16, y, truncateWidth(choice.desc, r.w - 16), { fg: THEME.fgSecondary, bg }, r.w - 16);
+    });
+    return;
+  }
+
+  if (ov.type === 'password') {
+    const r = drawCenteredBox(56, 10, 'AUTENTIKASI DASHBOARD', 'Enter masuk · Esc keluar');
+    buf.writeText(
+      r.x,
+      r.y + 1,
+      'Server RelayHub ini dikunci dengan Dashboard Password.',
+      { fg: THEME.fgSecondary, bg: THEME.bgSurface },
+      r.w
+    );
+    const masked = `${'•'.repeat(ov.value.length)}▏`;
+    buf.fillRect(r.x, r.y + 3, r.w, 1, { bg: THEME.bgElevated });
+    buf.writeText(r.x + 1, r.y + 3, masked, { fg: THEME.fgPrimary, bg: THEME.bgElevated }, r.w - 2);
+    if (ov.error) {
+      buf.writeText(r.x, r.y + 5, truncateWidth(ov.error, r.w), { fg: THEME.signalErr, bg: THEME.bgSurface }, r.w);
+    } else {
+      buf.writeText(
+        r.x,
+        r.y + 5,
+        ov.submitting ? 'Memverifikasi...' : 'Ketik password lalu tekan Enter.',
+        { fg: THEME.fgMuted, bg: THEME.bgSurface },
+        r.w
+      );
+    }
+    return;
+  }
+
+  if (ov.type === 'qr') {
+    const qrHeight = ov.qrLines.length;
+    const qrWidth = Math.max(36, ...ov.qrLines.map((l) => l.length));
+    const r = drawCenteredBox(
+      Math.max(54, qrWidth + 6),
+      Math.max(12, qrHeight + 7),
+      `SCAN QR WHATSAPP · ${ov.accountId}`,
+      'Esc tutup'
+    );
+    buf.writeText(
+      r.x,
+      r.y,
+      `Status: ● ${ov.status}  —  ${truncateWidth(ov.detail, Math.max(1, r.w - 24))}`,
+      { fg: statusColor(ov.status), bg: THEME.bgSurface, bold: true },
+      r.w
+    );
+    if (ov.qrLines.length === 0) {
+      buf.writeText(
+        r.x,
+        r.y + 3,
+        'Menunggu QR code dari WhatsApp Baileys/WAHA...',
+        { fg: THEME.fgSecondary, bg: THEME.bgSurface },
+        r.w
+      );
+    } else {
+      const startX = r.x + Math.max(0, Math.floor((r.w - qrWidth) / 2));
+      ov.qrLines.forEach((line, idx) => {
+        const py = r.y + 2 + idx;
+        if (py < r.y + r.h - 2) {
+          buf.writeText(startX, py, line, { fg: '#FAFAFA', bg: '#09090B' }, r.w);
+        }
+      });
+    }
+    buf.writeText(
+      r.x,
+      r.y + r.h - 1,
+      'WhatsApp HP -> Perangkat Tertaut -> Tautkan Perangkat (auto-tutup saat terhubung)',
+      { fg: THEME.fgMuted, bg: THEME.bgSurface },
+      r.w
+    );
+    return;
+  }
+
+  if (ov.type === 'confirm') {
+    const r = drawCenteredBox(56, 9, ov.title, 'y / Enter ya · n / Esc batal');
+    const lines = wrapLines(ov.message, r.w);
+    lines.slice(0, 3).forEach((ln, idx) => {
+      buf.writeText(r.x, r.y + 1 + idx, ln, { fg: THEME.fgPrimary, bg: THEME.bgSurface }, r.w);
+    });
+    buf.writeText(
+      r.x,
+      r.y + r.h - 1,
+      '[y / Enter] Konfirmasi    [n / Esc] Batal',
+      { fg: ov.danger ? THEME.signalErr : THEME.signalLive, bg: THEME.bgSurface, bold: true },
+      r.w
+    );
+    return;
+  }
+
+  if (ov.type === 'picker') {
+    const r = drawCenteredBox(68, Math.min(20, ov.items.length + 7), ov.title, 'Enter pilih · Esc');
+    let y = r.y;
+    if (ov.subtitle) {
+      buf.writeText(r.x, y, truncateWidth(ov.subtitle, r.w), { fg: THEME.fgSecondary, bg: THEME.bgSurface }, r.w);
+      y += 2;
+    }
+    const maxRows = r.y + r.h - y - 1;
+    const start = Math.max(0, ov.selectedIndex - Math.floor(maxRows / 2));
+    for (let i = 0; i < maxRows; i += 1) {
+      const idx = start + i;
+      const item = ov.items[idx];
+      if (!item) break;
+      const isSel = idx === ov.selectedIndex;
+      const bg = isSel ? THEME.bgSelected : THEME.bgSurface;
+      buf.fillRect(r.x - 1, y + i, r.w + 2, 1, { bg });
+      buf.writeText(r.x, y + i, isSel ? '▸ ' : '  ', { fg: THEME.signalLive, bg }, 2);
+      const labelW = Math.floor(r.w * 0.55);
+      buf.writeText(
+        r.x + 2,
+        y + i,
+        truncateWidth(item.label, labelW),
+        { fg: isSel ? THEME.fgPrimary : THEME.fgSecondary, bg, bold: isSel },
+        labelW
+      );
+      if (item.detail) {
+        buf.writeText(
+          r.x + 3 + labelW,
+          y + i,
+          truncateWidth(item.detail, Math.max(1, r.w - labelW - 4)),
+          { fg: THEME.fgMuted, bg },
+          Math.max(1, r.w - labelW - 4)
+        );
+      }
+    }
+    if (ov.items.length === 0) {
+      buf.writeText(r.x, y, 'Tidak ada item tersedia.', { fg: THEME.fgMuted, bg: THEME.bgSurface }, r.w);
+    }
+    return;
+  }
+
+  if (ov.type === 'form') {
+    const neededH = Math.min(H - 4, ov.fields.length * 3 + 7);
+    const r = drawCenteredBox(68, neededH, ov.title, 'Tab pindah · Enter simpan · Esc');
+    let y = r.y;
+    if (ov.subtitle) {
+      buf.writeText(r.x, y, truncateWidth(ov.subtitle, r.w), { fg: THEME.fgSecondary, bg: THEME.bgSurface }, r.w);
+      y += 2;
+    }
+    ov.fields.forEach((field, idx) => {
+      if (y + 2 > r.y + r.h - 2) return;
+      const focused = idx === ov.focusedIndex;
+      const reqMark = field.required ? ' *' : '';
+      const optHint = field.options ? ' (←/→ pilih)' : '';
+      buf.writeText(
+        r.x,
+        y,
+        `${field.label}${reqMark}${optHint}`,
+        { fg: focused ? THEME.fgPrimary : THEME.fgSecondary, bg: THEME.bgSurface, bold: focused },
+        r.w
+      );
+      const inputBg = focused ? THEME.bgSelected : THEME.bgElevated;
+      buf.fillRect(r.x, y + 1, r.w, 1, { bg: inputBg });
+      const shown = field.masked
+        ? '•'.repeat(field.value.length)
+        : field.value || field.placeholder || '';
+      const isPlaceholder = !field.value && Boolean(field.placeholder);
+      const display = focused ? `${truncateWidth(shown, r.w - 3)}▏` : truncateWidth(shown, r.w - 2);
+      buf.writeText(
+        r.x + 1,
+        y + 1,
+        display,
+        { fg: isPlaceholder && !focused ? THEME.fgMuted : THEME.fgPrimary, bg: inputBg },
+        r.w - 2
+      );
+      y += 3;
+    });
+
+    if (ov.error) {
+      buf.writeText(r.x, r.y + r.h - 2, truncateWidth(ov.error, r.w), { fg: THEME.signalErr, bg: THEME.bgSurface }, r.w);
+    }
+    buf.writeText(
+      r.x,
+      r.y + r.h - 1,
+      ov.submitting ? 'Menyimpan...' : '[Tab/↑↓] Field  [←/→] Opsi  [Enter] Simpan  [Esc] Batal',
+      { fg: THEME.fgMuted, bg: THEME.bgSurface },
+      r.w
+    );
+  }
+}
+
+export async function handleOverlayKey(
+  key: KeyEvent,
+  state: TuiState,
+  actions: TuiActions
+): Promise<boolean> {
+  const ov = state.overlay;
+  if (!ov) return false;
+
+  if (ov.type === 'help') {
+    if (key.name === 'escape' || key.name === '?' || key.name === 'q' || key.name === 'enter') {
+      state.overlay = null;
+      actions.requestRender();
+    }
+    return true;
+  }
+
+  if (ov.type === 'qr') {
+    if (key.name === 'escape' || key.name === 'q') {
+      state.overlay = null;
+      actions.requestRender();
+    }
+    return true;
+  }
+
+  if (ov.type === 'password') {
+    if (key.name === 'escape' || (key.ctrl && key.name === 'c')) {
+      actions.quit();
+      return true;
+    }
+    if (key.name === 'enter' && !ov.submitting) {
+      ov.submitting = true;
+      ov.error = null;
+      actions.requestRender();
+      try {
+        await actions.client.login(ov.value);
+        actions.client.setToken(ov.value);
+        state.overlay = null;
+        actions.notify('Login berhasil.', 'live');
+        await actions.refreshAll(true);
+      } catch (err) {
+        ov.submitting = false;
+        ov.error = err instanceof Error ? err.message : 'Password salah.';
+        actions.requestRender();
+      }
+      return true;
+    }
+    if (key.name === 'backspace') {
+      ov.value = ov.value.slice(0, -1);
+      actions.requestRender();
+      return true;
+    }
+    if (!key.ctrl && !key.alt && key.name.length === 1) {
+      ov.value += key.name;
+      actions.requestRender();
+    }
+    return true;
+  }
+
+  if (ov.type === 'command') {
+    const items = filterCommandPaletteItems(buildCommandPaletteItems(state), ov.query);
+    if (key.name === 'escape') {
+      state.overlay = null;
+      actions.requestRender();
+      return true;
+    }
+    if (key.name === 'up' || (key.ctrl && key.name === 'p')) {
+      ov.selectedIndex = Math.max(0, ov.selectedIndex - 1);
+      actions.requestRender();
+      return true;
+    }
+    if (key.name === 'down' || (key.ctrl && key.name === 'n')) {
+      ov.selectedIndex = Math.min(Math.max(0, items.length - 1), ov.selectedIndex + 1);
+      actions.requestRender();
+      return true;
+    }
+    if (key.name === 'enter') {
+      const chosen = items[Math.min(ov.selectedIndex, items.length - 1)];
+      state.overlay = null;
+      actions.requestRender();
+      if (chosen) {
+        try {
+          await chosen.run(state, actions);
+        } catch (err) {
+          actions.notify(err instanceof Error ? err.message : String(err), 'err');
+        }
+      }
+      return true;
+    }
+    if (key.name === 'backspace') {
+      ov.query = ov.query.slice(0, -1);
+      ov.selectedIndex = 0;
+      actions.requestRender();
+      return true;
+    }
+    if (!key.ctrl && !key.alt && key.name.length === 1) {
+      ov.query += key.name;
+      ov.selectedIndex = 0;
+      actions.requestRender();
+    }
+    return true;
+  }
+
+  if (ov.type === 'workspace') {
+    if (key.name === 'escape') {
+      state.overlay = null;
+      actions.requestRender();
+      return true;
+    }
+    if (key.name === 'up' || key.name === 'k') {
+      ov.selectedIndex = Math.max(0, ov.selectedIndex - 1);
+      actions.requestRender();
+      return true;
+    }
+    if (key.name === 'down' || key.name === 'j') {
+      ov.selectedIndex = Math.min(Math.max(0, state.workspaces.length - 1), ov.selectedIndex + 1);
+      actions.requestRender();
+      return true;
+    }
+    if (key.name === 'enter') {
+      const ws = state.workspaces[ov.selectedIndex];
+      state.overlay = null;
+      if (ws) await actions.switchWorkspace(ws.id);
+      return true;
+    }
+    if (key.name === 'n') {
+      actions.openForm({
+        title: 'BUAT WORKSPACE BARU',
+        fields: [{ key: 'name', label: 'Nama Workspace', value: '', placeholder: 'Contoh: Brand Tech', required: true }],
+        onSubmit: async (vals) => {
+          const { workspace } = await actions.client.createWorkspace(vals.name.trim());
+          actions.notify(`Workspace "${workspace.name}" dibuat.`, 'live');
+          await actions.switchWorkspace(workspace.id);
+        },
+      });
+      return true;
+    }
+    if (key.name === 'd') {
+      const ws = state.workspaces[ov.selectedIndex];
+      if (!ws || ws.id === 'default') {
+        actions.notify('Workspace default tidak bisa dihapus.', 'warn');
+        return true;
+      }
+      actions.openConfirm({
+        title: 'HAPUS WORKSPACE',
+        message: `Hapus workspace "${ws.name}" (${ws.id}) beserta seluruh sumber, tujuan, dan rutenya?`,
+        danger: true,
+        onConfirm: async () => {
+          await actions.client.deleteWorkspace(ws.id);
+          actions.notify(`Workspace "${ws.name}" dihapus.`, 'live');
+          if (state.workspaceId === ws.id) {
+            await actions.switchWorkspace('default');
+          } else {
+            await actions.refreshAll(true);
+          }
+        },
+      });
+      return true;
+    }
+    return true;
+  }
+
+  if (ov.type === 'mode') {
+    if (key.name === 'escape') {
+      state.overlay = null;
+      actions.requestRender();
+      return true;
+    }
+    if (key.name === 'up' || key.name === 'k') {
+      ov.selectedIndex = Math.max(0, ov.selectedIndex - 1);
+      actions.requestRender();
+      return true;
+    }
+    if (key.name === 'down' || key.name === 'j') {
+      ov.selectedIndex = Math.min(MODE_CHOICES.length - 1, ov.selectedIndex + 1);
+      actions.requestRender();
+      return true;
+    }
+    if (key.name === 'enter') {
+      const choice = MODE_CHOICES[ov.selectedIndex];
+      state.overlay = null;
+      if (choice) await actions.switchRelayMode(choice.mode);
+      return true;
+    }
+    return true;
+  }
+
+  if (ov.type === 'confirm') {
+    if (key.name === 'escape' || key.name === 'n') {
+      state.overlay = null;
+      actions.requestRender();
+      return true;
+    }
+    if (key.name === 'y' || key.name === 'enter') {
+      const fn = ov.onConfirm;
+      state.overlay = null;
+      actions.requestRender();
+      try {
+        await fn();
+      } catch (err) {
+        actions.notify(err instanceof Error ? err.message : String(err), 'err');
+      }
+      return true;
+    }
+    return true;
+  }
+
+  if (ov.type === 'picker') {
+    if (key.name === 'escape') {
+      state.overlay = null;
+      actions.requestRender();
+      return true;
+    }
+    if (key.name === 'up' || key.name === 'k') {
+      ov.selectedIndex = Math.max(0, ov.selectedIndex - 1);
+      actions.requestRender();
+      return true;
+    }
+    if (key.name === 'down' || key.name === 'j') {
+      ov.selectedIndex = Math.min(Math.max(0, ov.items.length - 1), ov.selectedIndex + 1);
+      actions.requestRender();
+      return true;
+    }
+    if (key.name === 'enter') {
+      const item = ov.items[ov.selectedIndex];
+      const onSelect = ov.onSelect;
+      state.overlay = null;
+      actions.requestRender();
+      if (item) {
+        try {
+          await onSelect(item);
+        } catch (err) {
+          actions.notify(err instanceof Error ? err.message : String(err), 'err');
+        }
+      }
+      return true;
+    }
+    return true;
+  }
+
+  if (ov.type === 'form') {
+    if (key.name === 'escape') {
+      state.overlay = null;
+      actions.requestRender();
+      return true;
+    }
+    const field = ov.fields[ov.focusedIndex];
+    if (key.name === 'tab' || key.name === 'down') {
+      if (key.shift) {
+        ov.focusedIndex = (ov.focusedIndex - 1 + ov.fields.length) % ov.fields.length;
+      } else {
+        ov.focusedIndex = (ov.focusedIndex + 1) % ov.fields.length;
+      }
+      actions.requestRender();
+      return true;
+    }
+    if (key.name === 'up') {
+      ov.focusedIndex = (ov.focusedIndex - 1 + ov.fields.length) % ov.fields.length;
+      actions.requestRender();
+      return true;
+    }
+    if (field?.options && (key.name === 'left' || key.name === 'right')) {
+      const cur = Math.max(0, field.options.indexOf(field.value));
+      const delta = key.name === 'right' ? 1 : -1;
+      field.value = field.options[(cur + delta + field.options.length) % field.options.length];
+      actions.requestRender();
+      return true;
+    }
+    if (key.name === 'enter' && !ov.submitting) {
+      for (const f of ov.fields) {
+        if (f.required && !f.value.trim()) {
+          ov.error = `Field "${f.label}" wajib diisi.`;
+          actions.requestRender();
+          return true;
+        }
+      }
+      ov.submitting = true;
+      ov.error = null;
+      actions.requestRender();
+      const values: Record<string, string> = {};
+      for (const f of ov.fields) values[f.key] = f.value;
+      try {
+        await ov.onSubmit(values);
+        state.overlay = null;
+        actions.requestRender();
+      } catch (err) {
+        ov.submitting = false;
+        ov.error = err instanceof Error ? err.message : String(err);
+        actions.requestRender();
+      }
+      return true;
+    }
+    if (field && !field.options) {
+      if (key.name === 'backspace') {
+        field.value = field.value.slice(0, -1);
+        actions.requestRender();
+        return true;
+      }
+      if (!key.ctrl && !key.alt && key.name.length === 1) {
+        field.value += key.name;
+        actions.requestRender();
+        return true;
+      }
+    }
+    return true;
+  }
+
+  return true;
+}
