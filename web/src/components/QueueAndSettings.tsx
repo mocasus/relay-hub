@@ -910,7 +910,7 @@ export function SettingsTab({
                 Hapus Sesi & Scan Ulang
               </button>
             ) : (
-              <button type="button" onClick={() => onOpenQr('primary')} className="btn-secondary !min-h-8 !px-3 !text-xs">
+              <button type="button" onClick={() => onOpenQr(waAccounts[0]?.id)} className="btn-secondary !min-h-8 !px-3 !text-xs">
                 <QrCode className="h-3.5 w-3.5" />
                 Scan QR
               </button>
@@ -966,8 +966,9 @@ export function SettingsTab({
           </div>
 
           <div className="divide-y divide-[var(--border-hairline)] overflow-hidden rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)]">
-            {waAccounts.map((acc) => {
+            {waAccounts.map((acc, idx) => {
               const connected = acc.status === 'CONNECTED';
+              const isWorkspacePrimary = idx === 0 || acc.id === 'primary';
               return (
                 <div
                   key={acc.id}
@@ -1027,7 +1028,7 @@ export function SettingsTab({
                         Scan QR
                       </button>
                     )}
-                    {acc.id !== 'primary' && (
+                    {!isWorkspacePrimary && (
                       <button
                         type="button"
                         disabled={busyWaId === acc.id}

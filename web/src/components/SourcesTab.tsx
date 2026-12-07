@@ -9,8 +9,10 @@ import {
   Play,
   Plus,
   RefreshCw,
+  Search,
   Send,
   Trash2,
+  X,
 } from 'lucide-react';
 import type {
   DestinationRecord,
@@ -183,6 +185,7 @@ export function SourcesTab({
 
   const [submitting, setSubmitting] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
   const [preview, setPreview] = useState<{
     sourceId: string;
     sourceName: string;
@@ -388,33 +391,51 @@ export function SourcesTab({
 
   const hasXSource = sources.some((s) => s.type === 'x');
   const activePlatform = SOURCE_PLATFORM_MAP[type];
+  const activeCount = useMemo(() => sources.filter((s) => s.enabled).length, [sources]);
+  const filteredSources = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return sources;
+    return sources.filter(
+      (s) =>
+        s.name.toLowerCase().includes(q) ||
+        s.type.toLowerCase().includes(q) ||
+        (SOURCE_PLATFORM_MAP[s.type]?.label.toLowerCase().includes(q) ?? false)
+    );
+  }, [sources, searchQuery]);
 
   return (
-    <div className="space-y-8">
-      <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+    <div className="space-y-4">
+      <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
         <div className="min-w-0">
-          <h1 className="text-2xl font-semibold tracking-[-0.03em] text-[var(--fg-primary)]">Sources</h1>
-          <p className="mt-1 text-sm text-[var(--fg-secondary)]">
-            Pantau 10 platform sumber — X, YouTube, Telegram, Bluesky, TikTok, Threads, Instagram, GitHub Releases, RSS, dan Webhook.
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-2xl font-semibold tracking-[-0.03em] text-[var(--fg-primary)]">Sources</h1>
+            {sources.length > 0 && (
+              <span className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2.5 py-0.5 font-mono text-[11px] tabular-nums text-[var(--fg-secondary)]">
+                {activeCount}/{sources.length} aktif
+              </span>
+            )}
+          </div>
+          <p className="mt-0.5 text-xs text-[var(--fg-secondary)]">
+            Daftar akun, channel, repositori, RSS, dan webhook yang sedang dipantau pada workspace ini.
           </p>
         </div>
 
-        <div className="grid shrink-0 grid-cols-2 gap-2 sm:flex sm:items-center">
+        <div className="flex shrink-0 items-center gap-2">
           <button
             type="button"
             onClick={() => {
               if (!bulkDestId && destinations.length > 0) setBulkDestId(destinations[0].id);
               setDrawerMode('bulk');
             }}
-            className="btn-secondary whitespace-nowrap"
+            className="btn-secondary !min-h-8 whitespace-nowrap !px-3 !text-xs"
           >
             <Layers className="h-3.5 w-3.5 shrink-0" />
-            Bulk Akun X
+            Bulk X
           </button>
           <button
             type="button"
             onClick={() => setDrawerMode('single')}
-            className="btn-primary whitespace-nowrap"
+            className="btn-primary !min-h-8 whitespace-nowrap !px-3 !text-xs"
           >
             <Plus className="h-3.5 w-3.5 shrink-0" />
             Tambah Sumber
@@ -422,54 +443,76 @@ export function SourcesTab({
         </div>
       </div>
 
-      {/* Quick Platform Shortcuts */}
-      <div className="flex flex-wrap items-center gap-2" aria-label="Tambah cepat berdasarkan platform">
-        {SOURCE_PLATFORMS.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            onClick={() => {
-              setType(item.id);
-              setDrawerMode('single');
-            }}
-            className="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--fg-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]"
-          >
-            <PlatformIcon platform={item.id} size={13} branded={item.branded} />
-            <span>+ {item.label}</span>
-          </button>
-        ))}
-      </div>
-
       {hasXSource && !xConfigured && (
-        <div className="flex flex-col gap-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between">
           <p className="text-xs text-[var(--fg-secondary)]">
-            Akun X masih berjalan di <span className="text-[var(--fg-primary)]">Guest Mode</span>. Pasang Cookie X 1 langkah di Settings agar pembacaan stabil.
+            Akun X berjalan di <span className="text-[var(--fg-primary)]">Guest Mode</span>. Pasang Cookie X di Settings agar pembacaan stabil.
           </p>
           <button
             type="button"
             onClick={onOpenSettings}
-            className="btn-secondary !min-h-8 shrink-0 !px-3 !text-xs"
+            className="btn-secondary !min-h-7 shrink-0 !px-2.5 !text-xs"
           >
             Pasang Cookie X
           </button>
         </div>
       )}
 
+      {sources.length > 3 && (
+        <div className="relative max-w-xs">
+          <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--fg-secondary)]" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Cari sumber atau platform..."
+            aria-label="Cari sumber pantauan"
+            className="field-input !min-h-8 !py-1 !pr-7 !pl-8 text-xs"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              aria-label="Hapus pencarian"
+              className="absolute top-1/2 right-2 -translate-y-1/2 text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+      )}
+
       {sources.length === 0 ? (
-        <div className="surface-panel py-14 text-center">
+        <div className="surface-panel py-12 text-center">
           <p className="text-sm font-medium text-[var(--fg-primary)]">Belum ada sumber pantauan</p>
           <p className="mx-auto mt-1 max-w-md text-xs text-[var(--fg-secondary)]">
-            Pilih salah satu platform di atas atau pakai tombol "Bulk Akun X" untuk memasukkan banyak akun sekaligus.
+            Mendukung 10 platform — X, YouTube, Telegram, Bluesky, TikTok, Threads, Instagram, GitHub Releases, RSS, dan Webhook.
           </p>
+          <div className="mt-4 flex justify-center gap-2">
+            <button
+              type="button"
+              onClick={() => setDrawerMode('single')}
+              className="btn-primary !min-h-8 !px-3.5 !text-xs"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Tambah Sumber Pertama
+            </button>
+          </div>
+        </div>
+      ) : filteredSources.length === 0 ? (
+        <div className="surface-panel py-10 text-center">
+          <p className="text-xs text-[var(--fg-secondary)]">Tidak ada sumber yang cocok dengan "{searchQuery}".</p>
         </div>
       ) : (
         <div className="surface-panel divide-y divide-[var(--border-hairline)] overflow-hidden">
-          {sources.map((s) => (
+          {filteredSources.map((s) => (
             <div
               key={s.id}
-              className="flex flex-col gap-3.5 px-4 py-4 transition-colors hover:bg-[var(--bg-hover)] xl:flex-row xl:items-center xl:justify-between"
+              className={`flex flex-col gap-2.5 px-3.5 py-2.5 transition-colors hover:bg-[var(--bg-hover)] lg:flex-row lg:items-center lg:justify-between ${
+                s.enabled ? '' : 'opacity-65'
+              }`}
             >
-              <div className="min-w-0 flex-1 space-y-1.5">
+              <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <span
                     className={`h-2 w-2 shrink-0 rounded-full ${
@@ -495,43 +538,40 @@ export function SourcesTab({
                   {!s.seeded && s.type !== 'webhook' && (
                     <span className="font-mono text-[11px] text-[var(--fg-secondary)]">Seeding...</span>
                   )}
-                </div>
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-xs tabular-nums text-[var(--fg-secondary)]">
-                  {s.type === 'webhook' ? (
-                    <span className="max-w-full truncate sm:max-w-md">
+                  <span className="hidden text-[var(--border-strong)] sm:inline">·</span>
+                  <span className="font-mono text-[11px] tabular-nums text-[var(--fg-secondary)]">
+                    {s.type === 'webhook' ? (
                       <PrivacyValue
                         value={getWebhookUrl(s)}
                         hidden={privacyHidden}
                         label="URL rahasia webhook"
                       />
-                    </span>
-                  ) : (
-                    <span>Tiap {s.pollIntervalSec}d</span>
-                  )}
-                  <span title={formatTime(s.lastPolledAt)}>
-                    {s.type === 'webhook' ? 'Push terakhir: ' : 'Cek: '}
-                    {formatRelativeTime(s.lastPolledAt)}
+                    ) : (
+                      <span title={formatTime(s.lastPolledAt)}>
+                        {s.pollIntervalSec}d · Cek {formatRelativeTime(s.lastPolledAt)}
+                      </span>
+                    )}
                   </span>
                 </div>
                 {s.lastError && (
-                  <p className="break-words text-xs leading-relaxed text-[var(--signal-err)]">
+                  <p className="mt-1 break-words pl-4 text-xs leading-relaxed text-[var(--signal-err)]">
                     {s.lastError}
                   </p>
                 )}
               </div>
 
-              <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+              <div className="flex shrink-0 flex-wrap items-center gap-1">
                 {s.type === 'webhook' ? (
                   <>
                     <button
                       type="button"
                       onClick={() => void handleCopyWebhook(s)}
-                      className="btn-secondary !min-h-8 whitespace-nowrap !px-2.5 !text-xs"
+                      className="btn-secondary !min-h-7 whitespace-nowrap !px-2 !text-xs"
                     >
                       {copiedId === s.id ? (
-                        <Check className="h-3.5 w-3.5 text-[var(--signal-live)]" />
+                        <Check className="h-3 w-3 text-[var(--signal-live)]" />
                       ) : (
-                        <Copy className="h-3.5 w-3.5" />
+                        <Copy className="h-3 w-3" />
                       )}
                       {copiedId === s.id ? 'Disalin' : 'Salin URL'}
                     </button>
@@ -539,9 +579,9 @@ export function SourcesTab({
                       type="button"
                       disabled={busyId === s.id}
                       onClick={() => void handleTestWebhook(s)}
-                      className="btn-secondary !min-h-8 whitespace-nowrap !px-2.5 !text-xs"
+                      className="btn-secondary !min-h-7 whitespace-nowrap !px-2 !text-xs"
                     >
-                      <Send className="h-3.5 w-3.5" />
+                      <Send className="h-3 w-3" />
                       Tes Push
                     </button>
                   </>
@@ -551,29 +591,29 @@ export function SourcesTab({
                       type="button"
                       disabled={busyId === s.id}
                       onClick={() => void handleTest(s)}
-                      className="btn-secondary !min-h-8 whitespace-nowrap !px-2.5 !text-xs"
+                      className="btn-secondary !min-h-7 whitespace-nowrap !px-2 !text-xs"
                     >
-                      <Eye className="h-3.5 w-3.5" />
+                      <Eye className="h-3 w-3" />
                       Pratinjau
                     </button>
                     <button
                       type="button"
                       disabled={busyId === s.id}
                       onClick={() => void handleSync(s, false)}
-                      className="btn-secondary !min-h-8 whitespace-nowrap !px-2.5 !text-xs"
+                      className="btn-secondary !min-h-7 whitespace-nowrap !px-2 !text-xs"
                     >
-                      <RefreshCw className={`h-3.5 w-3.5 ${busyId === s.id ? 'spin-refresh' : ''}`} />
-                      {busyId === s.id ? 'Menyinkron...' : 'Sync'}
+                      <RefreshCw className={`h-3 w-3 ${busyId === s.id ? 'spin-refresh' : ''}`} />
+                      {busyId === s.id ? 'Sync...' : 'Sync'}
                     </button>
                     <button
                       type="button"
                       disabled={busyId === s.id}
                       onClick={() => void handleSync(s, true)}
-                      className="btn-secondary !min-h-8 whitespace-nowrap !px-2.5 !text-xs"
+                      className="btn-secondary !min-h-7 whitespace-nowrap !px-2 !text-xs"
                       title="Kirim paksa 1 postingan terbaru ke semua route aktif"
                     >
-                      <Send className="h-3.5 w-3.5" />
-                      Kirim Terbaru
+                      <Send className="h-3 w-3" />
+                      Kirim
                     </button>
                   </>
                 )}
@@ -581,8 +621,9 @@ export function SourcesTab({
                   type="button"
                   disabled={busyId === s.id}
                   onClick={() => void handleToggle(s)}
-                  className="btn-ghost !min-h-8 !px-2"
+                  className="btn-ghost !min-h-7 !px-1.5"
                   aria-label={s.enabled ? 'Jeda sumber' : 'Aktifkan sumber'}
+                  title={s.enabled ? 'Jeda sumber' : 'Aktifkan sumber'}
                 >
                   {s.enabled ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
                 </button>
@@ -590,8 +631,9 @@ export function SourcesTab({
                   type="button"
                   disabled={busyId === s.id}
                   onClick={() => void handleDelete(s)}
-                  className="btn-danger !min-h-8 !px-2"
+                  className="btn-danger !min-h-7 !px-1.5"
                   aria-label={`Hapus ${s.name}`}
+                  title={`Hapus ${s.name}`}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>

@@ -222,8 +222,9 @@ export function createApiRouter(deps: {
   }
 
   function getWaAccountId(req: Request): string {
-    const raw = String(req.params.accountId ?? req.query.accountId ?? req.body?.accountId ?? 'primary').trim();
-    return raw || 'primary';
+    const raw = String(req.params.accountId ?? req.query.accountId ?? req.body?.accountId ?? '').trim();
+    if (raw) return raw;
+    return repo.getPrimaryWaAccountId(getWorkspaceId(req));
   }
 
   async function getWhatsAppStatus(accountId = 'primary') {
@@ -272,9 +273,17 @@ export function createApiRouter(deps: {
     }
   });
 
-  router.delete('/workspaces/:id', (req, res) => {
+  router.delete('/workspaces/:id', async (req, res) => {
     try {
-      const ok = repo.deleteWorkspace(req.params.id);
+      const wsId = req.params.id;
+      if (wsId === 'default') {
+        return res.status(400).json({ error: 'Default Workspace tidak dapat dihapus' });
+      }
+      const wsAccounts = repo.listWaAccounts(wsId);
+      for (const acc of wsAccounts) {
+        await localBaileys.disconnect(dataDir, true, acc.id).catch(() => {});
+      }
+      const ok = repo.deleteWorkspace(wsId);
       if (!ok) return res.status(404).json({ error: 'Workspace tidak ditemukan' });
       res.json({ deleted: true });
     } catch (err) {
@@ -282,9 +291,10 @@ export function createApiRouter(deps: {
     }
   });
 
-  // Multi-Account WhatsApp Pool CRUD & Session Controls
-  router.get('/wa-accounts', async (_req, res) => {
-    const rows = repo.listWaAccounts();
+  // Multi-Account WhatsApp Pool CRUD & Session Controls (isolated per workspace)
+  router.get('/wa-accounts', async (req, res) => {
+    const wsId = getWorkspaceId(req);
+    const rows = repo.listWaAccounts(wsId);
     const accounts = await Promise.all(
       rows.map(async (acc) => {
         const st = await getWhatsAppStatus(acc.id);
@@ -301,6 +311,7 @@ export function createApiRouter(deps: {
 
   router.post('/wa-accounts', (req, res) => {
     try {
+      const wsId = getWorkspaceId(req);
       const body = z
         .object({
           label: z.string().trim().min(1).max(60),
@@ -308,7 +319,7 @@ export function createApiRouter(deps: {
           wahaSession: z.string().trim().max(60).optional(),
         })
         .parse(req.body);
-      const created = repo.createWaAccount(body);
+      const created = repo.createWaAccount({ ...body, workspaceId: wsId });
       const st = localBaileys.getStatus(created.id);
       res.status(201).json({
         account: { ...created, status: st.status, phone: st.phone, detail: st.detail },
@@ -321,8 +332,11 @@ export function createApiRouter(deps: {
   router.delete('/wa-accounts/:accountId', async (req, res) => {
     try {
       const accId = req.params.accountId;
-      if (accId === 'primary') {
-        return res.status(400).json({ error: 'Akun WhatsApp Utama tidak dapat dihapus' });
+      const existing = repo.getWaAccount(accId);
+      if (!existing) return res.status(404).json({ error: 'Akun WhatsApp tidak ditemukan' });
+      const primaryId = repo.getPrimaryWaAccountId(existing.workspaceId);
+      if (accId === 'primary' || accId === primaryId) {
+        return res.status(400).json({ error: 'Akun WhatsApp Utama pada workspace ini tidak dapat dihapus' });
       }
       await localBaileys.disconnect(dataDir, true, accId).catch(() => {});
       const ok = repo.deleteWaAccount(accId);
@@ -684,9 +698,10 @@ export function createApiRouter(deps: {
     res.json({ deleted: true });
   });
 
-  router.get('/diagnostics', async (_req, res) => {
-    const whatsapp = await getWhatsAppStatus();
-    const settings = repo.getSettings();
+  router.get('/diagnostics', async (req, res) => {
+    const wsId = getWorkspaceId(req);
+    const whatsapp = await getWhatsAppStatus(repo.getPrimaryWaAccountId(wsId));
+    const settings = repo.getSettings(wsId);
     const authToken = settings.xAuthToken.trim();
     const ct0 = settings.xCt0.trim();
     const configured = Boolean(authToken && ct0);
@@ -743,7 +758,7 @@ export function createApiRouter(deps: {
 
   router.get('/overview', async (req, res) => {
     const wsId = getWorkspaceId(req);
-    const whatsapp = await getWhatsAppStatus('primary');
+    const whatsapp = await getWhatsAppStatus(repo.getPrimaryWaAccountId(wsId));
     const settings = repo.getSettings(wsId);
     const xConfigured = Boolean(settings.xAuthToken.trim() && settings.xCt0.trim());
     const counts = repo.getOverviewCounts(wsId);
@@ -861,7 +876,7 @@ export function createApiRouter(deps: {
       const driver = z.enum(['baileys', 'waha']).parse(req.body?.driver);
       repo.updateSettings({ waDriver: driver });
       hubEvents.publish('whatsapp.updated', { driver });
-      res.json({ settings: repo.getSettings(), whatsapp: await getWhatsAppStatus() });
+      res.json({ settings: repo.getSettings(getWorkspaceId(req)), whatsapp: await getWhatsAppStatus(getWaAccountId(req)) });
     } catch (err) {
       res.status(400).json({ error: errorMessage(err) });
     }
@@ -1312,7 +1327,11 @@ export function createApiRouter(deps: {
       const body = createDestinationSchema.parse(req.body);
       const adapter = getDestinationAdapter(body.type as DestinationType);
       adapter.validateConfig(body.config);
-      const created = repo.createDestination({ ...body, workspaceId: wsId });
+      const created = repo.createDestination({
+        ...body,
+        workspaceId: wsId,
+        waAccountId: body.waAccountId || repo.getPrimaryWaAccountId(wsId),
+      });
       res.status(201).json({ destination: created });
     } catch (err) {
       res.status(400).json({ error: errorMessage(err) });

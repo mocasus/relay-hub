@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS workspaces (
 
 CREATE TABLE IF NOT EXISTS wa_accounts (
   id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL DEFAULT 'default',
   label TEXT NOT NULL,
   driver TEXT NOT NULL DEFAULT 'baileys',
   waha_session TEXT NOT NULL DEFAULT 'default',
@@ -139,6 +140,7 @@ function ensureColumn(db: DatabaseSync, table: string, column: string, definitio
 }
 
 function runV2Migrations(db: DatabaseSync): void {
+  ensureColumn(db, 'wa_accounts', 'workspace_id', "TEXT NOT NULL DEFAULT 'default'");
   ensureColumn(db, 'sources', 'workspace_id', "TEXT NOT NULL DEFAULT 'default'");
   ensureColumn(db, 'destinations', 'workspace_id', "TEXT NOT NULL DEFAULT 'default'");
   ensureColumn(db, 'destinations', 'wa_account_id', "TEXT NOT NULL DEFAULT 'primary'");
@@ -148,6 +150,7 @@ function runV2Migrations(db: DatabaseSync): void {
   ensureColumn(db, 'scheduled_posts', 'workspace_id', "TEXT NOT NULL DEFAULT 'default'");
 
   db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_wa_accounts_workspace ON wa_accounts(workspace_id);
     CREATE INDEX IF NOT EXISTS idx_sources_workspace ON sources(workspace_id);
     CREATE INDEX IF NOT EXISTS idx_destinations_workspace ON destinations(workspace_id);
     CREATE INDEX IF NOT EXISTS idx_routes_workspace ON routes(workspace_id);
@@ -187,9 +190,26 @@ function runV2Migrations(db: DatabaseSync): void {
     const driver = driverRow?.value === 'waha' ? 'waha' : 'baileys';
     const wahaSession = sessionRow?.value || 'default';
     db.prepare(
-      `INSERT INTO wa_accounts (id, label, driver, waha_session)
-       VALUES ('primary', 'WhatsApp Utama', ?, ?)`
+      `INSERT INTO wa_accounts (id, workspace_id, label, driver, waha_session)
+       VALUES ('primary', 'default', 'WhatsApp Utama', ?, ?)`
     ).run(driver, wahaSession);
+  }
+
+  // Ensure every non-default workspace has its own isolated primary WA account
+  const customWorkspaces = db
+    .prepare("SELECT id FROM workspaces WHERE id != 'default'")
+    .all() as Array<{ id: string }>;
+  for (const ws of customWorkspaces) {
+    const existingAcc = db
+      .prepare('SELECT id FROM wa_accounts WHERE workspace_id = ? LIMIT 1')
+      .get(ws.id) as { id: string } | undefined;
+    if (!existingAcc) {
+      const accId = `wa-${ws.id}`;
+      db.prepare(
+        `INSERT OR IGNORE INTO wa_accounts (id, workspace_id, label, driver, waha_session)
+         VALUES (?, ?, 'WhatsApp Utama', 'baileys', ?)`
+      ).run(accId, ws.id, accId);
+    }
   }
 }
 

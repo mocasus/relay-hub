@@ -298,6 +298,18 @@ describe('HTTP API smoke tests', () => {
     });
     const ws2List = (await ws2ListRes.json()) as { sources: Array<{ type: string }> };
     expect(ws2List.sources).toHaveLength(1);
+
+    // Ensure new workspace has its own isolated WhatsApp account (never leaks 'primary' from default workspace)
+    const ws2WaRes = await fetch(`${baseUrl}/api/wa-accounts`, {
+      headers: { 'X-Workspace-Id': ws2.id },
+    });
+    expect(ws2WaRes.status).toBe(200);
+    const ws2Wa = (await ws2WaRes.json()) as {
+      accounts: Array<{ id: string; workspaceId: string; status: string }>;
+    };
+    expect(ws2Wa.accounts).toHaveLength(1);
+    expect(ws2Wa.accounts[0].workspaceId).toBe(ws2.id);
+    expect(ws2Wa.accounts[0].id).not.toBe('primary');
     expect(ws2List.sources[0].type).toBe('github-releases');
 
     const defaultListRes = await fetch(`${baseUrl}/api/sources`);

@@ -312,6 +312,16 @@ export class RelayRepository {
          VALUES (?, ?, 'autopilot', ?)`
       )
       .run(id, name.trim(), JSON.stringify(DEFAULT_WATERMARK_CONFIG));
+
+    // Seed a fresh, isolated WhatsApp account for the new workspace so previous workspace sessions never leak
+    const primaryWaId = `wa-${id}`;
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO wa_accounts (id, workspace_id, label, driver, waha_session)
+         VALUES (?, ?, 'WhatsApp Utama', 'baileys', ?)`
+      )
+      .run(primaryWaId, id, primaryWaId);
+
     return this.getWorkspace(id)!;
   }
 
@@ -342,23 +352,56 @@ export class RelayRepository {
     this.db.prepare('DELETE FROM destinations WHERE workspace_id = ?').run(id);
     this.db.prepare('DELETE FROM scheduled_posts WHERE workspace_id = ?').run(id);
     this.db.prepare('DELETE FROM media_uploads WHERE workspace_id = ?').run(id);
+    this.db.prepare('DELETE FROM wa_accounts WHERE workspace_id = ?').run(id);
     const res = this.db.prepare('DELETE FROM workspaces WHERE id = ?').run(id);
     return Number(res.changes ?? 0) > 0;
   }
 
-  // Multi-Account WhatsApp Pool
-  listWaAccounts(): Array<{
+  // Multi-Account WhatsApp Pool (isolated per workspace)
+  getPrimaryWaAccountId(workspaceId = 'default'): string {
+    if (workspaceId === 'default') return 'primary';
+    const existing = this.db
+      .prepare(
+        "SELECT id FROM wa_accounts WHERE workspace_id = ? ORDER BY CASE WHEN id = 'primary' THEN 0 ELSE 1 END, created_at ASC LIMIT 1"
+      )
+      .get(workspaceId) as { id: string } | undefined;
+    if (existing?.id) return existing.id;
+
+    const accId = `wa-${workspaceId}`;
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO wa_accounts (id, workspace_id, label, driver, waha_session)
+         VALUES (?, ?, 'WhatsApp Utama', 'baileys', ?)`
+      )
+      .run(accId, workspaceId, accId);
+    return accId;
+  }
+
+  listWaAccounts(workspaceId?: string): Array<{
     id: string;
+    workspaceId: string;
     label: string;
     driver: WhatsAppDriver;
     wahaSession: string;
     createdAt: string;
   }> {
-    const rows = this.db
-      .prepare("SELECT * FROM wa_accounts ORDER BY CASE WHEN id = 'primary' THEN 0 ELSE 1 END, created_at ASC")
-      .all() as Record<string, unknown>[];
+    if (workspaceId) {
+      this.getPrimaryWaAccountId(workspaceId);
+    }
+    const rows = (workspaceId
+      ? this.db
+          .prepare(
+            "SELECT * FROM wa_accounts WHERE workspace_id = ? ORDER BY CASE WHEN id = 'primary' THEN 0 ELSE 1 END, created_at ASC"
+          )
+          .all(workspaceId)
+      : this.db
+          .prepare(
+            "SELECT * FROM wa_accounts ORDER BY CASE WHEN id = 'primary' THEN 0 ELSE 1 END, created_at ASC"
+          )
+          .all()) as Record<string, unknown>[];
     return rows.map((r) => ({
       id: String(r.id),
+      workspaceId: String(r.workspace_id ?? 'default'),
       label: String(r.label),
       driver: r.driver === 'waha' ? 'waha' : 'baileys',
       wahaSession: String(r.waha_session ?? 'default'),
@@ -373,6 +416,7 @@ export class RelayRepository {
     if (!row) return null;
     return {
       id: String(row.id),
+      workspaceId: String(row.workspace_id ?? 'default'),
       label: String(row.label),
       driver: (row.driver === 'waha' ? 'waha' : 'baileys') as WhatsAppDriver,
       wahaSession: String(row.waha_session ?? 'default'),
@@ -380,21 +424,34 @@ export class RelayRepository {
     };
   }
 
-  createWaAccount(input: { label: string; driver?: WhatsAppDriver; wahaSession?: string }) {
+  createWaAccount(input: {
+    workspaceId?: string;
+    label: string;
+    driver?: WhatsAppDriver;
+    wahaSession?: string;
+  }) {
     const id = `wa-${crypto.randomUUID().slice(0, 8)}`;
+    const workspaceId = input.workspaceId ?? 'default';
     const driver = input.driver === 'waha' ? 'waha' : 'baileys';
     const wahaSession = input.wahaSession?.trim() || id;
     this.db
-      .prepare('INSERT INTO wa_accounts (id, label, driver, waha_session) VALUES (?, ?, ?, ?)')
-      .run(id, input.label.trim(), driver, wahaSession);
+      .prepare(
+        'INSERT INTO wa_accounts (id, workspace_id, label, driver, waha_session) VALUES (?, ?, ?, ?, ?)'
+      )
+      .run(id, workspaceId, input.label.trim(), driver, wahaSession);
     return this.getWaAccount(id)!;
   }
 
   deleteWaAccount(id: string): boolean {
-    if (id === 'primary') throw new Error('Akun WhatsApp Utama tidak dapat dihapus');
+    const acc = this.getWaAccount(id);
+    if (!acc) return false;
+    const primaryId = this.getPrimaryWaAccountId(acc.workspaceId);
+    if (id === 'primary' || id === primaryId) {
+      throw new Error('Akun WhatsApp Utama pada workspace ini tidak dapat dihapus');
+    }
     this.db
-      .prepare("UPDATE destinations SET wa_account_id = 'primary' WHERE wa_account_id = ?")
-      .run(id);
+      .prepare('UPDATE destinations SET wa_account_id = ? WHERE wa_account_id = ?')
+      .run(primaryId, id);
     const res = this.db.prepare('DELETE FROM wa_accounts WHERE id = ?').run(id);
     return Number(res.changes ?? 0) > 0;
   }

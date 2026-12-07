@@ -231,11 +231,12 @@ export function App() {
   }, [notice]);
 
   const openQrFor = useCallback(
-    (accountId = 'primary', label?: string) => {
-      const found = waAccounts.find((a) => a.id === accountId);
+    (accountId?: string, label?: string) => {
+      const targetId = accountId || waAccounts[0]?.id || 'primary';
+      const found = waAccounts.find((a) => a.id === targetId);
       setQrTarget({
         open: true,
-        accountId,
+        accountId: targetId,
         label: label || found?.label || 'WhatsApp Utama',
       });
     },
@@ -255,7 +256,7 @@ export function App() {
         api.listDeliveries(queueFilter || undefined),
       ]);
       if (wsRes.workspaces.length > 0) setWorkspaces(wsRes.workspaces);
-      if (waRes.accounts.length > 0) setWaAccounts(waRes.accounts);
+      setWaAccounts(waRes.accounts);
       setOverview(ov);
       setOptimisticMode(null);
       setSources(src.sources);
@@ -554,7 +555,7 @@ export function App() {
 
               <button
                 type="button"
-                onClick={() => (waConnected ? setTab('settings') : openQrFor('primary'))}
+                onClick={() => (waConnected ? setTab('settings') : openQrFor())}
                 className="inline-flex min-h-8 items-center gap-2 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--fg-primary)] transition-colors hover:border-[var(--border-strong)] sm:px-3"
                 title={wa?.detail || 'Status koneksi WhatsApp'}
               >
@@ -686,7 +687,7 @@ export function App() {
                 privacyHidden={privacyHidden}
                 onTogglePrivacy={() => setPrivacyHidden((v) => !v)}
                 onRefresh={loadAll}
-                onOpenQr={() => openQrFor('primary')}
+                onOpenQr={() => openQrFor()}
                 onNavigate={(target) => setTab(target)}
                 onNotify={notify}
               />
@@ -714,12 +715,13 @@ export function App() {
 
             {tab === 'destinations' && (
               <DestinationsTab
+                key={workspaceId}
                 destinations={destinations}
                 routes={routes}
                 waAccounts={waAccounts}
                 whatsappStatus={wa ?? null}
                 privacyHidden={privacyHidden}
-                onOpenQr={(accId) => openQrFor(accId || 'primary')}
+                onOpenQr={(accId) => openQrFor(accId)}
                 onNavigateRoutes={() => setTab('routes')}
                 onReload={() => void loadAll()}
                 onNotify={notify}
@@ -764,7 +766,7 @@ export function App() {
                 onToggleAutoPrivacy={() => setAutoPrivacy((v) => !v)}
                 onChangeDensity={setDensity}
                 onChangeAccent={setAccent}
-                onOpenQr={(accId) => openQrFor(accId || 'primary')}
+                onOpenQr={(accId) => openQrFor(accId)}
                 onSaved={() => void loadAll()}
                 onNotify={notify}
               />

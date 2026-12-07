@@ -209,6 +209,7 @@ export interface WorkspaceRecord {
 
 export interface WhatsAppAccountRecord {
   id: string;
+  workspaceId: string;
   label: string;
   driver: WhatsAppDriver;
   wahaSession: string;
