@@ -146,11 +146,17 @@ export function renderOverlay(buf: CellBuffer, state: TuiState): void {
   const W = buf.width;
   const H = buf.height;
 
-  const drawCenteredBox = (boxW: number, boxH: number, title: string, rightTitle?: string) => {
-    const w = Math.min(W - 4, Math.max(36, boxW));
-    const h = Math.min(H - 4, Math.max(8, boxH));
+  const drawCenteredBox = (
+    boxW: number,
+    boxH: number,
+    title: string,
+    rightTitle?: string,
+    marginY = 2
+  ) => {
+    const w = Math.min(W - 2, Math.max(32, boxW));
+    const h = Math.min(H - marginY * 2, Math.max(8, boxH));
     const x = Math.max(1, Math.floor((W - w) / 2));
-    const y = Math.max(1, Math.floor((H - h) / 2));
+    const y = Math.max(0, Math.floor((H - h) / 2));
     buf.drawBox(x, y, w, h, {
       borderStyle: { fg: THEME.borderFocus, bg: THEME.bgSurface },
       fillStyle: { fg: THEME.fgPrimary, bg: THEME.bgSurface },
@@ -307,9 +313,10 @@ export function renderOverlay(buf: CellBuffer, state: TuiState): void {
     const qrWidth = Math.max(36, ...ov.qrLines.map((l) => l.length));
     const r = drawCenteredBox(
       Math.max(54, qrWidth + 6),
-      Math.max(12, qrHeight + 7),
+      Math.max(12, qrHeight + 5),
       `SCAN QR WHATSAPP · ${ov.accountId}`,
-      'Esc tutup'
+      'Esc tutup',
+      1
     );
     buf.writeText(
       r.x,
@@ -318,6 +325,7 @@ export function renderOverlay(buf: CellBuffer, state: TuiState): void {
       { fg: statusColor(ov.status), bg: THEME.bgSurface, bold: true },
       r.w
     );
+    const availQrRows = Math.max(0, r.h - 3);
     if (ov.qrLines.length === 0) {
       buf.writeText(
         r.x,
@@ -326,13 +334,18 @@ export function renderOverlay(buf: CellBuffer, state: TuiState): void {
         { fg: THEME.fgSecondary, bg: THEME.bgSurface },
         r.w
       );
+    } else if (ov.qrLines.length > availQrRows) {
+      buf.writeText(
+        r.x,
+        r.y + 2,
+        `Terminal terlalu pendek (${H} baris) untuk QR (${qrHeight} baris). Perbesar tinggi terminal atau jalankan "relayhub wa qr".`,
+        { fg: THEME.signalWarn, bg: THEME.bgSurface, bold: true },
+        r.w
+      );
     } else {
       const startX = r.x + Math.max(0, Math.floor((r.w - qrWidth) / 2));
       ov.qrLines.forEach((line, idx) => {
-        const py = r.y + 2 + idx;
-        if (py < r.y + r.h - 2) {
-          buf.writeText(startX, py, line, { fg: '#FAFAFA', bg: '#09090B' }, r.w);
-        }
+        buf.writeText(startX, r.y + 1 + idx, line, { fg: '#FAFAFA', bg: '#09090B' }, r.w);
       });
     }
     buf.writeText(
@@ -403,14 +416,27 @@ export function renderOverlay(buf: CellBuffer, state: TuiState): void {
   }
 
   if (ov.type === 'form') {
-    const neededH = Math.min(H - 4, ov.fields.length * 3 + 7);
-    const r = drawCenteredBox(68, neededH, ov.title, 'Tab pindah · Enter simpan · Esc');
+    const neededH = Math.min(H - 2, ov.fields.length * 3 + 7);
+    const r = drawCenteredBox(68, neededH, ov.title, 'Tab pindah · Enter simpan · Esc', 1);
     let y = r.y;
     if (ov.subtitle) {
       buf.writeText(r.x, y, truncateWidth(ov.subtitle, r.w), { fg: THEME.fgSecondary, bg: THEME.bgSurface }, r.w);
       y += 2;
     }
-    ov.fields.forEach((field, idx) => {
+
+    const availRows = Math.max(3, r.y + r.h - 2 - y);
+    const maxVisibleFields = Math.max(1, Math.floor(availRows / 3));
+    const startIdx = Math.max(
+      0,
+      Math.min(
+        ov.focusedIndex - Math.floor(maxVisibleFields / 2),
+        Math.max(0, ov.fields.length - maxVisibleFields)
+      )
+    );
+    const visibleFields = ov.fields.slice(startIdx, startIdx + maxVisibleFields);
+
+    visibleFields.forEach((field, offset) => {
+      const idx = startIdx + offset;
       if (y + 2 > r.y + r.h - 2) return;
       const focused = idx === ov.focusedIndex;
       const reqMark = field.required ? ' *' : '';
@@ -442,13 +468,40 @@ export function renderOverlay(buf: CellBuffer, state: TuiState): void {
     if (ov.error) {
       buf.writeText(r.x, r.y + r.h - 2, truncateWidth(ov.error, r.w), { fg: THEME.signalErr, bg: THEME.bgSurface }, r.w);
     }
+    const scrollHint = ov.fields.length > maxVisibleFields ? ` (${ov.focusedIndex + 1}/${ov.fields.length})` : '';
     buf.writeText(
       r.x,
       r.y + r.h - 1,
-      ov.submitting ? 'Menyimpan...' : '[Tab/↑↓] Field  [←/→] Opsi  [Enter] Simpan  [Esc] Batal',
+      ov.submitting ? 'Menyimpan...' : `[Tab/↑↓] Field${scrollHint}  [←/→] Opsi  [Enter] Simpan  [Esc] Batal`,
       { fg: THEME.fgMuted, bg: THEME.bgSurface },
       r.w
     );
+  }
+}
+
+export function handleOverlayPaste(text: string, state: TuiState, actions: TuiActions): void {
+  const ov = state.overlay;
+  if (!ov) return;
+  const flat = text.replace(/\r?\n/g, ' ').trim();
+  if (!flat) return;
+
+  if (ov.type === 'form') {
+    const field = ov.fields[ov.focusedIndex];
+    if (field && !field.options) {
+      field.value += flat;
+      actions.requestRender();
+    }
+    return;
+  }
+  if (ov.type === 'password') {
+    ov.value += flat;
+    actions.requestRender();
+    return;
+  }
+  if (ov.type === 'command') {
+    ov.query += flat;
+    ov.selectedIndex = 0;
+    actions.requestRender();
   }
 }
 

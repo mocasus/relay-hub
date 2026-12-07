@@ -4,6 +4,7 @@ import { createApp } from '../../server/index.js';
 import { localBaileys } from '../../server/adapters/destinations/whatsapp-baileys.js';
 import type { RelayMode } from '../../shared/types.js';
 import { getBoolFlag, getIntFlag, type ParsedArgs } from '../args.js';
+import { RelayHubClient } from '../client.js';
 import {
   isPidAlive,
   readRuntimeFile,
@@ -40,28 +41,54 @@ export async function runServerMode(
     typeof parsed.flags['data-dir'] === 'string' ? parsed.flags['data-dir'] : undefined
   );
   const existing = readRuntimeFile(dataDir);
-  if (existing && isPidAlive(existing.pid)) {
-    const existingUrl = new URL(existing.url);
-    if (Number(existingUrl.port) === port) {
-      ctx.io.stderr(
-        `Engine RelayHub sudah berjalan pada ${existing.url} (PID ${existing.pid}, mode ${existing.mode}). ` +
-          `Keluar dari proses tersebut dulu atau gunakan --port <lain>.\n`
-      );
-      return 1;
+  if (existing) {
+    let alive = false;
+    if (isPidAlive(existing.pid)) {
+      try {
+        const health = await new RelayHubClient({ baseUrl: existing.url }).getHealth(1000);
+        alive = Boolean(health.ok);
+      } catch {
+        alive = false;
+      }
+    }
+    if (alive) {
+      const existingUrl = new URL(existing.url);
+      if (Number(existingUrl.port) === port) {
+        ctx.io.stderr(
+          `Engine RelayHub sudah berjalan pada ${existing.url} (PID ${existing.pid}, mode ${existing.mode}). ` +
+            `Keluar dari proses tersebut dulu atau gunakan --port <lain>.\n`
+        );
+        return 1;
+      }
+    } else {
+      removeRuntimeFile(dataDir);
     }
   }
 
   const { app, db, poller, worker, scheduler } = createApp({
     dataDir,
     serveGui: opts.serveGui,
-    startLoops: true,
+    startLoops: false,
   });
 
   const server = app.listen(port);
-  await new Promise<void>((resolve, reject) => {
-    server.once('listening', () => resolve());
-    server.once('error', reject);
-  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once('listening', () => resolve());
+      server.once('error', reject);
+    });
+  } catch (err) {
+    try {
+      db.close();
+    } catch {
+      // ignore
+    }
+    throw err;
+  }
+
+  poller.start();
+  worker.start();
+  scheduler.start();
 
   const url = `http://localhost:${port}`;
   writeRuntimeFile(dataDir, {
@@ -95,6 +122,7 @@ export async function runServerMode(
       worker.stop();
       scheduler.stop();
       void localBaileys.disconnectAll(dataDir).finally(() => {
+        server.closeAllConnections?.();
         server.close(() => {
           try {
             db.close();

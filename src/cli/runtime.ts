@@ -189,6 +189,7 @@ export async function resolveRuntime(opts: RuntimeOptions = {}): Promise<Runtime
     appCtx.worker.stop();
     appCtx.scheduler.stop();
     await localBaileys.disconnectAll(dataDir).catch(() => {});
+    server.closeAllConnections?.();
     await new Promise<void>((resolve) => server.close(() => resolve()));
     try {
       appCtx.db.close();

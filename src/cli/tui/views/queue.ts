@@ -36,7 +36,7 @@ function getFilteredDeliveries(state: TuiState) {
 
 export const queueView: ViewDefinition = {
   title: 'QUEUE & KURASI',
-  footerHints: '[/] Filter Status  [a/A] Approve  [e] Edit $EDITOR  [r/R] Retry  [s] Kirim Skrg',
+  footerHints: '[[ / ]] Filter Status  [a/A] Approve  [e] Edit $EDITOR  [r/R] Retry  [s] Kirim Skrg',
 
   getItemCount: (state) => getFilteredDeliveries(state).length,
 
@@ -206,6 +206,10 @@ export const queueView: ViewDefinition = {
     if (!d) return false;
 
     if (key.name === 'a') {
+      if (d.status !== 'DRAFT') {
+        actions.notify('Hanya item berstatus DRAFT yang bisa disetujui.', 'warn');
+        return true;
+      }
       await actions.client.approveDelivery(d.id);
       actions.notify(`Delivery ${d.id.slice(0, 8)} disetujui.`, 'live');
       await actions.refreshAll(true);
@@ -213,6 +217,10 @@ export const queueView: ViewDefinition = {
     }
 
     if (key.name === 'e') {
+      if (d.status !== 'DRAFT') {
+        actions.notify('Hanya item berstatus DRAFT yang bisa diedit caption-nya.', 'warn');
+        return true;
+      }
       const edited = await actions.editInExternalEditor(d.renderedText ?? d.item?.text ?? '', '.txt');
       if (edited.error) {
         actions.notify(edited.error, 'err');

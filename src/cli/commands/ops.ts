@@ -13,6 +13,10 @@ import {
 } from '../format.js';
 import type { CommandContext } from './index.js';
 
+function findByPrefix<T extends { id: string }>(list: T[], rawId: string): T | undefined {
+  return list.find((item) => item.id === rawId || item.id.startsWith(rawId));
+}
+
 export async function runWaCommand(parsed: ParsedArgs, ctx: CommandContext): Promise<number> {
   const action = parsed.positionals[1] ?? 'status';
   const accountId = getStringFlag(parsed.flags, 'account') ?? 'primary';
@@ -237,7 +241,13 @@ export async function runQueueCommand(parsed: ParsedArgs, ctx: CommandContext): 
         ctx.io.stderr('Gunakan: relayhub queue approve <deliveryId> [--text "caption baru"]\n');
         return 2;
       }
-      const res = await rt.client.approveDelivery(id, getStringFlag(parsed.flags, 'text'));
+      const { deliveries } = await rt.client.listDeliveries(undefined, 200);
+      const target = findByPrefix(deliveries, id);
+      if (!target) {
+        ctx.io.stderr(`Delivery tidak ditemukan: ${id}\n`);
+        return 1;
+      }
+      const res = await rt.client.approveDelivery(target.id, getStringFlag(parsed.flags, 'text'));
       if (ctx.json) ctx.printJson(res);
       else ctx.io.stdout(`Draft ${res.delivery.id} disetujui -> ${res.delivery.status}\n`);
       return 0;
@@ -256,7 +266,13 @@ export async function runQueueCommand(parsed: ParsedArgs, ctx: CommandContext): 
         ctx.io.stderr('Gunakan: relayhub queue retry <deliveryId>\n');
         return 2;
       }
-      const res = await rt.client.retryDelivery(id);
+      const { deliveries } = await rt.client.listDeliveries(undefined, 200);
+      const target = findByPrefix(deliveries, id);
+      if (!target) {
+        ctx.io.stderr(`Delivery tidak ditemukan: ${id}\n`);
+        return 1;
+      }
+      const res = await rt.client.retryDelivery(target.id);
       if (ctx.json) ctx.printJson(res);
       else ctx.io.stdout(`Delivery ${res.delivery.id} dijadwalkan ulang -> ${res.delivery.status}\n`);
       return 0;
@@ -275,7 +291,13 @@ export async function runQueueCommand(parsed: ParsedArgs, ctx: CommandContext): 
         ctx.io.stderr('Gunakan: relayhub queue send-now <deliveryId>\n');
         return 2;
       }
-      const res = await rt.client.sendDeliveryNow(id);
+      const { deliveries } = await rt.client.listDeliveries(undefined, 200);
+      const target = findByPrefix(deliveries, id);
+      if (!target) {
+        ctx.io.stderr(`Delivery tidak ditemukan: ${id}\n`);
+        return 1;
+      }
+      const res = await rt.client.sendDeliveryNow(target.id);
       if (ctx.json) ctx.printJson(res);
       else ctx.io.stdout(`Delivery ${res.delivery.id} dipercepat kirim sekarang.\n`);
       return 0;
@@ -379,7 +401,22 @@ export async function runBroadcastsCommand(parsed: ParsedArgs, ctx: CommandConte
         ctx.io.stderr('Gunakan: relayhub broadcasts run <id>\n');
         return 2;
       }
-      const res = await rt.client.runBroadcastNow(id);
+      const { broadcasts } = await rt.client.listBroadcasts();
+      const target = findByPrefix(broadcasts, id);
+      if (!target) {
+        ctx.io.stderr(`Broadcast tidak ditemukan: ${id}\n`);
+        return 1;
+      }
+      if (rt.mode === 'embedded') {
+        const { destinations } = await rt.client.listDestinations();
+        const destTargets = destinations.filter((d) => target.destinationIds.includes(d.id));
+        for (const d of destTargets) {
+          if (d.type === 'whatsapp-channel' || d.type === 'whatsapp-group') {
+            await rt.waitForWhatsAppConnected(d.waAccountId || 'primary');
+          }
+        }
+      }
+      const res = await rt.client.runBroadcastNow(target.id);
       if (ctx.json) ctx.printJson(res);
       else ctx.io.stdout(`Broadcast dijalankan: ${res.sentCount} terkirim, ${res.errors.length} error.\n`);
       return 0;
@@ -409,9 +446,15 @@ export async function runBroadcastsCommand(parsed: ParsedArgs, ctx: CommandConte
         ctx.io.stderr('Gunakan: relayhub broadcasts rm <id>\n');
         return 2;
       }
-      const res = await rt.client.deleteBroadcast(id);
+      const { broadcasts } = await rt.client.listBroadcasts();
+      const target = findByPrefix(broadcasts, id);
+      if (!target) {
+        ctx.io.stderr(`Broadcast tidak ditemukan: ${id}\n`);
+        return 1;
+      }
+      const res = await rt.client.deleteBroadcast(target.id);
       if (ctx.json) ctx.printJson(res);
-      else ctx.io.stdout(`Broadcast ${id} dihapus.\n`);
+      else ctx.io.stdout(`Broadcast ${target.id} dihapus.\n`);
       return 0;
     }
 

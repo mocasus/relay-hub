@@ -10,7 +10,7 @@ import { AnsiRenderer } from './core/renderer.js';
 import { TerminalSession } from './core/terminal.js';
 import { THEME } from './core/theme.js';
 import { maskSensitive, statusColor, truncateWidth } from './core/widgets.js';
-import { handleOverlayKey, renderOverlay } from './overlays.js';
+import { handleOverlayKey, handleOverlayPaste, renderOverlay } from './overlays.js';
 import {
   createInitialState,
   TUI_TABS,
@@ -65,14 +65,25 @@ function summarizeHubEvent(evt: HubEvent, privacy: boolean): LiveEventEntry {
   };
 }
 
+const COMPACT_TAB_LABELS: Record<TuiTabKey, string> = {
+  overview: 'Ov',
+  compose: 'Cmp',
+  sources: 'Src',
+  destinations: 'Dst',
+  routes: 'Rte',
+  queue: 'Que',
+  analytics: 'Anl',
+  settings: 'Set',
+};
+
 export function renderShellFrame(
   state: TuiState,
   width: number,
   height: number,
   views: Record<TuiTabKey, ViewDefinition>
 ): { buffer: CellBuffer; hitRegions: HitRegion[] } {
-  const W = Math.max(48, width);
-  const H = Math.max(16, height);
+  const W = Math.max(20, Math.floor(width));
+  const H = Math.max(10, Math.floor(height));
   const buf = new CellBuffer(W, H, { fg: THEME.fgPrimary, bg: THEME.bgCanvas });
   const hitRegions: HitRegion[] = [];
 
@@ -120,25 +131,27 @@ export function renderShellFrame(
     px += buf.writeText(px, 0, `  [${rtTag}]`, { fg: THEME.fgMuted, bg: THEME.bgSurface });
   }
 
-  // Row 1: Horizontal Tab Strip (clickable)
+  // Row 1: Horizontal Tab Strip (clickable; compact labels when narrow so all 8 fit in 80 cols)
   buf.fillRect(0, 1, W, 1, { bg: THEME.bgCanvas });
   let tx = 1;
   const draftCount = state.overview?.counts.drafts ?? 0;
+  const compactTabs = W < 104;
   for (const tab of TUI_TABS) {
-    const extra = tab.key === 'queue' && draftCount > 0 ? `(${draftCount})` : '';
-    const label = ` ${tab.num} ${tab.label}${extra} `;
+    const extra = !compactTabs && tab.key === 'queue' && draftCount > 0 ? `(${draftCount})` : '';
+    const tabName = compactTabs ? COMPACT_TAB_LABELS[tab.key] : tab.label;
+    const label = compactTabs ? ` ${tab.num} ${tabName} ` : ` ${tab.num} ${tabName}${extra} `;
     const active = state.activeTab === tab.key;
     const style = active
       ? { fg: THEME.fgPrimary, bg: THEME.bgElevated, bold: true }
       : { fg: THEME.fgSecondary, bg: THEME.bgCanvas };
-    if (tx + label.length < W) {
+    if (tx + label.length <= W) {
       buf.writeText(tx, 1, label, style, label.length);
       hitRegions.push({
         rect: { x: tx, y: 1, w: label.length, h: 1 },
         kind: 'tab',
         tab: tab.key,
       });
-      tx += label.length + 1;
+      tx += label.length + (compactTabs ? 1 : 1);
     }
   }
 
@@ -326,6 +339,7 @@ export async function launchTui(
   let renderScheduled = false;
   let qrPollTimer: NodeJS.Timeout | null = null;
   let toastTimer: NodeJS.Timeout | null = null;
+  let refreshDebounce: NodeJS.Timeout | null = null;
   let sseSub: { close: () => void } | null = null;
   let resolveDone: (() => void) | null = null;
   let exiting = false;
@@ -359,13 +373,28 @@ export async function launchTui(
     exiting = true;
     stopQrPolling();
     if (toastTimer) clearTimeout(toastTimer);
+    if (refreshDebounce) clearTimeout(refreshDebounce);
     sseSub?.close();
     session.stdin.off('data', onData);
     session.stdout.off('resize', onResize);
     process.off('SIGINT', quit);
     process.off('SIGTERM', quit);
+    process.off('uncaughtException', onFatalError);
+    process.off('unhandledRejection', onUnhandledRejection);
     session.exit();
     resolveDone?.();
+  };
+
+  const onFatalError = (err: unknown) => {
+    session.exit();
+    const msg = err instanceof Error ? err.stack || err.message : String(err);
+    process.stderr.write(`\nRelayHub TUI fatal error: ${msg}\n`);
+    quit();
+  };
+
+  const onUnhandledRejection = (reason: unknown) => {
+    const msg = reason instanceof Error ? reason.message : String(reason);
+    notify(`Error: ${msg}`, 'err');
   };
 
   const notify = (text: string, level: 'live' | 'warn' | 'err' = 'live') => {
@@ -555,6 +584,17 @@ export async function launchTui(
   };
 
   const handleInputEvent = async (evt: InputEvent) => {
+    if (evt.type === 'paste') {
+      if (state.overlay) {
+        handleOverlayPaste(evt.text, state, actions);
+      } else if (state.filterActive) {
+        state.filterQuery += evt.text.replace(/[\r\n]+/g, ' ');
+        state.selectedIndex[state.activeTab] = 0;
+        requestRender();
+      }
+      return;
+    }
+
     if (evt.type === 'mouse') {
       if (state.overlay) return;
       if (evt.action === 'wheelUp' || evt.action === 'wheelDown') {
@@ -779,7 +819,12 @@ export async function launchTui(
     void (async () => {
       for (const evt of events) {
         if (exiting) break;
-        await handleInputEvent(evt);
+        try {
+          await handleInputEvent(evt);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          notify(msg, 'err');
+        }
       }
     })();
   };
@@ -794,6 +839,8 @@ export async function launchTui(
   session.stdout.on('resize', onResize);
   process.once('SIGINT', quit);
   process.once('SIGTERM', quit);
+  process.on('uncaughtException', onFatalError);
+  process.on('unhandledRejection', onUnhandledRejection);
 
   if (runtime.authRequired) {
     state.overlay = { type: 'password', value: '', error: null, submitting: false };
@@ -804,7 +851,6 @@ export async function launchTui(
   }
 
   // Subscribe live SSE stream
-  let refreshDebounce: NodeJS.Timeout | null = null;
   sseSub = runtime.client.subscribeEvents(
     (evt) => {
       state.liveEvents.push(summarizeHubEvent(evt, state.privacyMode));

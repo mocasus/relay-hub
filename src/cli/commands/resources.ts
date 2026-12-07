@@ -87,6 +87,10 @@ function buildDestinationConfig(
   }
 }
 
+function findByPrefix<T extends { id: string }>(list: T[], rawId: string): T | undefined {
+  return list.find((item) => item.id === rawId || item.id.startsWith(rawId));
+}
+
 export async function runSourcesCommand(parsed: ParsedArgs, ctx: CommandContext): Promise<number> {
   const action = parsed.positionals[1] ?? 'list';
   const rt = await ctx.openRuntime({ startLoops: false });
@@ -168,7 +172,13 @@ export async function runSourcesCommand(parsed: ParsedArgs, ctx: CommandContext)
         ctx.io.stderr('Gunakan: relayhub sources sync <sourceId> [--force]\n');
         return 2;
       }
-      const res = await rt.client.syncSource(id, getBoolFlag(parsed.flags, 'force'));
+      const { sources } = await rt.client.listSources();
+      const target = findByPrefix(sources, id);
+      if (!target) {
+        ctx.io.stderr(`Source tidak ditemukan: ${id}\n`);
+        return 1;
+      }
+      const res = await rt.client.syncSource(target.id, getBoolFlag(parsed.flags, 'force'));
       if (ctx.json) ctx.printJson(res);
       else {
         const r = res.result;
@@ -185,7 +195,13 @@ export async function runSourcesCommand(parsed: ParsedArgs, ctx: CommandContext)
         ctx.io.stderr('Gunakan: relayhub sources preview <sourceId>\n');
         return 2;
       }
-      const res = await rt.client.testSource(id);
+      const { sources } = await rt.client.listSources();
+      const target = findByPrefix(sources, id);
+      if (!target) {
+        ctx.io.stderr(`Source tidak ditemukan: ${id}\n`);
+        return 1;
+      }
+      const res = await rt.client.testSource(target.id);
       if (ctx.json) ctx.printJson(res);
       else {
         const rows = res.posts.map((p, idx) => [
@@ -223,9 +239,15 @@ export async function runSourcesCommand(parsed: ParsedArgs, ctx: CommandContext)
         ctx.io.stderr('Gunakan: relayhub sources rm <sourceId>\n');
         return 2;
       }
-      const res = await rt.client.deleteSource(id);
+      const { sources } = await rt.client.listSources();
+      const target = findByPrefix(sources, id);
+      if (!target) {
+        ctx.io.stderr(`Source tidak ditemukan: ${id}\n`);
+        return 1;
+      }
+      const res = await rt.client.deleteSource(target.id);
       if (ctx.json) ctx.printJson(res);
-      else ctx.io.stdout(`Source ${id} dihapus.\n`);
+      else ctx.io.stdout(`Source ${target.id} dihapus.\n`);
       return 0;
     }
 
@@ -333,9 +355,15 @@ export async function runDestCommand(parsed: ParsedArgs, ctx: CommandContext): P
         ctx.io.stderr('Gunakan: relayhub dest rm <destId>\n');
         return 2;
       }
-      const res = await rt.client.deleteDestination(id);
+      const { destinations } = await rt.client.listDestinations();
+      const target = findByPrefix(destinations, id);
+      if (!target) {
+        ctx.io.stderr(`Destination tidak ditemukan: ${id}\n`);
+        return 1;
+      }
+      const res = await rt.client.deleteDestination(target.id);
       if (ctx.json) ctx.printJson(res);
-      else ctx.io.stdout(`Destination ${id} dihapus.\n`);
+      else ctx.io.stdout(`Destination ${target.id} dihapus.\n`);
       return 0;
     }
 
@@ -429,10 +457,16 @@ export async function runRoutesCommand(parsed: ParsedArgs, ctx: CommandContext):
         ctx.io.stderr('Gunakan: relayhub routes edit <routeId> [--template "..."] [--filters-json \'{"mediaOnly":true}\']\n');
         return 2;
       }
+      const { routes } = await rt.client.listRoutes();
+      const target = findByPrefix(routes, id);
+      if (!target) {
+        ctx.io.stderr(`Route tidak ditemukan: ${id}\n`);
+        return 1;
+      }
       const template = getStringFlag(parsed.flags, 'template');
       const filtersRaw = getStringFlag(parsed.flags, 'filters-json');
       const filters = filtersRaw ? (JSON.parse(filtersRaw) as Partial<RouteFilters>) : undefined;
-      const res = await rt.client.updateRoute(id, { template, filters });
+      const res = await rt.client.updateRoute(target.id, { template, filters });
       if (ctx.json) ctx.printJson(res);
       else ctx.io.stdout(`Route ${res.route.id} diperbarui.\n`);
       return 0;
@@ -462,9 +496,15 @@ export async function runRoutesCommand(parsed: ParsedArgs, ctx: CommandContext):
         ctx.io.stderr('Gunakan: relayhub routes rm <routeId>\n');
         return 2;
       }
-      const res = await rt.client.deleteRoute(id);
+      const { routes } = await rt.client.listRoutes();
+      const target = findByPrefix(routes, id);
+      if (!target) {
+        ctx.io.stderr(`Route tidak ditemukan: ${id}\n`);
+        return 1;
+      }
+      const res = await rt.client.deleteRoute(target.id);
       if (ctx.json) ctx.printJson(res);
-      else ctx.io.stdout(`Route ${id} dihapus.\n`);
+      else ctx.io.stdout(`Route ${target.id} dihapus.\n`);
       return 0;
     }
 

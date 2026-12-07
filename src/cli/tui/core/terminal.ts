@@ -40,14 +40,14 @@ export class TerminalSession {
       this.stdin.setRawMode(true);
     }
     this.stdin.resume();
-    // Enter alternate screen, hide cursor, enable SGR mouse tracking (click + wheel)
-    this.stdout.write('\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1006h\x1b[2J\x1b[H');
+    // Enter alternate screen, hide cursor, enable SGR mouse tracking & bracketed paste
+    this.stdout.write('\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1006h\x1b[?2004h\x1b[2J\x1b[H');
   }
 
   suspend(): void {
     if (!this.active || this.suspended) return;
     this.suspended = true;
-    this.stdout.write('\x1b[?1006l\x1b[?1000l\x1b[?25h\x1b[?1049l');
+    this.stdout.write('\x1b[?2004l\x1b[?1006l\x1b[?1000l\x1b[?25h\x1b[?1049l');
     if (this.stdin.isTTY && typeof this.stdin.setRawMode === 'function') {
       this.stdin.setRawMode(false);
     }
@@ -61,7 +61,7 @@ export class TerminalSession {
       this.stdin.setRawMode(true);
     }
     this.stdin.resume();
-    this.stdout.write('\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1006h\x1b[2J\x1b[H');
+    this.stdout.write('\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1006h\x1b[?2004h\x1b[2J\x1b[H');
   }
 
   exit(): void {
@@ -69,7 +69,7 @@ export class TerminalSession {
     this.active = false;
     this.suspended = false;
     try {
-      this.stdout.write('\x1b[?1006l\x1b[?1000l\x1b[?25h\x1b[0m\x1b[?1049l');
+      this.stdout.write('\x1b[?2004l\x1b[?1006l\x1b[?1000l\x1b[?25h\x1b[0m\x1b[?1049l');
     } catch {
       // ignore write error on dying stream
     }

@@ -14,9 +14,28 @@ export interface Cell extends CellStyle {
 
 const ANSI_ESCAPE_RE = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07|\x1b[@-Z\\-_]/g;
 
+export function isZeroWidthCodePoint(cp: number): boolean {
+  return (
+    cp < 0x20 ||
+    (cp >= 0x7f && cp < 0xa0) ||
+    cp === 0x200d ||
+    cp === 0x200c ||
+    cp === 0x200b ||
+    cp === 0xfeff ||
+    (cp >= 0x0300 && cp <= 0x036f) ||
+    (cp >= 0x1ab0 && cp <= 0x1aff) ||
+    (cp >= 0x1dc0 && cp <= 0x1dff) ||
+    (cp >= 0x20d0 && cp <= 0x20ff) ||
+    (cp >= 0xfe00 && cp <= 0xfe0f) ||
+    (cp >= 0xfe20 && cp <= 0xfe2f) ||
+    (cp >= 0x1f3fb && cp <= 0x1f3ff)
+  );
+}
+
 export function isWideCodePoint(cp: number): boolean {
   return (
     (cp >= 0x1100 && cp <= 0x115f) ||
+    (cp >= 0x2600 && cp <= 0x27bf) ||
     (cp >= 0x2e80 && cp <= 0x303e) ||
     (cp >= 0x3040 && cp <= 0x33ff) ||
     (cp >= 0x3400 && cp <= 0x4dbf) ||
@@ -33,7 +52,7 @@ export function isWideCodePoint(cp: number): boolean {
 
 export function charDisplayWidth(ch: string): number {
   const cp = ch.codePointAt(0);
-  if (cp === undefined || cp < 0x20 || (cp >= 0x7f && cp < 0xa0)) return 0;
+  if (cp === undefined || isZeroWidthCodePoint(cp)) return 0;
   return isWideCodePoint(cp) ? 2 : 1;
 }
 
@@ -86,11 +105,19 @@ export class CellBuffer {
   setCell(x: number, y: number, char: string, style?: CellStyle, wideContinuation = false): void {
     if (x < 0 || y < 0 || x >= this.width || y >= this.height) return;
     const idx = y * this.width + x;
-    const prevBg = this.cells[idx].bg;
+    const prev = this.cells[idx];
+    // If overwriting the right half of a wide character, clear its left partner
+    if (!wideContinuation && prev.wideContinuation && x > 0) {
+      this.cells[idx - 1] = { ...this.cells[idx - 1], char: ' ', wideContinuation: false };
+    }
+    // If overwriting the left half of a wide character, clear its right continuation partner
+    if (!wideContinuation && x + 1 < this.width && this.cells[idx + 1].wideContinuation) {
+      this.cells[idx + 1] = { ...this.cells[idx + 1], char: ' ', wideContinuation: false };
+    }
     this.cells[idx] = {
       char,
       fg: style?.fg,
-      bg: style?.bg ?? prevBg,
+      bg: style?.bg ?? prev.bg,
       bold: style?.bold,
       dim: style?.dim,
       inverse: style?.inverse,

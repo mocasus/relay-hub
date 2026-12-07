@@ -1257,7 +1257,18 @@ export function createApiRouter(deps: {
         .object({
           post: z.object({
             externalId: z.string().min(1),
-            sourceType: z.enum(['x', 'rss', 'youtube', 'webhook', 'telegram-public', 'bluesky']),
+            sourceType: z.enum([
+              'x',
+              'rss',
+              'youtube',
+              'webhook',
+              'telegram-public',
+              'bluesky',
+              'instagram',
+              'tiktok',
+              'threads',
+              'github-releases',
+            ]),
             authorHandle: z.string(),
             authorName: z.string(),
             text: z.string(),

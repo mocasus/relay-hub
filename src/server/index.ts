@@ -94,6 +94,7 @@ if (isEntryPoint) {
     worker.stop();
     scheduler.stop();
     void localBaileys.disconnectAll(envConfig.dataDir);
+    server.closeAllConnections?.();
     server.close(() => {
       db.close();
       process.exit(0);

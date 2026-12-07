@@ -423,6 +423,9 @@ export const settingsView: ViewDefinition = {
             currentPassword: vals.current || undefined,
             password: vals.next,
           });
+          if (state.runtimeMode === 'attached') {
+            actions.client.setToken(res.enabled ? vals.next.trim() : '');
+          }
           actions.notify(res.enabled ? 'Dashboard Password aktif.' : 'Dashboard Password dinonaktifkan.', 'live');
           await actions.refreshAll(true);
         },

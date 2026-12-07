@@ -14,7 +14,12 @@ export interface MouseEvent {
   release: boolean;
 }
 
-export type InputEvent = KeyEvent | MouseEvent;
+export interface PasteEvent {
+  type: 'paste';
+  text: string;
+}
+
+export type InputEvent = KeyEvent | MouseEvent | PasteEvent;
 
 const SGR_MOUSE_RE = /^\x1b\[<(\d+);(\d+);(\d+)([Mm])/;
 
@@ -25,6 +30,18 @@ export function parseInputChunk(chunk: Buffer | string): InputEvent[] {
 
   while (i < input.length) {
     const rest = input.slice(i);
+
+    // Bracketed paste sequence: ESC [ 200 ~ ... ESC [ 201 ~
+    if (rest.startsWith('\x1b[200~')) {
+      const endIdx = rest.indexOf('\x1b[201~', 6);
+      if (endIdx >= 0) {
+        events.push({ type: 'paste', text: rest.slice(6, endIdx) });
+        i += endIdx + 6;
+        continue;
+      }
+      events.push({ type: 'paste', text: rest.slice(6) });
+      break;
+    }
 
     // SGR mouse sequence: ESC [ < btn ; col ; row M|m
     if (rest.startsWith('\x1b[<')) {
