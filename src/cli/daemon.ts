@@ -168,6 +168,7 @@ export async function startDaemon(opts?: {
     String(port),
     '--data-dir',
     dataDir,
+    '--no-copy',
     ...(serveGui ? [] : ['--no-gui']),
   ];
 

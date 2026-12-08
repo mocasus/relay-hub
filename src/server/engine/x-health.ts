@@ -12,7 +12,9 @@ const X_WEB_BEARER =
 
 const SETTING_PROFILE_KEY = 'xAccountProfile';
 const SETTING_HEALTH_META_KEY = 'xHealthMeta';
+const SETTING_HEALTH_SAMPLES_KEY = 'xHealthSamples';
 const DAY_MS = 24 * 60 * 60 * 1000;
+const MAX_STORED_SAMPLES = 1000;
 
 interface StoredHealthMeta {
   status: XCookieHealthStatus;
@@ -22,22 +24,43 @@ interface StoredHealthMeta {
   lastError: string | null;
 }
 
-interface PollSample {
-  at: number;
-  ok: boolean;
-}
+type CompactPollSample = [number, 0 | 1];
 
-const pollSamples: PollSample[] = [];
-
-function pruneSamples(now = Date.now()): void {
-  const cutoff = now - DAY_MS;
-  while (pollSamples.length > 0 && pollSamples[0].at < cutoff) {
-    pollSamples.shift();
+function readStoredSamples(repo: RelayRepository, now = Date.now()): CompactPollSample[] {
+  const raw = repo.getSettingRaw(SETTING_HEALTH_SAMPLES_KEY);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    const cutoff = now - DAY_MS;
+    const valid: CompactPollSample[] = [];
+    for (const entry of parsed) {
+      if (
+        Array.isArray(entry) &&
+        typeof entry[0] === 'number' &&
+        entry[0] >= cutoff &&
+        (entry[1] === 0 || entry[1] === 1)
+      ) {
+        valid.push([entry[0], entry[1]]);
+      }
+    }
+    return valid.slice(-MAX_STORED_SAMPLES);
+  } catch {
+    return [];
   }
 }
 
-export function resetXHealthSamples(): void {
-  pollSamples.length = 0;
+function appendSample(repo: RelayRepository, ok: boolean, now = Date.now()): void {
+  const samples = readStoredSamples(repo, now);
+  samples.push([now, ok ? 1 : 0]);
+  const trimmed = samples.slice(-MAX_STORED_SAMPLES);
+  repo.setSettingRaw(SETTING_HEALTH_SAMPLES_KEY, JSON.stringify(trimmed));
+}
+
+export function resetXHealthSamples(repo?: RelayRepository): void {
+  if (repo) {
+    repo.setSettingRaw(SETTING_HEALTH_SAMPLES_KEY, null);
+  }
 }
 
 export function classifyXErrorStatus(message: string): XCookieHealthStatus {
@@ -126,14 +149,13 @@ export function saveXAccountProfile(repo: RelayRepository, profile: XAccountProf
 export function clearXAccountState(repo: RelayRepository): void {
   repo.setSettingRaw(SETTING_PROFILE_KEY, null);
   repo.setSettingRaw(SETTING_HEALTH_META_KEY, null);
+  repo.setSettingRaw(SETTING_HEALTH_SAMPLES_KEY, null);
   repo.setSettingRaw('xTwid', null);
-  resetXHealthSamples();
 }
 
 export function recordXPollSuccess(repo: RelayRepository): void {
   const now = Date.now();
-  pollSamples.push({ at: now, ok: true });
-  pruneSamples(now);
+  appendSample(repo, true, now);
   saveHealthMeta(repo, {
     status: 'healthy',
     lastSuccessAt: new Date(now).toISOString(),
@@ -143,8 +165,7 @@ export function recordXPollSuccess(repo: RelayRepository): void {
 
 export function recordXPollFailure(repo: RelayRepository, message: string): void {
   const now = Date.now();
-  pollSamples.push({ at: now, ok: false });
-  pruneSamples(now);
+  appendSample(repo, false, now);
   saveHealthMeta(repo, {
     status: classifyXErrorStatus(message),
     lastErrorAt: new Date(now).toISOString(),
@@ -182,9 +203,9 @@ export function recordXVerificationFailure(repo: RelayRepository, message: strin
 export function getXCookieHealth(repo: RelayRepository): XCookieHealth {
   const settings = repo.getSettings();
   const configured = Boolean(settings.xAuthToken.trim() && settings.xCt0.trim());
-  pruneSamples();
-  const pollsOk24h = pollSamples.filter((s) => s.ok).length;
-  const pollsFailed24h = pollSamples.length - pollsOk24h;
+  const samples = readStoredSamples(repo);
+  const pollsOk24h = samples.filter((s) => s[1] === 1).length;
+  const pollsFailed24h = samples.length - pollsOk24h;
 
   if (!configured) {
     return {

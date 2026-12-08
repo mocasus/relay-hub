@@ -62,9 +62,10 @@ describe('Background Daemon Manager', () => {
     expect(parsedStatus.running).toBe(true);
     expect(parsedStatus.pid).toBe(started.status.pid);
 
-    // Logs file exists and has startup record
+    // Logs file exists, has startup record, and detached child never triggers duplicate clipboard copy
     const logs = readDaemonLogs(dataDir, 20);
     expect(logs).toContain('Starting RelayHub daemon');
+    expect(logs).not.toContain('Otomatis disalin');
 
     // Stop cleanly
     const stopped = await stopDaemon({ dataDir });

@@ -121,6 +121,13 @@ describe('X Cookie Profile & Health Inspector', () => {
     expect(health.pollsFailed24h).toBe(1);
     expect(health.lastError).toContain('429');
 
+    // Simulate server/daemon restart: in-memory cache cleared, fresh repo reads persisted 24h samples from SQLite
+    resetXHealthSamples();
+    const afterRestartRepo = new RelayRepository(db);
+    const afterRestartHealth = getXCookieHealth(afterRestartRepo);
+    expect(afterRestartHealth.pollsOk24h).toBe(2);
+    expect(afterRestartHealth.pollsFailed24h).toBe(1);
+
     clearXAccountState(repo);
     repo.updateSettings({ xAuthToken: '', xCt0: '' });
     const cleared = getXCookieHealth(repo);

@@ -135,8 +135,12 @@ export function SettingsTab({
   async function refreshDiagnostics() {
     setLoadingDiag(true);
     try {
-      const res = await api.getDiagnostics();
+      const [res, healthRes] = await Promise.all([
+        api.getDiagnostics(),
+        api.getXHealth().catch(() => null),
+      ]);
       setDiag(res);
+      if (healthRes?.health) setXHealth(healthRes.health);
     } catch {
       // Keep previous diagnostics snapshot
     } finally {
