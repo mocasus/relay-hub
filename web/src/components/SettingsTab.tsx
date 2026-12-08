@@ -42,7 +42,7 @@ import { PlatformIcon } from './PlatformIcon';
 import { PrivacyValue } from './PrivacyValue';
 import { RefreshButton } from './RefreshButton';
 import { TabSkeleton } from './TabSkeleton';
-import { TrakteerSupportCard } from './TrakteerModal';
+import { TrakteerSupportRow } from './TrakteerModal';
 import { WatermarkStudio } from './WatermarkStudio';
 
 interface SettingsTabProps {
@@ -1963,10 +1963,10 @@ export function SettingsTab({
         <div>
           <h2 className="text-base font-medium text-[var(--fg-primary)]">Dukung RelayHub</h2>
           <p className="mt-1 text-xs text-[var(--fg-secondary)]">
-            Bantu pengembangan dan pemeliharaan RelayHub melalui Trakteer.
+            RelayHub gratis dan open-source. Traktiranmu membantu pemeliharaan rutin.
           </p>
         </div>
-        <TrakteerSupportCard onNotify={(msg) => onNotify(msg)} />
+        <TrakteerSupportRow onNotify={(msg) => onNotify(msg)} />
       </section>
     </div>
   );

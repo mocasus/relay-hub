@@ -48,7 +48,7 @@ import { LoginGate } from './components/LoginGate';
 import { TabSkeleton } from './components/TabSkeleton';
 import { CommandPalette } from './components/CommandPalette';
 import { QrModal } from './components/QrModal';
-import { TrakteerBrandIcon, TrakteerModal } from './components/TrakteerModal';
+import { TrakteerMark, TrakteerModal } from './components/TrakteerModal';
 
 const ComposeTab = lazy(() =>
   import('./components/ComposeTab').then((m) => ({ default: m.ComposeTab }))
@@ -619,18 +619,18 @@ export function App() {
           </div>
         </div>
 
-        <div className="px-3 pb-3">
+        <div className="px-3 pb-2.5">
           <button
             type="button"
             onClick={() => setTrakteerOpen(true)}
-            className="flex w-full items-center justify-between gap-2 rounded-xl bg-[#be1e2d] px-3 py-2 text-left text-white shadow-xs transition-colors hover:bg-[#d62233]"
+            className="flex w-full items-center justify-between gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-left transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]"
             title="Dukung pengembangan RelayHub di Trakteer.id"
           >
             <span className="flex min-w-0 items-center gap-2">
-              <TrakteerBrandIcon className="h-4 w-4" />
-              <span className="truncate text-xs font-semibold">Dukung di Trakteer</span>
+              <TrakteerMark size="xs" />
+              <span className="truncate text-xs font-medium text-[var(--fg-primary)]">Dukung</span>
             </span>
-            <span className="shrink-0 font-mono text-[10px] text-white/85">@mocasus</span>
+            <span className="shrink-0 font-mono text-[10px] text-[var(--fg-secondary)]">Trakteer</span>
           </button>
         </div>
 
@@ -804,11 +804,11 @@ export function App() {
               <button
                 type="button"
                 onClick={() => setTrakteerOpen(true)}
-                className="inline-flex min-h-8 items-center gap-1.5 rounded-full bg-[#be1e2d] px-2.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[#d62233]"
+                className="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--fg-primary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]"
                 title="Dukung pengembangan RelayHub di Trakteer.id"
                 aria-label="Dukung pengembangan RelayHub di Trakteer"
               >
-                <TrakteerBrandIcon className="h-3.5 w-3.5" />
+                <TrakteerMark size="xs" />
                 <span className="hidden font-mono text-[11px] sm:inline">Trakteer</span>
               </button>
 

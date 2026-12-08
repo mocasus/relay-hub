@@ -11,7 +11,7 @@ Self-hosted multi-platform auto-post hub built on Node.js 24 (`node:sqlite`), Ex
   <img src="https://img.shields.io/badge/node-%3E%3D24.0.0-18181b?style=flat" alt="Node.js >=24" />
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-18181b?style=flat" alt="MIT License" /></a>
   <a href="https://github.com/mocasus/relay-hub/stargazers"><img src="https://img.shields.io/github/stars/mocasus/relay-hub?style=flat&color=18181b" alt="GitHub Stars" /></a>
-  <a href="https://trakteer.id/mocasus/tip"><img src="https://img.shields.io/badge/Trakteer-mocasus-be1e2d?style=flat" alt="Support on Trakteer" /></a>
+  <a href="https://trakteer.id/mocasus/tip"><img src="https://img.shields.io/badge/trakteer-%40mocasus-18181b?style=flat&labelColor=be1e2d" alt="Support on Trakteer" /></a>
 </p>
 
 [Quick Start](#quick-start) · [Terminal TUI & CLI](#terminal-tui--cli) · [Platforms](#supported-platforms) · [Features](#key-features) · [Screenshots](#screenshots) · [Configuration](#configuration) · [Support](#support)
@@ -351,18 +351,10 @@ See [CHANGELOG.md](./CHANGELOG.md) for the full release history (`v1.0.0` – `v
 
 ## Support
 
-RelayHub is free and open-source under the MIT License. If it helps run your WhatsApp Channels, Telegram, or Discord automation, you can support ongoing maintenance and new adapters:
+RelayHub is free and open-source under the MIT License. If it saves you time running WhatsApp Channels, Telegram, or Discord automation, you can support ongoing maintenance:
 
-<p align="left">
-  <a href="https://trakteer.id/mocasus/tip" target="_blank" rel="noreferrer">
-    <img src="https://cdn.trakteer.id/images/embed/trbtn-red-1.png" alt="Dukung @mocasus di Trakteer" height="40" />
-  </a>
-</p>
-
-| Channel | Link | Notes |
-| :--- | :--- | :--- |
-| **Trakteer** | [trakteer.id/mocasus/tip](https://trakteer.id/mocasus/tip) | QRIS, GoPay, OVO, DANA, ShopeePay, Bank Transfer |
-| **GitHub** | [mocasus/relay-hub](https://github.com/mocasus/relay-hub) | Star the repository or report issues |
+- **Trakteer** — [trakteer.id/mocasus/tip](https://trakteer.id/mocasus/tip) *(QRIS, GoPay, OVO, DANA, ShopeePay, Bank Transfer)*
+- **GitHub** — Star [mocasus/relay-hub](https://github.com/mocasus/relay-hub)
 
 ---
 
