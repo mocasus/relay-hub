@@ -216,16 +216,19 @@ export function getXCookieHealth(repo: RelayRepository): XCookieHealth {
   };
 }
 
-interface RawVerifyCredentials {
-  id_str?: string;
-  id?: number | string;
+interface RawMultiListAccount {
+  user_id?: string | number;
+  user_id_str?: string;
   screen_name?: string;
   name?: string;
-  profile_image_url_https?: string;
-  followers_count?: number;
-  friends_count?: number;
-  verified?: boolean;
-  ext_is_blue_verified?: boolean;
+  avatar_image_url?: string;
+  is_verified?: boolean;
+  is_suspended?: boolean;
+  is_auth_valid?: boolean;
+}
+
+interface RawMultiListResponse {
+  users?: RawMultiListAccount[];
 }
 
 export async function resolveXAccountProfile(opts: {
@@ -242,46 +245,68 @@ export async function resolveXAccountProfile(opts: {
   const doFetch = opts.fetchImpl ?? fetch;
   const twidDigits = opts.twid?.match(/\d{4,25}/)?.[0];
 
-  // Strategy 1: Direct verify_credentials (works even without `twid` cookie!)
+  // Strategy 1: X live web session account list (`multi/list.json` — works even without `twid` cookie!)
   if (!opts.proxyUrl?.trim()) {
     const cookieHeader = twidDigits
       ? `auth_token=${authToken}; ct0=${ct0}; twid=u%3D${twidDigits}`
       : `auth_token=${authToken}; ct0=${ct0}`;
-    const endpoints = [
-      'https://api.x.com/1.1/account/verify_credentials.json?skip_status=true&include_entities=false',
-      'https://x.com/i/api/1.1/account/verify_credentials.json?skip_status=true&include_entities=false',
-    ];
-    for (const url of endpoints) {
-      try {
-        const res = await doFetch(url, {
-          headers: {
-            authorization: `Bearer ${X_WEB_BEARER}`,
-            cookie: cookieHeader,
-            'x-csrf-token': ct0,
-            'x-twitter-auth-type': 'OAuth2Session',
-            'x-twitter-active-user': 'yes',
-            'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36',
-          },
-          signal: AbortSignal.timeout(10_000),
-        });
-        if (res.ok) {
-          const data = (await res.json()) as RawVerifyCredentials;
-          if (data?.screen_name) {
-            return {
-              id: String(data.id_str ?? data.id ?? twidDigits ?? ''),
-              userName: String(data.screen_name),
-              fullName: String(data.name || data.screen_name),
-              profileImage: upgradeAvatarUrl(data.profile_image_url_https),
-              followersCount: typeof data.followers_count === 'number' ? data.followers_count : undefined,
-              followingCount: typeof data.friends_count === 'number' ? data.friends_count : undefined,
-              isVerified: Boolean(data.verified || data.ext_is_blue_verified),
-              fetchedAt: new Date().toISOString(),
-            };
+    try {
+      const res = await doFetch('https://x.com/i/api/1.1/account/multi/list.json', {
+        headers: {
+          authorization: `Bearer ${X_WEB_BEARER}`,
+          cookie: cookieHeader,
+          'x-csrf-token': ct0,
+          'x-twitter-auth-type': 'OAuth2Session',
+          'x-twitter-active-user': 'yes',
+          referer: 'https://x.com/home',
+          'user-agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+        },
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as RawMultiListResponse;
+        const primary =
+          data?.users?.find((u) => u.is_auth_valid !== false && u.screen_name) ??
+          data?.users?.find((u) => Boolean(u.screen_name));
+        if (primary?.screen_name) {
+          const userId = String(primary.user_id_str ?? primary.user_id ?? twidDigits ?? '');
+          const baseProfile: XAccountProfile = {
+            id: userId,
+            userName: String(primary.screen_name),
+            fullName: String(primary.name || primary.screen_name),
+            profileImage: upgradeAvatarUrl(primary.avatar_image_url),
+            isVerified: Boolean(primary.is_verified),
+            fetchedAt: new Date().toISOString(),
+          };
+
+          // Best-effort enrichment for followers/following counts via Rettiwt
+          if (!opts.fetchImpl) {
+            try {
+              const apiKey = buildRettiwtApiKey(authToken, ct0, userId || undefined);
+              const details = await createRettiwtClient(apiKey, { useFetchAdapter: true }).user.details(
+                baseProfile.userName
+              );
+              if (details) {
+                baseProfile.followersCount =
+                  typeof details.followersCount === 'number' ? details.followersCount : baseProfile.followersCount;
+                baseProfile.followingCount =
+                  typeof details.followingsCount === 'number' ? details.followingsCount : baseProfile.followingCount;
+                baseProfile.isVerified = Boolean(details.isVerified || baseProfile.isVerified);
+                if (details.profileImage) {
+                  baseProfile.profileImage = upgradeAvatarUrl(details.profileImage);
+                }
+              }
+            } catch {
+              // Keep base profile from multi/list.json
+            }
           }
+
+          return baseProfile;
         }
-      } catch {
-        // try next endpoint or rettiwt fallback
       }
+    } catch {
+      // fall through to Strategy 2
     }
   }
 

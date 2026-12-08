@@ -59,17 +59,20 @@ describe('X Cookie Profile & Health Inspector', () => {
     });
   });
 
-  it('resolves logged-in X profile via verify_credentials even without twid and upgrades avatar size', async () => {
+  it('resolves logged-in X profile via multi/list.json even without twid and upgrades avatar size', async () => {
     const mockFetch = vi.fn(async () =>
       new Response(
         JSON.stringify({
-          id_str: '17492837492',
-          screen_name: 'relay_bot',
-          name: 'Relay Bot',
-          profile_image_url_https: 'https://pbs.twimg.com/profile_images/123/pic_normal.jpg',
-          followers_count: 420,
-          friends_count: 85,
-          ext_is_blue_verified: true,
+          users: [
+            {
+              user_id: '17492837492',
+              screen_name: 'relay_bot',
+              name: 'Relay Bot',
+              avatar_image_url: 'https://pbs.twimg.com/profile_images/123/pic_normal.jpg',
+              is_verified: true,
+              is_auth_valid: true,
+            },
+          ],
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } }
       )
@@ -86,7 +89,6 @@ describe('X Cookie Profile & Health Inspector', () => {
     expect(profile?.userName).toBe('relay_bot');
     expect(profile?.fullName).toBe('Relay Bot');
     expect(profile?.profileImage).toBe('https://pbs.twimg.com/profile_images/123/pic_bigger.jpg');
-    expect(profile?.followersCount).toBe(420);
     expect(profile?.isVerified).toBe(true);
   });
 
