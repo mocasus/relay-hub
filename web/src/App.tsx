@@ -10,6 +10,7 @@ import {
   Eye,
   EyeOff,
   GitBranch,
+  Heart,
   ListChecks,
   LogOut,
   Moon,
@@ -48,6 +49,7 @@ import { LoginGate } from './components/LoginGate';
 import { TabSkeleton } from './components/TabSkeleton';
 import { CommandPalette } from './components/CommandPalette';
 import { QrModal } from './components/QrModal';
+import { TrakteerModal } from './components/TrakteerModal';
 
 const ComposeTab = lazy(() =>
   import('./components/ComposeTab').then((m) => ({ default: m.ComposeTab }))
@@ -172,6 +174,7 @@ export function App() {
     url: 'https://github.com/mocasus/relay-hub',
   });
   const [notice, setNotice] = useState<{ id: number; text: string; isError: boolean } | null>(null);
+  const [trakteerOpen, setTrakteerOpen] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
   const [cmdInstant, setCmdInstant] = useState(false);
   const [authStatus, setAuthStatus] = useState<{
@@ -631,6 +634,15 @@ export function App() {
             <span className="truncate">Relayhub mocasus</span>
           </a>
           <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setTrakteerOpen(true)}
+              className="btn-ghost !min-h-7 !px-1.5 text-[#ef4444] hover:text-[#f87171]"
+              aria-label="Dukung RelayHub di Trakteer"
+              title="Dukung di Trakteer.id"
+            >
+              <Heart className="h-3.5 w-3.5 fill-current" />
+            </button>
             {authStatus.enabled && (
               <button
                 type="button"
@@ -782,6 +794,16 @@ export function App() {
                 />
                 <PlatformIcon platform="x" size={12} />
                 <span className="font-mono text-[11px]">{xConfigured ? 'Cookie' : 'Guest'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setTrakteerOpen(true)}
+                className="hidden min-h-8 items-center gap-1.5 rounded-full border border-[#be1e2d]/40 bg-[#be1e2d]/10 px-2.5 text-xs text-[var(--fg-primary)] transition-colors hover:border-[#be1e2d]/70 hover:bg-[#be1e2d]/20 sm:inline-flex"
+                title="Dukung pengembangan RelayHub di Trakteer.id"
+              >
+                <Heart className="h-3 w-3 shrink-0 fill-[#ef4444] text-[#ef4444]" />
+                <span className="font-mono text-[11px]">Trakteer</span>
               </button>
 
               <a
@@ -1092,6 +1114,12 @@ export function App() {
           notify(`${qrTarget.label} terhubung sebagai Relayhub mocasus.`);
           void loadAll();
         }}
+      />
+
+      <TrakteerModal
+        open={trakteerOpen}
+        onClose={() => setTrakteerOpen(false)}
+        onNotify={(msg) => notify(msg)}
       />
     </div>
   );
