@@ -2,11 +2,13 @@ import QRCode from 'qrcode';
 import type {
   AppSettings,
   WhatsAppChannelInfo,
+  WhatsAppGroupInfo,
   WhatsAppSessionStatus,
 } from '../../../shared/types.js';
 import type { PublishPayload } from './types.js';
 
 const REQUEST_TIMEOUT_MS = 35_000;
+const STATUS_TIMEOUT_MS = 6_000;
 
 interface WahaMessageResponse {
   id?: string | { _serialized?: string; id?: string };
@@ -53,18 +55,28 @@ export class WahaClient {
     return h;
   }
 
-  private async requestJson<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
+  private async requestJson<T>(
+    method: 'GET' | 'POST',
+    path: string,
+    body?: unknown,
+    timeoutMs = REQUEST_TIMEOUT_MS
+  ): Promise<T> {
+    if (!this.baseUrl) {
+      throw new Error(
+        'WAHA Base URL belum diisi. Isi URL server WAHA di Pengaturan (mis. http://localhost:3000).'
+      );
+    }
     let res: Response;
     try {
       res = await this.fetchImpl(`${this.baseUrl}${path}`, {
         method,
         headers: this.headers(),
         body: body !== undefined ? JSON.stringify(body) : undefined,
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        signal: AbortSignal.timeout(timeoutMs),
       });
     } catch {
       throw new Error(
-        `Server WAHA tidak berjalan di ${this.baseUrl}. Jalankan Docker WAHA atau pindah ke Mode Lokal (Baileys) tanpa Docker.`
+        `Server WAHA tidak dapat dijangkau di ${this.baseUrl}. Pastikan server WAHA aktif atau kembali ke Baileys Lokal.`
       );
     }
 
@@ -81,7 +93,7 @@ export class WahaClient {
       const res = await this.requestJson<{
         status?: string;
         me?: { id?: string; pushName?: string };
-      }>('GET', `/api/sessions/${encodeURIComponent(this.session)}`);
+      }>('GET', `/api/sessions/${encodeURIComponent(this.session)}`, undefined, STATUS_TIMEOUT_MS);
 
       const raw = (res.status ?? '').toUpperCase();
       if (raw === 'WORKING') {
@@ -135,12 +147,17 @@ export class WahaClient {
   }
 
   async getQr(): Promise<{ qrDataUrl: string | null; qrText: string | null }> {
+    if (!this.baseUrl) {
+      throw new Error(
+        'WAHA Base URL belum diisi. Isi URL server WAHA di Pengaturan (mis. http://localhost:3000).'
+      );
+    }
     const res = await this.fetchImpl(
       `${this.baseUrl}/api/${encodeURIComponent(this.session)}/auth/qr?format=raw`,
       {
         method: 'GET',
         headers: this.headers(),
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        signal: AbortSignal.timeout(STATUS_TIMEOUT_MS),
       }
     );
 
@@ -181,6 +198,40 @@ export class WahaClient {
     }
 
     return Array.from(map.values());
+  }
+
+  async listJoinedGroups(): Promise<WhatsAppGroupInfo[]> {
+    const raw = await this.requestJson<unknown>(
+      'GET',
+      `/api/${encodeURIComponent(this.session)}/groups`
+    );
+    const items: Array<Record<string, unknown>> = Array.isArray(raw)
+      ? (raw as Array<Record<string, unknown>>)
+      : raw && typeof raw === 'object'
+        ? Object.values(raw as Record<string, Record<string, unknown>>)
+        : [];
+    const out: WhatsAppGroupInfo[] = [];
+    for (const item of items) {
+      const idRaw =
+        typeof item.id === 'string'
+          ? item.id
+          : item.id && typeof item.id === 'object' && typeof (item.id as { _serialized?: unknown })._serialized === 'string'
+            ? String((item.id as { _serialized: string })._serialized)
+            : typeof item.JID === 'string'
+              ? item.JID
+              : '';
+      if (!idRaw || !idRaw.endsWith('@g.us')) continue;
+      const name = String(item.name ?? item.subject ?? item.Name ?? idRaw);
+      const participants = Array.isArray(item.participants)
+        ? item.participants.length
+        : Array.isArray(item.Participants)
+          ? item.Participants.length
+          : typeof item.size === 'number'
+            ? item.size
+            : undefined;
+      out.push({ id: idRaw, name, participantsCount: participants });
+    }
+    return out;
   }
 
   async resolveChannelInfo(rawRef: string): Promise<WhatsAppChannelInfo> {

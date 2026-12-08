@@ -282,6 +282,20 @@ export class RelayRepository {
         if (workspaceId === 'default') stmt.run('watermark', JSON.stringify(merged));
         continue;
       }
+      if (key === 'waDriver') {
+        const nextDriver: WhatsAppDriver = value === 'waha' ? 'waha' : 'baileys';
+        stmt.run('waDriver', nextDriver);
+        this.db.prepare('UPDATE wa_accounts SET driver = ?').run(nextDriver);
+        continue;
+      }
+      if (key === 'wahaSession') {
+        const nextSession = String(value).trim() || 'default';
+        stmt.run('wahaSession', nextSession);
+        this.db
+          .prepare("UPDATE wa_accounts SET waha_session = ? WHERE id = 'primary'")
+          .run(nextSession);
+        continue;
+      }
       stmt.run(key, String(value));
     }
 
@@ -414,12 +428,13 @@ export class RelayRepository {
     if (existing?.id) return existing.id;
 
     const accId = `wa-${workspaceId}`;
+    const currentSettings = this.getSettings();
     this.db
       .prepare(
         `INSERT OR IGNORE INTO wa_accounts (id, workspace_id, label, driver, waha_session)
-         VALUES (?, ?, 'WhatsApp Utama', 'baileys', ?)`
+         VALUES (?, ?, 'WhatsApp Utama', ?, ?)`
       )
-      .run(accId, workspaceId, accId);
+      .run(accId, workspaceId, currentSettings.waDriver, accId);
     return accId;
   }
 
@@ -478,7 +493,9 @@ export class RelayRepository {
   }) {
     const id = `wa-${crypto.randomUUID().slice(0, 8)}`;
     const workspaceId = input.workspaceId ?? 'default';
-    const driver = input.driver === 'waha' ? 'waha' : 'baileys';
+    const defaultDriver = this.getSettings().waDriver;
+    const driver: WhatsAppDriver =
+      input.driver === 'waha' ? 'waha' : input.driver === 'baileys' ? 'baileys' : defaultDriver;
     const wahaSession = input.wahaSession?.trim() || id;
     this.db
       .prepare(

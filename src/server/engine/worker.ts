@@ -76,6 +76,18 @@ export class DeliveryWorker {
           effectiveWatermark,
           this.dataDir
         );
+        const waAcc =
+          dest.type === 'whatsapp-channel' || dest.type === 'whatsapp-group'
+            ? this.repo.getWaAccount(dest.waAccountId || 'primary')
+            : null;
+        const effectiveSettings = waAcc
+          ? {
+              ...settings,
+              waDriver: waAcc.driver ?? settings.waDriver,
+              wahaSession: waAcc.wahaSession || settings.wahaSession,
+            }
+          : settings;
+
         const result = await adapter.publish(
           dest,
           {
@@ -83,7 +95,7 @@ export class DeliveryWorker {
             media: preparedMedia,
             sourceUrl: item.url,
           },
-          { settings, dataDir: this.dataDir }
+          { settings: effectiveSettings, dataDir: this.dataDir }
         );
 
         this.lastSentByDest.set(dest.id, Date.now());

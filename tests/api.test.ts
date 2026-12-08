@@ -635,4 +635,82 @@ describe('HTTP API smoke tests', () => {
       fresh.db.close();
     }
   });
+
+  it('switches WhatsApp driver cleanly between baileys and waha across settings, wa_accounts, and overview', async () => {
+    const fresh = createApp({ dbPath: ':memory:', startLoops: false });
+    const sServer = fresh.app.listen(0);
+    const sPort = (sServer.address() as AddressInfo).port;
+    const sUrl = `http://127.0.0.1:${sPort}`;
+    try {
+      // Point WAHA to a fast-refusing loopback port so status checks fail fast without network
+      const putWaha = await fetch(`${sUrl}/api/settings`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          waDriver: 'waha',
+          wahaBaseUrl: 'http://127.0.0.1:1',
+          wahaSession: 'ops-main',
+        }),
+      });
+      expect(putWaha.status).toBe(200);
+      const putData = (await putWaha.json()) as {
+        settings: { waDriver: string; wahaBaseUrl: string; wahaSession: string };
+      };
+      expect(putData.settings.waDriver).toBe('waha');
+      expect(putData.settings.wahaSession).toBe('ops-main');
+
+      // Primary account and overview must immediately reflect WAHA (not stuck on baileys)
+      const waAccountsAfterPut = (await (await fetch(`${sUrl}/api/wa-accounts`)).json()) as {
+        accounts: Array<{ id: string; driver: string; wahaSession: string }>;
+      };
+      expect(waAccountsAfterPut.accounts[0]?.driver).toBe('waha');
+      expect(waAccountsAfterPut.accounts[0]?.wahaSession).toBe('ops-main');
+
+      const overviewWaha = (await (await fetch(`${sUrl}/api/overview`)).json()) as {
+        whatsapp: { driver: string; status: string };
+      };
+      expect(overviewWaha.whatsapp.driver).toBe('waha');
+
+      // Newly created WA accounts while in WAHA mode must inherit driver='waha'
+      const createdRes = await fetch(`${sUrl}/api/wa-accounts`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ label: 'WAHA Backup' }),
+      });
+      expect(createdRes.status).toBe(201);
+      const created = (await createdRes.json()) as { account: { driver: string } };
+      expect(created.account.driver).toBe('waha');
+
+      // Switch back to baileys via POST /api/whatsapp/switch-driver
+      const backRes = await fetch(`${sUrl}/api/whatsapp/switch-driver`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ driver: 'baileys' }),
+      });
+      expect(backRes.status).toBe(200);
+      const backData = (await backRes.json()) as {
+        settings: { waDriver: string };
+        whatsapp: { driver: string };
+      };
+      expect(backData.settings.waDriver).toBe('baileys');
+      expect(backData.whatsapp.driver).toBe('baileys');
+
+      // Switch to waha via POST /api/whatsapp/switch-driver
+      const switchWahaRes = await fetch(`${sUrl}/api/whatsapp/switch-driver`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ driver: 'waha' }),
+      });
+      expect(switchWahaRes.status).toBe(200);
+      const switchWahaData = (await switchWahaRes.json()) as {
+        settings: { waDriver: string };
+        whatsapp: { driver: string };
+      };
+      expect(switchWahaData.settings.waDriver).toBe('waha');
+      expect(switchWahaData.whatsapp.driver).toBe('waha');
+    } finally {
+      await new Promise<void>((resolve) => sServer.close(() => resolve()));
+      fresh.db.close();
+    }
+  });
 });

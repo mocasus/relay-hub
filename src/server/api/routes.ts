@@ -366,17 +366,38 @@ export function createApiRouter(deps: {
     return repo.getPrimaryWaAccountId(getWorkspaceId(req));
   }
 
-  async function getWhatsAppStatus(accountId = 'primary') {
+  function resolveWaContext(accountId = 'primary') {
     const settings = repo.getSettings();
     const acc = repo.getWaAccount(accountId);
     const driver = acc?.driver ?? settings.waDriver;
+    const wahaSession = acc?.wahaSession || settings.wahaSession || 'default';
+    return {
+      settings,
+      acc,
+      driver,
+      wahaSettings: { ...settings, wahaSession },
+    };
+  }
+
+  async function applyWaDriverTransition(prevDriver: 'baileys' | 'waha', nextDriver: 'baileys' | 'waha') {
+    if (prevDriver === 'baileys' && nextDriver === 'waha') {
+      await localBaileys.disconnectAll(dataDir).catch(() => {});
+    } else if (prevDriver === 'waha' && nextDriver === 'baileys') {
+      for (const acc of repo.listWaAccounts()) {
+        if (acc.driver === 'baileys' && localBaileys.hasSavedAuth(dataDir, acc.id)) {
+          void localBaileys.connect(dataDir, acc.id);
+        }
+      }
+    }
+    hubEvents.publish('whatsapp.updated', { driver: nextDriver });
+  }
+
+  async function getWhatsAppStatus(accountId = 'primary') {
+    const { driver, wahaSettings } = resolveWaContext(accountId);
     if (driver === 'baileys') {
       return localBaileys.getStatus(accountId);
     }
-    return WahaClient.fromSettings({
-      ...settings,
-      wahaSession: acc?.wahaSession || settings.wahaSession,
-    }).getSessionStatus();
+    return WahaClient.fromSettings(wahaSettings).getSessionStatus();
   }
 
   // Workspaces CRUD
@@ -448,7 +469,7 @@ export function createApiRouter(deps: {
     res.json({ accounts });
   });
 
-  router.post('/wa-accounts', (req, res) => {
+  router.post('/wa-accounts', async (req, res) => {
     try {
       const wsId = getWorkspaceId(req);
       const body = z
@@ -459,7 +480,7 @@ export function createApiRouter(deps: {
         })
         .parse(req.body);
       const created = repo.createWaAccount({ ...body, workspaceId: wsId });
-      const st = localBaileys.getStatus(created.id);
+      const st = await getWhatsAppStatus(created.id);
       res.status(201).json({
         account: { ...created, status: st.status, phone: st.phone, detail: st.detail },
       });
@@ -572,7 +593,11 @@ export function createApiRouter(deps: {
   router.get('/wa-accounts/:accountId/groups', async (req, res) => {
     try {
       const accId = getWaAccountId(req);
-      const groups = await localBaileys.listJoinedGroups(accId);
+      const { driver, wahaSettings } = resolveWaContext(accId);
+      const groups =
+        driver === 'baileys'
+          ? await localBaileys.listJoinedGroups(accId)
+          : await WahaClient.fromSettings(wahaSettings).listJoinedGroups();
       res.json({ groups });
     } catch (err) {
       res.status(400).json({ error: errorMessage(err) });
@@ -954,13 +979,13 @@ export function createApiRouter(deps: {
   router.post('/whatsapp/connect', async (req, res) => {
     try {
       const accId = getWaAccountId(req);
-      const settings = repo.getSettings();
-      if (settings.waDriver === 'baileys') {
+      const { driver, wahaSettings } = resolveWaContext(accId);
+      if (driver === 'baileys') {
         await localBaileys.connect(dataDir, accId);
       } else {
-        await WahaClient.fromSettings(settings).startSession();
+        await WahaClient.fromSettings(wahaSettings).startSession();
       }
-      hubEvents.publish('whatsapp.updated', { accountId: accId, driver: settings.waDriver });
+      hubEvents.publish('whatsapp.updated', { accountId: accId, driver });
       res.json(await getWhatsAppStatus(accId));
     } catch (err) {
       res.status(400).json({ error: errorMessage(err) });
@@ -970,14 +995,14 @@ export function createApiRouter(deps: {
   router.get('/whatsapp/qr', async (req, res) => {
     try {
       const accId = getWaAccountId(req);
-      const settings = repo.getSettings();
+      const { driver, wahaSettings } = resolveWaContext(accId);
       const qr =
-        settings.waDriver === 'baileys'
+        driver === 'baileys'
           ? {
               qrDataUrl: localBaileys.getQrDataUrl(accId),
               qrText: localBaileys.getQrText(accId),
             }
-          : await WahaClient.fromSettings(settings).getQr();
+          : await WahaClient.fromSettings(wahaSettings).getQr();
       res.json(qr);
     } catch (err) {
       res.status(400).json({ error: errorMessage(err) });
@@ -987,11 +1012,11 @@ export function createApiRouter(deps: {
   router.get('/whatsapp/channels', async (req, res) => {
     try {
       const accId = getWaAccountId(req);
-      const settings = repo.getSettings();
+      const { driver, wahaSettings } = resolveWaContext(accId);
       const channels =
-        settings.waDriver === 'baileys'
+        driver === 'baileys'
           ? await localBaileys.listOwnedChannels(accId)
-          : await WahaClient.fromSettings(settings).listOwnedChannels();
+          : await WahaClient.fromSettings(wahaSettings).listOwnedChannels();
       res.json({ channels });
     } catch (err) {
       res.status(400).json({ error: errorMessage(err) });
@@ -1001,7 +1026,11 @@ export function createApiRouter(deps: {
   router.get('/whatsapp/groups', async (req, res) => {
     try {
       const accId = getWaAccountId(req);
-      const groups = await localBaileys.listJoinedGroups(accId);
+      const { driver, wahaSettings } = resolveWaContext(accId);
+      const groups =
+        driver === 'baileys'
+          ? await localBaileys.listJoinedGroups(accId)
+          : await WahaClient.fromSettings(wahaSettings).listJoinedGroups();
       res.json({ groups });
     } catch (err) {
       res.status(400).json({ error: errorMessage(err) });
@@ -1012,11 +1041,11 @@ export function createApiRouter(deps: {
     try {
       const accId = getWaAccountId(req);
       const wipeAuth = Boolean(req.body?.wipeAuth);
-      const settings = repo.getSettings();
-      if (settings.waDriver === 'baileys') {
+      const { driver, wahaSettings } = resolveWaContext(accId);
+      if (driver === 'baileys') {
         await localBaileys.disconnect(dataDir, wipeAuth, accId);
       } else {
-        await WahaClient.fromSettings(settings).disconnect(wipeAuth);
+        await WahaClient.fromSettings(wahaSettings).disconnect(wipeAuth);
       }
       res.json(await getWhatsAppStatus(accId));
     } catch (err) {
@@ -1026,10 +1055,14 @@ export function createApiRouter(deps: {
 
   router.post('/whatsapp/switch-driver', async (req, res) => {
     try {
+      const prevDriver = repo.getSettings().waDriver;
       const driver = z.enum(['baileys', 'waha']).parse(req.body?.driver);
       repo.updateSettings({ waDriver: driver });
-      hubEvents.publish('whatsapp.updated', { driver });
-      res.json({ settings: repo.getSettings(getWorkspaceId(req)), whatsapp: await getWhatsAppStatus(getWaAccountId(req)) });
+      await applyWaDriverTransition(prevDriver, driver);
+      res.json({
+        settings: repo.getSettings(getWorkspaceId(req)),
+        whatsapp: await getWhatsAppStatus(getWaAccountId(req)),
+      });
     } catch (err) {
       res.status(400).json({ error: errorMessage(err) });
     }
@@ -1039,11 +1072,11 @@ export function createApiRouter(deps: {
     try {
       const accId = getWaAccountId(req);
       const ref = z.string().trim().min(1).parse(req.body?.ref);
-      const settings = repo.getSettings();
+      const { driver, wahaSettings } = resolveWaContext(accId);
       const channel =
-        settings.waDriver === 'baileys'
+        driver === 'baileys'
           ? await localBaileys.resolveChannel(ref, accId)
-          : await WahaClient.fromSettings(settings).resolveChannelInfo(ref);
+          : await WahaClient.fromSettings(wahaSettings).resolveChannelInfo(ref);
       res.json({ channel });
     } catch (err) {
       res.status(400).json({ error: errorMessage(err) });
@@ -1778,12 +1811,21 @@ export function createApiRouter(deps: {
     }
   });
 
-  router.put('/settings', (req, res) => {
+  router.put('/settings', async (req, res) => {
     try {
       const wsId = getWorkspaceId(req);
       const prevSettings = repo.getSettings(wsId);
       const { xRawCookie, ...rest } = updateSettingsSchema.parse(req.body);
       const patch = { ...rest };
+      if (patch.wahaBaseUrl !== undefined) {
+        const cleaned = patch.wahaBaseUrl.trim().replace(/\/+$/, '');
+        if (cleaned && !/^https?:\/\/.+/i.test(cleaned)) {
+          return res.status(400).json({
+            error: 'WAHA Base URL harus diawali http:// atau https:// (contoh: http://localhost:3000).',
+          });
+        }
+        patch.wahaBaseUrl = cleaned;
+      }
       if (xRawCookie && xRawCookie.trim()) {
         const parsed = parseXCookieInput(xRawCookie);
         if (!parsed.authToken || !parsed.ct0) {
@@ -1813,6 +1855,15 @@ export function createApiRouter(deps: {
       }
 
       const updated = repo.updateSettings(patch, wsId);
+      if (patch.waDriver && patch.waDriver !== prevSettings.waDriver) {
+        await applyWaDriverTransition(prevSettings.waDriver, updated.waDriver);
+      } else if (
+        patch.wahaBaseUrl !== undefined ||
+        patch.wahaApiKey !== undefined ||
+        patch.wahaSession !== undefined
+      ) {
+        hubEvents.publish('whatsapp.updated', { driver: updated.waDriver });
+      }
       if (patch.relayMode) {
         hubEvents.publish('settings.updated', { workspaceId: wsId, relayMode: updated.relayMode });
       }

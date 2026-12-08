@@ -126,6 +126,7 @@ export function SettingsTab({
   const [savingAuth, setSavingAuth] = useState(false);
   const [copiedCliKey, setCopiedCliKey] = useState<string | null>(null);
   const [testingWaha, setTestingWaha] = useState(false);
+  const [applyingDriver, setApplyingDriver] = useState(false);
   const [testingAlert, setTestingAlert] = useState(false);
   const [cleaning, setCleaning] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -347,6 +348,27 @@ export function SettingsTab({
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
       setTestingX(false);
+    }
+  }
+
+  async function handleApplyDriverNow() {
+    if (!form) return;
+    setApplyingDriver(true);
+    try {
+      const updated = await api.updateSettings({
+        waDriver: form.waDriver,
+        wahaBaseUrl: form.wahaBaseUrl.trim(),
+        wahaApiKey: form.wahaApiKey,
+        wahaSession: form.wahaSession.trim() || 'default',
+      });
+      setForm(updated.settings);
+      onNotify(`Driver WhatsApp aktif diganti ke ${updated.settings.waDriver.toUpperCase()}.`);
+      onSaved();
+      void refreshDiagnostics();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setApplyingDriver(false);
     }
   }
 
@@ -1008,6 +1030,9 @@ export function SettingsTab({
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
                         <span className="font-medium text-[var(--fg-primary)]">{acc.label}</span>
+                        <span className="rounded border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-[10px] uppercase text-[var(--fg-secondary)]">
+                          {acc.driver}
+                        </span>
                         <span className="rounded border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--fg-secondary)]">
                           {acc.status}
                         </span>
@@ -1104,6 +1129,21 @@ export function SettingsTab({
                 WAHA HTTP
               </button>
             </div>
+            {whatsappStatus && form.waDriver !== whatsappStatus.driver && (
+              <div className="mt-2 flex items-center justify-between gap-2 rounded-md border border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)] px-2.5 py-1.5">
+                <span className="text-[11px] text-[var(--signal-warn)]">
+                  Belum disimpan (aktif: {whatsappStatus.driver.toUpperCase()})
+                </span>
+                <button
+                  type="button"
+                  disabled={applyingDriver}
+                  onClick={() => void handleApplyDriverNow()}
+                  className="shrink-0 rounded border border-[var(--signal-warn-border)] bg-[var(--bg-surface)] px-2 py-0.5 font-mono text-[10px] font-medium text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)]"
+                >
+                  {applyingDriver ? 'Menyimpan...' : 'Terapkan'}
+                </button>
+              </div>
+            )}
           </div>
 
           <div>
@@ -1222,7 +1262,8 @@ export function SettingsTab({
                 </label>
                 <input
                   id="set-waha-url"
-                  type="url"
+                  type="text"
+                  inputMode="url"
                   value={form.wahaBaseUrl}
                   onChange={(e) => setForm({ ...form, wahaBaseUrl: e.target.value })}
                   placeholder="http://localhost:3000"
