@@ -18,8 +18,9 @@ import { stringDisplayWidth } from './tui/core/buffer.js';
 import { parseInputChunk } from './tui/core/input.js';
 import type { CommandContext } from './commands/index.js';
 import { runServerMode } from './commands/core.js';
+import { startDaemon } from './daemon.js';
 
-export type LaunchChoice = 'cli' | 'gui' | 'both' | 'headless';
+export type LaunchChoice = 'cli' | 'gui' | 'both' | 'headless' | 'daemon';
 
 export interface LaunchOption {
   key: string;
@@ -53,6 +54,12 @@ export const LAUNCH_OPTIONS: readonly LaunchOption[] = [
     label: 'Headless Server (API Only)',
     desc: 'Engine & REST/SSE tanpa Web GUI (hemat RAM untuk VPS)',
   },
+  {
+    key: '5',
+    id: 'daemon',
+    label: 'Background Daemon (Permanen)',
+    desc: 'Web GUI + Engine di background — tutup terminal tetap aktif',
+  },
 ];
 
 function fitPlain(text: string, maxW: number): string {
@@ -79,7 +86,7 @@ export function renderLauncherMenu(
     return `${leftMargin}${s.muted('│')} ${styledContent}${' '.repeat(pad)} ${s.muted('│')}`;
   };
 
-  const leftBrand = `${s.live('◆')} ${s.bold(s.primary('RELAYHUB'))} ${s.muted('v2.0.0')}`;
+  const leftBrand = `${s.live('◆')} ${s.bold(s.primary('RELAYHUB'))} ${s.muted('v2.1.0')}`;
   const rightStatusPlain = opts?.serverRunning ? `● :${port} AKTIF` : `○ :${port} SIAP`;
   const rightStatusStyled = opts?.serverRunning ? s.live(rightStatusPlain) : s.muted(rightStatusPlain);
   const headerGap = Math.max(
@@ -87,10 +94,14 @@ export function renderLauncherMenu(
     innerW - stringDisplayWidth(stripAnsi(leftBrand)) - stringDisplayWidth(rightStatusPlain)
   );
 
+  const subtitle = opts?.serverRunning
+    ? 'Server aktif — pilih [1] untuk attach TUI tanpa mematikan server:'
+    : 'Pilih mode tampilan yang ingin dijalankan:';
+
   const lines: string[] = [
     `${leftMargin}${s.muted(`╭${'─'.repeat(innerW + 2)}╮`)}`,
     boxRow(`${leftBrand}${' '.repeat(headerGap)}${rightStatusStyled}`),
-    boxRow(s.secondary('Pilih mode tampilan yang ingin dijalankan:')),
+    boxRow(s.secondary(fitPlain(subtitle, innerW))),
     `${leftMargin}${s.muted(`├${'─'.repeat(innerW + 2)}┤`)}`,
     boxRow(''),
   ];
@@ -116,13 +127,13 @@ export function renderLauncherMenu(
     }
   });
 
-  const footerText = fitPlain('↑/↓ Gerak   1-4 Cepat   Klik Pilih   Enter Buka   q Keluar', innerW);
+  const footerText = fitPlain('↑/↓ Gerak   1-5 Cepat   Klik Pilih   Enter Buka   q Keluar', innerW);
   lines.push(boxRow(''));
   lines.push(`${leftMargin}${s.muted(`├${'─'.repeat(innerW + 2)}┤`)}`);
   lines.push(boxRow(s.muted(footerText)));
   lines.push(`${leftMargin}${s.muted(`╰${'─'.repeat(innerW + 2)}╯`)}`);
 
-  const topPad = Math.max(1, Math.floor((rows - lines.length) / 2));
+  const topPad = Math.max(0, Math.floor((rows - lines.length) / 2));
   return `${'\n'.repeat(topPad)}${lines.join('\n')}\n`;
 }
 
@@ -139,8 +150,8 @@ export async function promptLaunchChoice(opts?: {
 
   const getTopPad = () => {
     const rows = Math.max(20, process.stdout.rows || 24);
-    const cardHeight = 19;
-    return Math.max(1, Math.floor((rows - cardHeight) / 2));
+    const cardHeight = 8 + LAUNCH_OPTIONS.length * 3;
+    return Math.max(0, Math.floor((rows - cardHeight) / 2));
   };
 
   const draw = () => {
@@ -384,6 +395,22 @@ export async function runLaunchCommand(parsed: ParsedArgs, ctx: CommandContext):
   }
   if (choice === 'headless') {
     return runServerMode(parsed, ctx, { serveGui: false });
+  }
+  if (choice === 'daemon') {
+    const dataDir = resolveDefaultDataDir(getStringFlag(parsed.flags, 'data-dir'));
+    const res = await startDaemon({ port, dataDir, serveGui: true });
+    const s = ansi(ctx.color);
+    const displayUrl = res.status.url?.replace('127.0.0.1', 'localhost') ?? `http://localhost:${port}`;
+    const badge = res.alreadyRunning ? s.warn('● SUDAH AKTIF') : s.live('● BERJALAN DI BACKGROUND');
+    ctx.io.stdout(
+      `\n${s.bold('RELAYHUB DAEMON')}  ${badge}\n` +
+        `  PID        : ${res.status.pid ?? '-'}\n` +
+        `  Web GUI    : ${s.primary(displayUrl)}\n` +
+        `  Log File   : ${s.secondary(res.status.logPath)}\n` +
+        `  Attach TUI : ${s.secondary('npm start  (pilih [1] — keluar TUI tidak mematikan daemon)')}\n` +
+        `  Hentikan   : ${s.secondary('npm run daemon -- stop')}\n\n`
+    );
+    return 0;
   }
   if (choice === 'both') {
     return runBothGuiAndTui(parsed, ctx);

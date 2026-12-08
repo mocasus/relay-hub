@@ -1,6 +1,6 @@
 {
   "name": "relay-hub",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Self-hosted multi-platform auto-post hub for routing X and RSS feeds to WhatsApp Channels, Telegram, and Discord.",
   "license": "MIT",
   "type": "module",
@@ -39,6 +39,7 @@
     "run": "node --no-warnings=ExperimentalWarning dist/cli/index.js launch",
     "gui": "node --no-warnings=ExperimentalWarning dist/cli/index.js gui",
     "cli": "node --no-warnings=ExperimentalWarning dist/cli/index.js",
+    "daemon": "node --no-warnings=ExperimentalWarning dist/cli/index.js daemon",
     "server": "node --no-warnings=ExperimentalWarning dist/server/index.js",
     "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.web.json --noEmit",
     "test": "vitest run",

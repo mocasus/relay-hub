@@ -8,6 +8,7 @@ import { RelayRepository } from './db/repositories.js';
 import { SourcePoller } from './engine/poller.js';
 import { DeliveryWorker } from './engine/worker.js';
 import { BroadcastScheduler } from './engine/broadcast-scheduler.js';
+import { attachSystemAlertListeners } from './engine/alerts.js';
 import { createApiRouter } from './api/routes.js';
 import { localBaileys } from './adapters/destinations/whatsapp-baileys.js';
 
@@ -55,7 +56,11 @@ export function createApp(opts?: {
     });
   }
 
+  let detachAlerts: (() => void) | null = null;
   const startRuntimeLoops = () => {
+    if (!detachAlerts) {
+      detachAlerts = attachSystemAlertListeners(repo);
+    }
     poller.start();
     worker.start();
     scheduler.start();

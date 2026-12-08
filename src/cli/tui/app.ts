@@ -17,11 +17,29 @@ import {
   type HitRegion,
   type LiveEventEntry,
   type Rect,
+  type StreamFilter,
   type TuiActions,
   type TuiState,
   type TuiTabKey,
   type ViewDefinition,
 } from './state.js';
+
+const STREAM_FILTERS: readonly StreamFilter[] = ['ALL', 'DELIVERY', 'ERROR', 'WA'];
+
+export function filterLiveEvents(events: LiveEventEntry[], filter: StreamFilter): LiveEventEntry[] {
+  if (filter === 'ALL') return events;
+  if (filter === 'ERROR') {
+    return events.filter((e) => e.level === 'err');
+  }
+  if (filter === 'WA') {
+    return events.filter((e) => e.category === 'wa' || e.tag.trim() === 'WHATSAPP');
+  }
+  return events.filter(
+    (e) =>
+      e.category === 'delivery' ||
+      ['DELIVERED', 'PENDING', 'DRAFT', 'FAILED', 'SKIPPED'].includes(e.tag.trim())
+  );
+}
 
 function summarizeHubEvent(evt: HubEvent, privacy: boolean): LiveEventEntry {
   const payload = evt.payload ?? {};
@@ -33,28 +51,41 @@ function summarizeHubEvent(evt: HubEvent, privacy: boolean): LiveEventEntry {
     return {
       at: evt.at,
       tag: status.padEnd(10),
-      summary: `delivery ${id || 'batch'} · ${String(payload.detail ?? payload.count ?? status)}`,
+      summary: `delivery ${id || 'batch'} · ${String(payload.error ?? payload.detail ?? payload.count ?? status)}`,
       level,
+      category: 'delivery',
     };
   }
   if (evt.type === 'source.polled') {
     const src = maskSensitive(String(payload.sourceName ?? payload.sourceId ?? 'source'), privacy);
+    if (payload.error) {
+      return {
+        at: evt.at,
+        tag: payload.authExpired ? 'X AUTH ERR' : 'POLL ERR  ',
+        summary: `${src} · ${String(payload.error)}`,
+        level: 'err',
+        category: 'source',
+      };
+    }
     return {
       at: evt.at,
       tag: 'POLLED    ',
       summary: `${src} · fetched=${String(payload.fetchedCount ?? 0)} new=${String(payload.newItemsCount ?? 0)}`,
       level: 'muted',
+      category: 'source',
     };
   }
   if (evt.type === 'whatsapp.updated') {
     const st = String(payload.status ?? 'UPDATED').toUpperCase();
     const phone = payload.phone ? ` (${maskSensitive(String(payload.phone), privacy)})` : '';
-    const level = st === 'CONNECTED' ? 'live' : st === 'ERROR' ? 'err' : 'warn';
+    const loggedOut = payload.reason === 'logged_out';
+    const level = st === 'CONNECTED' ? 'live' : st === 'ERROR' || loggedOut ? 'err' : 'warn';
     return {
       at: evt.at,
       tag: 'WHATSAPP  ',
-      summary: `${String(payload.accountId ?? 'primary')} · ${st}${phone}`,
+      summary: `${String(payload.accountId ?? 'primary')} · ${st}${loggedOut ? ' (LOGGED OUT)' : ''}${phone}`,
       level,
+      category: 'wa',
     };
   }
   return {
@@ -62,6 +93,7 @@ function summarizeHubEvent(evt: HubEvent, privacy: boolean): LiveEventEntry {
     tag: 'SETTINGS  ',
     summary: Object.keys(payload).join(', ') || 'updated',
     level: 'muted',
+    category: 'settings',
   };
 }
 
@@ -297,36 +329,69 @@ export function renderShellFrame(
   if (streamHeight > 0) {
     const streamTop = middleTop + middleHeight;
     const streamRect: Rect = { x: 0, y: streamTop, w: W, h: streamHeight };
+    const filteredEvents = filterLiveEvents(state.liveEvents, state.streamFilter);
+    const countLabel =
+      state.streamFilter === 'ALL'
+        ? `${filteredEvents.length}`
+        : `${filteredEvents.length}/${state.liveEvents.length}`;
+
     buf.drawBox(streamRect.x, streamRect.y, streamRect.w, streamRect.h, {
       borderStyle: {
         fg: state.focusedPane === 'stream' ? THEME.borderFocus : THEME.borderDim,
         bg: THEME.bgCanvas,
       },
-      title: `LIVE STREAM · SSE (${state.liveEvents.length})`,
+      title: `LIVE STREAM · SSE (${countLabel})`,
       titleStyle: {
         fg: state.focusedPane === 'stream' ? THEME.fgPrimary : THEME.fgSecondary,
         bg: THEME.bgCanvas,
         bold: state.focusedPane === 'stream',
       },
-      rightTitle: '[L] ukuran',
+      rightTitle: W >= 74 ? '[F] filter · [L] ukuran' : '[L]',
       rightTitleStyle: { fg: THEME.fgMuted, bg: THEME.bgCanvas },
     });
+
     hitRegions.push({ rect: streamRect, kind: 'pane', pane: 'stream' });
 
+    // Clickable filter chips inside stream top border when space allows
+    if (W >= 82) {
+      const pills: Array<{ key: StreamFilter; label: string }> = [
+        { key: 'ALL', label: 'ALL' },
+        { key: 'DELIVERY', label: 'DEL' },
+        { key: 'ERROR', label: 'ERR' },
+        { key: 'WA', label: 'WA' },
+      ];
+      let px = Math.max(30, W - 50);
+      for (const pill of pills) {
+        const active = state.streamFilter === pill.key;
+        const text = ` ${pill.label} `;
+        const fg = active
+          ? pill.key === 'ERROR'
+            ? THEME.signalErr
+            : THEME.signalLive
+          : THEME.fgMuted;
+        const bg = active ? THEME.bgSelected : THEME.bgCanvas;
+        buf.writeText(px, streamTop, text, { fg, bg, bold: active }, text.length);
+        hitRegions.push({
+          rect: { x: px, y: streamTop, w: text.length, h: 1 },
+          kind: 'streamFilter',
+          streamFilter: pill.key,
+        });
+        px += text.length + 1;
+      }
+    }
+
     const maxLines = Math.max(1, streamHeight - 2);
-    const total = state.liveEvents.length;
+    const total = filteredEvents.length;
     if (total === 0) {
-      buf.writeText(
-        2,
-        streamTop + 1,
-        'Menunggu event real-time dari server RelayHub (/api/events)...',
-        { fg: THEME.fgMuted },
-        W - 4
-      );
+      const emptyMsg =
+        state.liveEvents.length === 0
+          ? 'Menunggu event real-time dari server RelayHub (/api/events)...'
+          : `Tidak ada event untuk filter ${state.streamFilter}. Tekan [F] untuk ganti filter.`;
+      buf.writeText(2, streamTop + 1, emptyMsg, { fg: THEME.fgMuted }, W - 4);
     } else {
       const clampedOffset = Math.max(0, Math.min(state.streamScroll, Math.max(0, total - maxLines)));
       const start = Math.max(0, total - maxLines - clampedOffset);
-      const visible = state.liveEvents.slice(start, start + maxLines).reverse();
+      const visible = filteredEvents.slice(start, start + maxLines).reverse();
       visible.forEach((entry, idx) => {
         const y = streamTop + 1 + idx;
         const time = new Date(entry.at).toTimeString().slice(0, 8);
@@ -372,6 +437,7 @@ export function renderShellFrame(
         ['w', 'Ws'],
         ['m', 'Mode'],
         ['p', 'Priv'],
+        ['F', 'Flt'],
         ['L', 'Log'],
         ['?', 'Help'],
         ['q', 'Keluar'],
@@ -630,6 +696,24 @@ export async function launchTui(
       };
       requestRender();
     },
+    openInlineEditor: (opts) => {
+      const normalized = opts.initialText.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+      const lines = normalized.length > 0 ? normalized.split('\n') : [''];
+      const lastRow = lines.length - 1;
+      state.overlay = {
+        type: 'editor',
+        title: opts.title,
+        subtitle: opts.subtitle,
+        lines,
+        cursorRow: lastRow,
+        cursorCol: lines[lastRow].length,
+        scrollTop: 0,
+        submitting: false,
+        error: null,
+        onSave: opts.onSave,
+      };
+      requestRender();
+    },
     editInExternalEditor: async (initialText, ext) => {
       const res = await openExternalEditor(session, initialText, ext);
       prevBuffer = null;
@@ -705,6 +789,12 @@ export async function launchTui(
           }
           if (region.kind === 'tab' && region.tab) {
             actions.setTab(region.tab);
+            return;
+          }
+          if (region.kind === 'streamFilter' && region.streamFilter) {
+            state.streamFilter = region.streamFilter;
+            state.streamScroll = 0;
+            requestRender();
             return;
           }
           if (region.kind === 'pane' && region.pane) {
@@ -784,6 +874,13 @@ export async function launchTui(
     if (evt.name === 'p' && state.activeTab !== 'sources') {
       state.privacyMode = !state.privacyMode;
       notify(state.privacyMode ? 'Mode Privasi aktif.' : 'Mode Privasi nonaktif.', 'live');
+      return;
+    }
+    if (evt.name === 'F') {
+      const idx = STREAM_FILTERS.indexOf(state.streamFilter);
+      state.streamFilter = STREAM_FILTERS[(idx + 1) % STREAM_FILTERS.length];
+      state.streamScroll = 0;
+      notify(`Filter Live Stream: ${state.streamFilter}`, 'live');
       return;
     }
     if (evt.name === 'L') {

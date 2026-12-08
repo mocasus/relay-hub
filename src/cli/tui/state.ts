@@ -30,6 +30,7 @@ export type TuiTabKey =
 
 export type FocusedPane = 'list' | 'inspector' | 'stream';
 export type StreamLayoutMode = 'compact' | 'expanded' | 'hidden';
+export type StreamFilter = 'ALL' | 'DELIVERY' | 'ERROR' | 'WA';
 
 export const TUI_TABS: ReadonlyArray<{ key: TuiTabKey; num: string; label: string }> = [
   { key: 'overview', num: '1', label: 'Overview' },
@@ -51,10 +52,11 @@ export interface Rect {
 
 export interface HitRegion {
   rect: Rect;
-  kind: 'tab' | 'pane' | 'listRow' | 'streamToggle';
+  kind: 'tab' | 'pane' | 'listRow' | 'streamToggle' | 'streamFilter';
   tab?: TuiTabKey;
   pane?: FocusedPane;
   rowIndex?: number;
+  streamFilter?: StreamFilter;
 }
 
 export interface LiveEventEntry {
@@ -62,6 +64,7 @@ export interface LiveEventEntry {
   tag: string;
   summary: string;
   level: 'live' | 'warn' | 'err' | 'muted';
+  category?: 'delivery' | 'source' | 'wa' | 'settings';
 }
 
 export interface FormField {
@@ -120,6 +123,18 @@ export type OverlayState =
       error: string | null;
       submitting: boolean;
       onSubmit: (values: Record<string, string>) => Promise<void>;
+    }
+  | {
+      type: 'editor';
+      title: string;
+      subtitle?: string;
+      lines: string[];
+      cursorRow: number;
+      cursorCol: number;
+      scrollTop: number;
+      submitting: boolean;
+      error: string | null;
+      onSave: (text: string) => Promise<void>;
     };
 
 export interface ToastNotice {
@@ -142,6 +157,7 @@ export interface TuiState {
   activeTab: TuiTabKey;
   focusedPane: FocusedPane;
   streamMode: StreamLayoutMode;
+  streamFilter: StreamFilter;
   privacyMode: boolean;
   sseConnected: boolean;
   sseLatencyMs: number | null;
@@ -199,6 +215,7 @@ export function createInitialState(opts: {
     activeTab: 'overview',
     focusedPane: 'list',
     streamMode: 'compact',
+    streamFilter: 'ALL',
     privacyMode: false,
     sseConnected: false,
     sseLatencyMs: null,
@@ -254,6 +271,12 @@ export interface TuiActions {
     subtitle?: string;
     items: PickerItem[];
     onSelect: (item: PickerItem) => Promise<void>;
+  }) => void;
+  openInlineEditor: (opts: {
+    title: string;
+    subtitle?: string;
+    initialText: string;
+    onSave: (text: string) => Promise<void>;
   }) => void;
   editInExternalEditor: (initialText: string, ext?: string) => Promise<{
     text: string;

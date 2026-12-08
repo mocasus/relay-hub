@@ -38,7 +38,7 @@ function getFilteredDeliveries(state: TuiState) {
 
 export const queueView: ViewDefinition = {
   title: 'QUEUE & KURASI',
-  footerHints: '[[ / ]] Filter Status  [a/A] Approve  [e] Edit $EDITOR  [r/R] Retry  [s] Kirim Skrg',
+  footerHints: '[[ / ]] Filter  [a/A] Approve  [e] Editor Inline  [E] $EDITOR  [r/R] Retry  [s] Kirim',
 
   getItemCount: (state) => getFilteredDeliveries(state).length,
 
@@ -178,8 +178,8 @@ export const queueView: ViewDefinition = {
         ['a', 'Appr'],
         ['A', 'All'],
         ['e', 'Edit'],
+        ['E', '$ED'],
         ['r', 'Retry'],
-        ['R', 'All'],
         ['s', 'Kirim'],
       ],
       { bg: THEME.bgSurface, keyFg: THEME.signalLive }
@@ -229,6 +229,24 @@ export const queueView: ViewDefinition = {
     }
 
     if (key.name === 'e') {
+      if (d.status !== 'DRAFT') {
+        actions.notify('Hanya item berstatus DRAFT yang bisa diedit caption-nya.', 'warn');
+        return true;
+      }
+      actions.openInlineEditor({
+        title: `EDIT CAPTION DRAFT · ${d.id.slice(0, 8)}`,
+        subtitle: `${d.sourceName ?? '-'} -> ${d.destinationName ?? '-'} (Ctrl+S simpan & setujui)`,
+        initialText: d.renderedText ?? d.item?.text ?? '',
+        onSave: async (text) => {
+          await actions.client.approveDelivery(d.id, text);
+          actions.notify(`Draft ${d.id.slice(0, 8)} diperbarui & disetujui.`, 'live');
+          await actions.refreshAll(true);
+        },
+      });
+      return true;
+    }
+
+    if (key.name === 'E') {
       if (d.status !== 'DRAFT') {
         actions.notify('Hanya item berstatus DRAFT yang bisa diedit caption-nya.', 'warn');
         return true;

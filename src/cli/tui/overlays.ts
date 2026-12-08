@@ -179,9 +179,9 @@ export function renderOverlay(buf: CellBuffer, state: TuiState): void {
       ['w', 'Buka Workspace Switcher'],
       ['m', 'Ganti Relay Mode (Autopilot / Kurasi / Standby)'],
       ['p', 'Toggle Privacy Mode (sensor nomor WA, handle, URL)'],
-      ['L', 'Ubah tinggi Live Stream SSE (compact / expanded / hidden)'],
+      ['L / F', 'Ukuran Live Stream SSE (L) & Filter ALL/DEL/ERR/WA (F)'],
       ['r', 'Refresh semua data dari server'],
-      ['e', 'Edit teks panjang atau JSON config lanjutan di $EDITOR'],
+      ['e / E', 'Edit teks multi-baris di modal inline (e) atau $EDITOR eksternal (E)'],
       ['?', 'Buka / tutup panduan keybindings ini'],
       ['q / Ctrl+C', 'Keluar rapi dan pulihkan terminal'],
     ];
@@ -476,12 +476,109 @@ export function renderOverlay(buf: CellBuffer, state: TuiState): void {
       { fg: THEME.fgMuted, bg: THEME.bgSurface },
       r.w
     );
+    return;
+  }
+
+  if (ov.type === 'editor') {
+    const r = drawCenteredBox(Math.min(82, W - 4), Math.min(22, H - 2), ov.title, 'Ctrl+S simpan · Esc batal', 1);
+    let y = r.y;
+    if (ov.subtitle) {
+      buf.writeText(r.x, y, truncateWidth(ov.subtitle, r.w), { fg: THEME.fgSecondary, bg: THEME.bgSurface }, r.w);
+      y += 1;
+    }
+
+    const footerLines = ov.error ? 3 : 2;
+    const editorH = Math.max(3, r.y + r.h - y - footerLines);
+    const gutterW = 4; // "01 │"
+    const textW = Math.max(10, r.w - gutterW - 1);
+
+    if (ov.cursorRow < ov.scrollTop) {
+      ov.scrollTop = ov.cursorRow;
+    } else if (ov.cursorRow >= ov.scrollTop + editorH) {
+      ov.scrollTop = ov.cursorRow - editorH + 1;
+    }
+
+    for (let i = 0; i < editorH; i += 1) {
+      const rowIdx = ov.scrollTop + i;
+      const rowY = y + i;
+      const isCursorRow = rowIdx === ov.cursorRow;
+      const rowBg = isCursorRow ? THEME.bgSelected : THEME.bgElevated;
+      buf.fillRect(r.x, rowY, r.w, 1, { bg: rowBg });
+
+      if (rowIdx < ov.lines.length) {
+        const num = String(rowIdx + 1).padStart(2, ' ');
+        buf.writeText(r.x, rowY, `${num} │`, { fg: isCursorRow ? THEME.signalLive : THEME.fgMuted, bg: rowBg }, gutterW);
+        const rawLine = ov.lines[rowIdx];
+        if (isCursorRow) {
+          const col = Math.max(0, Math.min(ov.cursorCol, rawLine.length));
+          const colOffset = Math.max(0, col - (textW - 2));
+          const before = rawLine.slice(colOffset, col);
+          const after = rawLine.slice(col, colOffset + textW - 1);
+          const composed = `${before}▏${after}`;
+          buf.writeText(r.x + gutterW + 1, rowY, truncateWidth(composed, textW), { fg: THEME.fgPrimary, bg: rowBg }, textW);
+        } else {
+          buf.writeText(r.x + gutterW + 1, rowY, truncateWidth(rawLine, textW), { fg: THEME.fgSecondary, bg: rowBg }, textW);
+        }
+      } else {
+        buf.writeText(r.x, rowY, ' ~ │', { fg: THEME.borderMuted, bg: THEME.bgElevated }, gutterW);
+      }
+    }
+
+    const totalText = ov.lines.join('\n');
+    const len = totalText.length;
+    const statsY = r.y + r.h - footerLines;
+    const statsText = `Ln ${ov.cursorRow + 1}/${ov.lines.length} · Col ${ov.cursorCol + 1} · ${len} chars · Discord ${len}/2000 · WA/TG ${len}/4096`;
+    buf.writeText(
+      r.x,
+      statsY,
+      truncateWidth(statsText, r.w),
+      { fg: len > 2000 ? THEME.signalWarn : THEME.fgMuted, bg: THEME.bgSurface },
+      r.w
+    );
+
+    if (ov.error) {
+      buf.writeText(r.x, r.y + r.h - 2, truncateWidth(ov.error, r.w), { fg: THEME.signalErr, bg: THEME.bgSurface }, r.w);
+    }
+
+    buf.writeText(
+      r.x,
+      r.y + r.h - 1,
+      ov.submitting ? 'Menyimpan...' : '[Enter] Baris Baru  [Ctrl+S] Simpan  [Esc] Batal',
+      { fg: THEME.fgMuted, bg: THEME.bgSurface },
+      r.w
+    );
   }
 }
 
 export function handleOverlayPaste(text: string, state: TuiState, actions: TuiActions): void {
   const ov = state.overlay;
   if (!ov) return;
+
+  if (ov.type === 'editor') {
+    const normalized = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    if (!normalized) return;
+    const pasted = normalized.split('\n');
+    const curLine = ov.lines[ov.cursorRow] ?? '';
+    const before = curLine.slice(0, ov.cursorCol);
+    const after = curLine.slice(ov.cursorCol);
+
+    if (pasted.length === 1) {
+      ov.lines[ov.cursorRow] = `${before}${pasted[0]}${after}`;
+      ov.cursorCol += pasted[0].length;
+    } else {
+      const first = `${before}${pasted[0]}`;
+      const middle = pasted.slice(1, -1);
+      const lastPart = pasted[pasted.length - 1];
+      const last = `${lastPart}${after}`;
+      ov.lines.splice(ov.cursorRow, 1, first, ...middle, last);
+      ov.cursorRow += pasted.length - 1;
+      ov.cursorCol = lastPart.length;
+    }
+    ov.error = null;
+    actions.requestRender();
+    return;
+  }
+
   const flat = text.replace(/\r?\n/g, ' ').trim();
   if (!flat) return;
 
@@ -807,6 +904,128 @@ export async function handleOverlayKey(
         actions.requestRender();
         return true;
       }
+    }
+    return true;
+  }
+
+  if (ov.type === 'editor') {
+    if (key.name === 'escape') {
+      state.overlay = null;
+      actions.requestRender();
+      return true;
+    }
+    if (key.ctrl && key.name === 's' && !ov.submitting) {
+      ov.submitting = true;
+      ov.error = null;
+      actions.requestRender();
+      const text = ov.lines.join('\n');
+      const onSave = ov.onSave;
+      try {
+        await onSave(text);
+        if (state.overlay === ov) {
+          state.overlay = null;
+        }
+        actions.requestRender();
+      } catch (err) {
+        ov.submitting = false;
+        ov.error = err instanceof Error ? err.message : String(err);
+        actions.requestRender();
+      }
+      return true;
+    }
+    if (ov.submitting) return true;
+
+    const line = ov.lines[ov.cursorRow] ?? '';
+    if (key.name === 'enter') {
+      const before = line.slice(0, ov.cursorCol);
+      const after = line.slice(ov.cursorCol);
+      ov.lines[ov.cursorRow] = before;
+      ov.lines.splice(ov.cursorRow + 1, 0, after);
+      ov.cursorRow += 1;
+      ov.cursorCol = 0;
+      actions.requestRender();
+      return true;
+    }
+    if (key.name === 'backspace') {
+      if (ov.cursorCol > 0) {
+        ov.lines[ov.cursorRow] = line.slice(0, ov.cursorCol - 1) + line.slice(ov.cursorCol);
+        ov.cursorCol -= 1;
+      } else if (ov.cursorRow > 0) {
+        const prev = ov.lines[ov.cursorRow - 1];
+        ov.cursorCol = prev.length;
+        ov.lines[ov.cursorRow - 1] = prev + line;
+        ov.lines.splice(ov.cursorRow, 1);
+        ov.cursorRow -= 1;
+      }
+      actions.requestRender();
+      return true;
+    }
+    if (key.name === 'delete') {
+      if (ov.cursorCol < line.length) {
+        ov.lines[ov.cursorRow] = line.slice(0, ov.cursorCol) + line.slice(ov.cursorCol + 1);
+      } else if (ov.cursorRow < ov.lines.length - 1) {
+        ov.lines[ov.cursorRow] = line + ov.lines[ov.cursorRow + 1];
+        ov.lines.splice(ov.cursorRow + 1, 1);
+      }
+      actions.requestRender();
+      return true;
+    }
+    if (key.name === 'left') {
+      if (ov.cursorCol > 0) {
+        ov.cursorCol -= 1;
+      } else if (ov.cursorRow > 0) {
+        ov.cursorRow -= 1;
+        ov.cursorCol = ov.lines[ov.cursorRow].length;
+      }
+      actions.requestRender();
+      return true;
+    }
+    if (key.name === 'right') {
+      if (ov.cursorCol < line.length) {
+        ov.cursorCol += 1;
+      } else if (ov.cursorRow < ov.lines.length - 1) {
+        ov.cursorRow += 1;
+        ov.cursorCol = 0;
+      }
+      actions.requestRender();
+      return true;
+    }
+    if (key.name === 'up') {
+      if (ov.cursorRow > 0) {
+        ov.cursorRow -= 1;
+        ov.cursorCol = Math.min(ov.cursorCol, ov.lines[ov.cursorRow].length);
+      }
+      actions.requestRender();
+      return true;
+    }
+    if (key.name === 'down') {
+      if (ov.cursorRow < ov.lines.length - 1) {
+        ov.cursorRow += 1;
+        ov.cursorCol = Math.min(ov.cursorCol, ov.lines[ov.cursorRow].length);
+      }
+      actions.requestRender();
+      return true;
+    }
+    if (key.name === 'home') {
+      ov.cursorCol = 0;
+      actions.requestRender();
+      return true;
+    }
+    if (key.name === 'end') {
+      ov.cursorCol = line.length;
+      actions.requestRender();
+      return true;
+    }
+    if (key.name === 'tab') {
+      ov.lines[ov.cursorRow] = line.slice(0, ov.cursorCol) + '  ' + line.slice(ov.cursorCol);
+      ov.cursorCol += 2;
+      actions.requestRender();
+      return true;
+    }
+    if (!key.ctrl && !key.alt && key.name.length === 1) {
+      ov.lines[ov.cursorRow] = line.slice(0, ov.cursorCol) + key.name + line.slice(ov.cursorCol);
+      ov.cursorCol += 1;
+      actions.requestRender();
     }
     return true;
   }

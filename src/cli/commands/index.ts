@@ -3,6 +3,7 @@ import { RelayHubApiError } from '../client.js';
 import { ansi, shouldUseColor } from '../format.js';
 import { resolveRuntime, type RuntimeHandle, type RuntimeOptions } from '../runtime.js';
 import { runLaunchCommand } from '../launcher.js';
+import { runDaemonCommand } from '../daemon.js';
 import {
   runLogsCommand,
   runModeCommand,
@@ -44,7 +45,7 @@ const DEFAULT_IO: CliIo = {
 export function renderHelpText(color: boolean): string {
   const s = ansi(color);
   return [
-    `${s.bold('RELAYHUB')} ${s.muted('v2.0.0')} — Dual-Interface Auto-Post Hub (CLI/TUI & Web GUI)`,
+    `${s.bold('RELAYHUB')} ${s.muted('v2.1.0')} — Dual-Interface Auto-Post Hub (CLI/TUI & Web GUI)`,
     '',
     `${s.secondary('USAGE')}`,
     '  relayhub                        Buka Split Ops Console TUI (Smart Attach / Embedded)',
@@ -52,6 +53,7 @@ export function renderHelpText(color: boolean): string {
     '  relayhub tui                    Buka Split Ops Console TUI',
     '  relayhub gui [--port N] [--open] Jalankan Web GUI + API server',
     '  relayhub server [--no-gui]      Jalankan server foreground (headless dengan --no-gui)',
+    '  relayhub daemon start|stop|restart|status|logs  Kelola background daemon permanen',
     '  relayhub <command> [args]       Jalankan perintah cepat non-interaktif',
     '',
     `${s.secondary('COMMANDS')}`,
@@ -93,7 +95,7 @@ export async function runCli(
   const color = !json && shouldUseColor(noColor, io.isTty);
 
   if (getBoolFlag(parsed.flags, 'version')) {
-    io.stdout(json ? '{"version":"2.0.0"}\n' : 'relayhub v2.0.0\n');
+    io.stdout(json ? '{"version":"2.1.0"}\n' : 'relayhub v2.1.0\n');
     return 0;
   }
 
@@ -144,6 +146,8 @@ export async function runCli(
         return await runServerMode(parsed, ctx, { serveGui: true });
       case 'server':
         return await runServerMode(parsed, ctx, { serveGui: !getBoolFlag(parsed.flags, 'no-gui') });
+      case 'daemon':
+        return await runDaemonCommand(parsed, ctx);
       case 'status':
         return await runStatusCommand(parsed, ctx);
       case 'mode':

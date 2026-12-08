@@ -225,7 +225,16 @@ export class BaileysSessionManager {
             }, 3_500);
           }
 
-          hubEvents.publish('whatsapp.updated', { accountId: this.accountId, status: this.status });
+          const reason = this.manualDisconnect
+            ? 'manual'
+            : loggedOut
+              ? 'logged_out'
+              : 'reconnecting';
+          hubEvents.publish('whatsapp.updated', {
+            accountId: this.accountId,
+            status: this.status,
+            reason,
+          });
         }
       });
     } catch (error) {

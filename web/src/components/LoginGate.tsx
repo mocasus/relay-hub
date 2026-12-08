@@ -79,7 +79,7 @@ export function LoginGate({ theme, onToggleTheme, onUnlocked }: LoginGateProps) 
         <div className="flex items-center gap-2.5">
           <RelayHubLogo size={22} mode="autopilot" />
           <span className="hidden rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-0.5 font-mono text-[10px] text-[var(--fg-secondary)] sm:inline-block">
-            v2.0
+            v2.1
           </span>
         </div>
 

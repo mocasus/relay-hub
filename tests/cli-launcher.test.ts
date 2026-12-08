@@ -4,8 +4,8 @@ import { parseEditorCommandLine } from '../src/cli/tui/core/editor.js';
 import { runCli } from '../src/cli/commands/index.js';
 
 describe('Interactive RelayHub Launcher & Polish', () => {
-  it('renders clean zero-emoji launcher menu with all 4 interface modes and narrow truncation', () => {
-    expect(LAUNCH_OPTIONS.map((o) => o.id)).toEqual(['cli', 'gui', 'both', 'headless']);
+  it('renders clean zero-emoji launcher menu with all 5 interface modes and narrow truncation', () => {
+    expect(LAUNCH_OPTIONS.map((o) => o.id)).toEqual(['cli', 'gui', 'both', 'headless', 'daemon']);
 
     const output = renderLauncherMenu(1, { color: false, port: 3001, serverRunning: true, width: 100 });
     expect(output).toContain('RELAYHUB');
@@ -13,6 +13,7 @@ describe('Interactive RelayHub Launcher & Polish', () => {
     expect(output).toContain('2');
     expect(output).toContain('3');
     expect(output).toContain('4');
+    expect(output).toContain('5');
     expect(output).toContain('▎');
     expect(output).toContain('3001');
     expect(/\p{Extended_Pictographic}/u.test(output)).toBe(false);

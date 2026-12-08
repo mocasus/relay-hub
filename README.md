@@ -4,10 +4,10 @@
 
 # RelayHub
 
-Self-hosted multi-platform auto-post hub (**v2.0**) running on Node.js 24's built-in SQLite (`node:sqlite`), Express, and React. Monitor **10 native sources** and publish automatically to **5 native destinations** with multi-workspace isolation, a multi-account WhatsApp pool, local media uploads, and server-side PNG/text watermarking. Zero PostgreSQL or Redis required.
+Self-hosted multi-platform auto-post hub (**v2.1**) running on Node.js 24's built-in SQLite (`node:sqlite`), Express, React, and a native **Split Ops Console TUI**. Monitor **10 native sources** and publish automatically to **5 native destinations** with multi-workspace isolation, a multi-account WhatsApp pool, background daemon management, local media uploads, and server-side PNG/text watermarking. Zero PostgreSQL or Redis required.
 
 <p align="left">
-  <a href="https://github.com/mocasus/relay-hub/releases"><img src="https://img.shields.io/badge/version-2.0.0-18181b?style=flat" alt="Version 2.0.0" /></a>
+  <a href="https://github.com/mocasus/relay-hub/releases"><img src="https://img.shields.io/badge/version-2.1.0-18181b?style=flat" alt="Version 2.1.0" /></a>
   <img src="https://img.shields.io/badge/node-%3E%3D24.0.0-18181b?style=flat" alt="Node.js >=24" />
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-18181b?style=flat" alt="MIT License" /></a>
   <a href="https://github.com/mocasus/relay-hub/stargazers"><img src="https://img.shields.io/github/stars/mocasus/relay-hub?style=flat&color=18181b" alt="GitHub Stars" /></a>
@@ -87,7 +87,7 @@ Separate Sources, Destinations, Routes, Queue, Compose, Analytics, Relay Mode (`
 
 ### Operations, Privacy & Accessibility
 - **Display & Privacy**: True-Black Dark and WCAG AAA Light themes, 5 calibrated accent themes, Compact/Comfortable density, Telegram-style privacy blur, Auto-Blur on tab switch, live GitHub star counter, dynamic mode SVG favicon, and `375px` mobile support.
-- **Maintenance & Diagnostics**: Anti-spam delay + random jitter, configurable retry limits, failure alert webhooks (`alertWebhookUrl`), secret-redacted JSON config export/import, SQLite log cleanup, and `/api/diagnostics`.
+- **Maintenance, Auto-Alerts & Backoff**: Anti-spam delay + random jitter, per-source exponential auto-backoff on repeated poll failures (`5m`–`30m`), throttled alert webhooks (`alertWebhookUrl`) for permanent delivery failures, expired X cookies, and WhatsApp phone logouts, plus secret-redacted JSON config export/import, SQLite log cleanup, and `/api/diagnostics`.
 
 ---
 
@@ -136,12 +136,15 @@ cp .env.example .env
 npm install
 npm run build
 
-# Buka menu interaktif (pilih sendiri: CLI TUI / Web GUI / Keduanya / Headless)
-npm start            # atau: npm run relayhub
+# Buka menu interaktif (pilih: CLI TUI / Web GUI / Keduanya / Headless / Background Daemon)
+npm start            # atau: npm run run / npm run relayhub
 
 # Atau langsung jalankan salah satu mode tanpa menu:
 npm run gui          # Versi Web GUI (http://localhost:3001)
 npm run cli          # Versi Split Ops Console TUI (Smart Attach / Embedded)
+npm run daemon -- start   # Jalankan di background (tutup terminal tetap aktif)
+npm run daemon -- status  # Cek status, PID, URL, dan uptime daemon
+npm run daemon -- stop    # Hentikan background daemon
 ```
 
 Optional global command (`relayhub`) from any folder:
@@ -149,6 +152,9 @@ Optional global command (`relayhub`) from any folder:
 ```bash
 npm link
 relayhub                       # Split Ops Console TUI (Smart Attach / Embedded)
+relayhub launch                # Menu interaktif pilih mode tampilan
+relayhub daemon start          # Jalankan background daemon (Web GUI + Engine)
+relayhub daemon logs           # Lihat 50 baris log daemon terakhir
 relayhub gui --open            # Jalankan Web GUI & buka browser otomatis
 relayhub server --no-gui       # Jalankan engine + API headless (tanpa Web GUI)
 relayhub status                # Ringkasan koneksi, pipeline, dan antrean
@@ -158,9 +164,25 @@ relayhub logs                  # Stream SSE event real-time
 ```
 
 #### Dual-Interface Highlights (CLI / TUI)
-- **Split Ops Console TUI**: True-Black monochrome 3-pane terminal UI (`1–8` tabs, permanent List + Inspector + expandable Live SSE Stream `L`), keyboard (`j/k`, `Tab`, `/`, `Ctrl+K`, `w`, `m`, `p` Privacy Mode, `?`) + mouse click/scroll + `$EDITOR` (`e`) for long captions and advanced JSON filter/watermark editing.
-- **Smart Attach + Embedded Engine**: Automatically attaches to an already-running local/Docker/VPS server (`--url`, `--token` / `RELAYHUB_TOKEN`, `-w`), or spins up a single-owner embedded headless engine if none is running.
-- **Scriptable Subcommands**: Every non-interactive subcommand (`status`, `mode`, `workspace`, `wa`, `sources`, `dest`, `routes`, `queue`, `compose`, `broadcasts`, `analytics`, `settings`, `logs`) supports `--json` and respects `NO_COLOR`.
+
+```text
+◆ RELAYHUB · default · ● AUTOPILOT         WA ● CONNECTED +62812... · X ● OK · SSE ● 8ms · ATTACHED
+  1 Overview  2 Compose  3 Sources  4 Dest  5 Routes  6 Queue(2)  7 Analytics  8 Settings     ? Help
+╭─ ● OVERVIEW ─────────────────────────────────╮ ╭─ INSPECTOR ─────────────────────────────────────╮
+│  4 SOURCES   2 ROUTES   3 DEST   18 SENT 24H │ │  PIPELINE HEALTH · default                      │
+│  ─────────────────────────────────────────── │ │  WhatsApp  ● CONNECTED (+62812...)              │
+│  ▎ ● @technews    X     12m lalu             │ │  X Cookie  ● AKTIF                              │
+│    ● github-rel   GH    28m lalu             │ │  Queue     2 Draft · 0 Pending · 0 Failed       │
+╰──────────────────────────────────────────────╯ ╰─────────────────────────────────────────────────╯
+╭─ LIVE STREAM · SSE (12) ─────────────────────────────────  ALL  DEL  ERR  WA ─ [F] filter · [L] ─╮
+│  12:34:08  DELIVERED   delivery 9a1f2c0b · DELIVERED                                             │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+ 1-8 Tab  Tab Pane  / Cari  ^K Cmd  w Ws  m Mode  p Priv  F Flt  L Log  ? Help  q Keluar
+```
+
+- **Split Ops Console TUI**: True-Black `#09090B` / `#111114` double-buffered 3-pane terminal UI (`1–8` tabs, permanent List + Inspector + filterable Live SSE Stream `F` / `L`), keyboard (`j/k`, `Tab`, `/`, `Ctrl+K`, `w`, `m`, `p` Privacy Mode, `?`) + mouse click/scroll + **Inline Multi-Line Editor (`e`, `Ctrl+S`)** and external `$EDITOR` (`E`).
+- **Background Daemon + Smart Attach**: Start RelayHub permanently in the background (`relayhub daemon start`), then open/close the TUI anytime (`relayhub`) without interrupting auto-posting. Automatically attaches to running local/Docker/VPS instances (`--url`, `--token` / `RELAYHUB_TOKEN`, `-w`) or spawns an embedded engine if none is running.
+- **Scriptable Subcommands**: Every non-interactive subcommand (`status`, `mode`, `workspace`, `daemon`, `wa`, `sources`, `dest`, `routes`, `queue`, `compose`, `broadcasts`, `analytics`, `settings`, `logs`) supports `--json` and respects `NO_COLOR`.
 
 For development hot-reloading, run `npm run dev` (Web GUI on `http://localhost:5173`) or `npm run dev:cli` (TUI via `tsx`).
 
@@ -186,7 +208,7 @@ Use the **Persiapan 1-Klik** panel directly on **Overview**, or complete each st
 2. **Paste X Cookies (`Overview` → `Tempel Cookie X` or `Settings`)**: Sign in to `x.com` on a secondary account, copy cookies with **Cookie-Editor (Export JSON)** or DevTools **Copy as cURL**, paste into the single box, and click **Simpan & Tes Cookie**.
 3. **Add Destinations & Routes (`Setup 1-Klik` / `Destinations` / `Sources`)**: Auto-import owned/admin WhatsApp Channels or Groups in 1 click, or run **Setup Jalur Auto-Post (1-Klik)** to create Sources, Destination, and Routes together.
 
-See [CHANGELOG.md](./CHANGELOG.md) for the full release history (`v1.0.0` – `v2.0.0`).
+See [CHANGELOG.md](./CHANGELOG.md) for the full release history (`v1.0.0` – `v2.1.0`).
 
 ---
 

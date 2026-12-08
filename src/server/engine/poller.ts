@@ -5,7 +5,14 @@ import type { SourceAdapter } from '../adapters/sources/types.js';
 import { computeQuietHoursDelaySec, passesRouteFilters, renderTemplate } from './template.js';
 import { combineSelfThreads } from './thread-combiner.js';
 import { hubEvents } from './events.js';
+import { isXAuthFailure, sendSystemAlert } from './alerts.js';
 import { logger } from '../logger.js';
+
+export function computeSourceBackoffSec(baseIntervalSec: number, consecutiveFailures: number): number {
+  if (consecutiveFailures < 2) return baseIntervalSec;
+  const exponential = 300 * 2 ** (consecutiveFailures - 2);
+  return Math.min(1800, Math.max(baseIntervalSec, exponential));
+}
 
 export interface PollResult {
   sourceId: string;
@@ -18,11 +25,21 @@ export interface PollResult {
 export class SourcePoller {
   private timer: NodeJS.Timeout | null = null;
   private readonly inFlight = new Set<string>();
+  private readonly consecutiveFailures = new Map<string, number>();
+  private readonly backoffUntil = new Map<string, number>();
 
   constructor(
     private readonly repo: RelayRepository,
-    private readonly resolveAdapter: (type: SourceType) => SourceAdapter = getSourceAdapter
+    private readonly resolveAdapter: (type: SourceType) => SourceAdapter = getSourceAdapter,
+    private readonly alertFetch?: typeof fetch
   ) {}
+
+  getSourceBackoff(sourceId: string): { consecutiveFailures: number; backoffUntil: number | null } {
+    return {
+      consecutiveFailures: this.consecutiveFailures.get(sourceId) ?? 0,
+      backoffUntil: this.backoffUntil.get(sourceId) ?? null,
+    };
+  }
 
   start(): void {
     if (this.timer) return;
@@ -48,6 +65,9 @@ export class SourcePoller {
     for (const source of sources) {
       if (this.repo.getWorkspaceRelayMode(source.workspaceId) === 'paused') continue;
       if (this.inFlight.has(source.id)) continue;
+
+      const backoffTs = this.backoffUntil.get(source.id) ?? 0;
+      if (backoffTs > now) continue;
 
       const lastMs = source.lastPolledAt ? new Date(source.lastPolledAt).getTime() : 0;
       const due = !lastMs || now - lastMs >= source.pollIntervalSec * 1000;
@@ -210,6 +230,8 @@ export class SourcePoller {
 
       // Baseline seed on the first successful poll with items so old posts are never blasted to channels
       if (!source.seeded && !options?.forceEnqueueLatest) {
+        this.consecutiveFailures.delete(source.id);
+        this.backoffUntil.delete(source.id);
         const shouldMarkSeeded = posts.length > 0;
         this.repo.updateSource(source.id, {
           seeded: shouldMarkSeeded,
@@ -317,6 +339,8 @@ export class SourcePoller {
         }
       }
 
+      this.consecutiveFailures.delete(source.id);
+      this.backoffUntil.delete(source.id);
       this.repo.updateSource(source.id, {
         seeded: true,
         lastPolledAt: nowIso,
@@ -339,10 +363,40 @@ export class SourcePoller {
       };
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
-      logger.error({ err: error, sourceId }, 'Source polling failed');
+      const failures = (this.consecutiveFailures.get(source.id) ?? 0) + 1;
+      this.consecutiveFailures.set(source.id, failures);
+      const backoffSec = computeSourceBackoffSec(source.pollIntervalSec, failures);
+      if (failures >= 2) {
+        this.backoffUntil.set(source.id, Date.now() + backoffSec * 1000);
+      }
+
+      const persistedError =
+        failures >= 2 ? `${msg} (auto-backoff ${Math.round(backoffSec / 60)}m)` : msg;
+      logger.error({ err: error, sourceId, failures, backoffSec }, 'Source polling failed');
       this.repo.updateSource(source.id, {
         lastPolledAt: new Date().toISOString(),
-        lastError: msg,
+        lastError: persistedError,
+      });
+
+      const settings = this.repo.getSettings();
+      const xCookieExpired =
+        source.type === 'x' && Boolean(settings.xAuthToken.trim()) && isXAuthFailure(msg);
+      if (xCookieExpired) {
+        void sendSystemAlert({
+          webhookUrl: settings.alertWebhookUrl,
+          eventKey: 'x.cookie_expired',
+          event: 'x.cookie_expired',
+          content: `[RelayHub Alert] Cookie X (auth_token/ct0) kemungkinan kedaluwarsa saat polling "${source.name}": ${msg}. Perbarui cookie di Settings agar auto-post X tetap berjalan.`,
+          meta: { sourceId: source.id, sourceName: source.name, error: msg },
+          fetchImpl: this.alertFetch,
+        });
+      }
+
+      hubEvents.publish('source.polled', {
+        sourceId: source.id,
+        error: persistedError,
+        authExpired: xCookieExpired,
+        backoffSec: failures >= 2 ? backoffSec : 0,
       });
       throw error;
     } finally {

@@ -4,6 +4,7 @@ import type { RelayRepository } from '../db/repositories.js';
 import { getDestinationAdapter } from '../adapters/destinations/registry.js';
 import type { DestinationAdapter } from '../adapters/destinations/types.js';
 import { hubEvents } from './events.js';
+import { sendSystemAlert } from './alerts.js';
 import { prepareMediaWithWatermark } from './watermark.js';
 import { logger } from '../logger.js';
 
@@ -104,19 +105,14 @@ export class DeliveryWorker {
         } else {
           this.repo.markDeliveryFailed(job.id, msg);
           hubEvents.publish('delivery.updated', { deliveryId: job.id, status: 'FAILED', error: msg });
-          if (settings.alertWebhookUrl.trim()) {
-            void fetch(settings.alertWebhookUrl.trim(), {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                content: `[RelayHub Alert] Pengiriman ke "${dest.name}" gagal permanen (${job.attempts}/${job.maxAttempts}): ${msg}`,
-                event: 'delivery.failed',
-                destination: dest.name,
-                error: msg,
-              }),
-              signal: AbortSignal.timeout(8_000),
-            }).catch(() => {});
-          }
+          void sendSystemAlert({
+            webhookUrl: settings.alertWebhookUrl,
+            eventKey: `delivery.failed:${job.id}`,
+            event: 'delivery.failed',
+            content: `[RelayHub Alert] Pengiriman ke "${dest.name}" gagal permanen (${job.attempts}/${job.maxAttempts}): ${msg}`,
+            meta: { destination: dest.name, error: msg },
+            cooldownMs: 0,
+          });
         }
       }
 

@@ -99,7 +99,7 @@ export async function runServerMode(
 
   const s = ansi(ctx.color);
   ctx.io.stdout(
-    `\n${s.bold('RELAYHUB')} ${s.muted('v2.0.0')} ${opts.serveGui ? s.live('● WEB GUI + API') : s.warn('● HEADLESS SERVER')}\n` +
+    `\n${s.bold('RELAYHUB')} ${s.muted('v2.1.0')} ${opts.serveGui ? s.live('● WEB GUI + API') : s.warn('● HEADLESS SERVER')}\n` +
       `${formatKeyValue(
         [
           ['URL', s.primary(url)],

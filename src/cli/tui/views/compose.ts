@@ -88,7 +88,7 @@ function getFilteredBroadcasts(state: TuiState) {
 
 export const composeView: ViewDefinition = {
   title: 'COMPOSE & BROADCASTS',
-  footerHints: '[n] Baru  [e] Tulis $EDITOR  [r] Jalankan  [Space] Toggle  [d] Hapus',
+  footerHints: '[n] Baru  [e] Editor Inline  [E] $EDITOR  [r] Jalankan  [Space] Toggle  [d] Hapus',
 
   getItemCount: (state) => getFilteredBroadcasts(state).length,
 
@@ -98,7 +98,7 @@ export const composeView: ViewDefinition = {
     buf.writeText(
       rect.x,
       y,
-      `JADWAL BROADCAST (${items.length})  ·  [n] Baru  [e] $EDITOR`,
+      `JADWAL BROADCAST (${items.length})  ·  [n] Baru  [e] Editor`,
       { fg: THEME.fgSecondary, bold: true },
       rect.w
     );
@@ -108,7 +108,7 @@ export const composeView: ViewDefinition = {
 
     if (items.length === 0) {
       buf.writeText(rect.x, y, 'Belum ada broadcast terjadwal.', { fg: THEME.fgMuted }, rect.w);
-      buf.writeText(rect.x, y + 2, 'Tekan [n] untuk buat cepat atau [e] untuk menulis di $EDITOR.', { fg: THEME.fgSecondary }, rect.w);
+      buf.writeText(rect.x, y + 2, 'Tekan [n] untuk buat cepat atau [e] untuk editor multi-baris.', { fg: THEME.fgSecondary }, rect.w);
       return;
     }
 
@@ -234,7 +234,7 @@ export const composeView: ViewDefinition = {
         ['r', 'Run'],
         ['Spc', 'On/Off'],
         ['n', 'Baru'],
-        ['e', '$EDITOR'],
+        ['e', 'Edit'],
         ['d', 'Del'],
       ],
       { bg: THEME.bgSurface, keyFg: THEME.signalLive }
@@ -248,6 +248,22 @@ export const composeView: ViewDefinition = {
     }
 
     if (key.name === 'e') {
+      actions.openInlineEditor({
+        title: 'TULIS CAPTION BROADCAST (MULTI-BARIS)',
+        subtitle: 'Tekan Ctrl+S untuk lanjut memilih tujuan & jadwal kirim.',
+        initialText: '',
+        onSave: async (text) => {
+          const trimmed = text.trim();
+          if (!trimmed) {
+            throw new Error('Teks broadcast tidak boleh kosong.');
+          }
+          openComposeModal(state, actions, trimmed);
+        },
+      });
+      return true;
+    }
+
+    if (key.name === 'E') {
       const res = await actions.editInExternalEditor('', '.txt');
       if (res.error) {
         actions.notify(res.error, 'err');

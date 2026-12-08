@@ -2,6 +2,28 @@
 
 Catatan lengkap setiap pembaruan, perbaikan, dan fungsi pada RelayHub.
 
+## v2.1.0 — 2026-12-08
+
+### Dual-Interface: Split Ops Console TUI, Interactive Launcher & Scriptable CLI
+- **Interactive Mode Launcher (`npm start` / `npm run run` / `relayhub launch`)**: Menu interaktif bersih di terminal dengan navigasi keyboard (`↑/↓`, `1–5`) dan klik/scroll mouse untuk memilih **CLI Split Ops Console TUI**, **Web GUI (Browser)**, **Web GUI + CLI TUI (Keduanya)**, **Headless Server (API Only)**, atau **Background Daemon (Permanen)**.
+- **Split Ops Console TUI (`relayhub` / `npm run cli`)**: Antarmuka terminal True-Black `#09090B` / `#111114` double-buffered zero-flicker dengan 8 tab penuh paritas (`Overview`, `Compose`, `Sources`, `Destinations`, `Routes`, `Queue`, `Analytics`, `Settings`), split List + Inspector permanen, QR WhatsApp terminal (`small: true`), Command Palette (`Ctrl+K` / `:`), Workspace Switcher (`w`), Relay Mode Switcher (`m`), Privacy Mode (`p`), bracketed paste, serta dukungan mouse klik/scroll.
+- **Inline Multi-Line Editor Modal (`e`) & External `$EDITOR` (`E`)**: Edit caption draft di Queue atau tulis broadcast multi-baris di Compose langsung di dalam modal editor TUI (lengkap dengan nomor baris, `Enter` baris baru, multi-line paste, penghitung karakter Discord/WA/TG, dan simpan cepat `Ctrl+S`) tanpa perlu keluar ke Notepad, sambil tetap menyediakan `$EDITOR` eksternal di tombol `E`.
+- **Live Stream SSE Event Filter (`F` / klik chip)**: Filter panel Live Stream SSE di bagian bawah TUI ke `ALL`, `DELIVERY`, `ERROR`, atau `WA` secara real-time, termasuk menampilkan error polling sumber dan status WhatsApp logout.
+- **Smart Attach + Embedded Headless Engine (`data/.runtime.json`)**: CLI/TUI otomatis menempel ke server lokal/Docker/VPS yang sudah berjalan (`--url`, `--token` / `RELAYHUB_TOKEN`, `-w`), atau menjalankan engine headless tertanam dengan proteksi single-owner dan `PRAGMA busy_timeout = 5000`.
+- **Non-Interactive CLI (`--json`, `NO_COLOR`)**: Subcommand lengkap untuk automasi & piping (`status`, `mode`, `workspace`, `wa`, `sources`, `dest`, `routes`, `queue`, `compose`, `broadcasts`, `analytics`, `settings`, `logs`) dengan resolusi prefix ID 8–10 karakter.
+
+### Background Daemon, Auto-Alert & Per-Source Auto-Backoff
+- **Background Daemon Manager (`relayhub daemon start|stop|restart|status|logs` / `npm run daemon`)**: Jalankan RelayHub di background secara terlepas dari jendela terminal (`detached: true`, log tersimpan di `data/daemon.log`), sehingga menutup PowerShell/SSH tidak menghentikan auto-post dan TUI bisa attach/keluar kapan saja.
+- **Auto-Alert Webhook Cookie X Expired & WA Logout (`src/server/engine/alerts.ts`)**: Otomatis mengirim notifikasi ke `alertWebhookUrl` dengan cooldown 30 menit (anti-spam) saat Cookie X gagal dengan error autentikasi (`401`/`403`/expired) atau saat sesi WhatsApp logout dari HP (`DisconnectReason.loggedOut`).
+- **Per-Source Exponential Auto-Backoff (`src/server/engine/poller.ts`)**: Sumber yang gagal polling beruntun otomatis menerapkan backoff eksponensial (`5m` → `10m` → `20m` → maks `30m`), tercatat di `lastError`, dan langsung reset ke interval normal begitu poll berikutnya berhasil.
+
+### Perbaikan Stabilitas & UX
+- **Auto-Resume WhatsApp Baileys**: Memperbaiki bug sesi WhatsApp tersimpan yang tampil `DISCONNECTED` saat membuka TUI/server dengan sinkronisasi `startRuntimeLoops()` dan refresh otomatis saat SSE terhubung.
+- **Dekode Entitas HTML (`src/shared/html-entities.ts`)**: Otomatis mengubah entitas HTML seperti `&amp;`, `&gt;`, `&lt;`, `&quot;`, dan kode numerik menjadi karakter normal pada post X, RSS, YouTube, Telegram Public, pratinjau, template, dan worker pengiriman.
+- **Perbaikan Fokus Drawer & Layout Sources Web GUI**: Memperbaiki input di Drawer yang kehilangan fokus per ketikan (`onCloseRef`) dan merapikan preset interval polling di halaman Sources.
+
+---
+
 ## v2.0.0 — 2026-12-07
 
 ### Pilar 1: Multi-Workspace & Pool Multi-Account WhatsApp (Auto-Migrasi 100% Aman)
