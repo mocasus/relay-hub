@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { envConfig } from '../../server/config.js';
 import { createApp } from '../../server/index.js';
+import { logger } from '../../server/logger.js';
 import { localBaileys } from '../../server/adapters/destinations/whatsapp-baileys.js';
 import type { RelayMode } from '../../shared/types.js';
 import { getBoolFlag, getIntFlag, type ParsedArgs } from '../args.js';
@@ -135,7 +136,30 @@ export async function runServerMode(
   }
 
   await new Promise<void>((resolve) => {
+    const onUnhandledRejection = (reason: unknown) => {
+      logger.warn({ err: reason }, 'Unhandled promise rejection in server mode (kept alive)');
+    };
+    const onUncaughtException = (err: Error) => {
+      const msg = err?.message ?? String(err);
+      const code = (err as NodeJS.ErrnoException)?.code ?? '';
+      const isTransientNet =
+        /ECONNRESET|ETIMEDOUT|EPIPE|ENETUNREACH|EHOSTUNREACH|ECONNABORTED|ENOTFOUND|UND_ERR|socket|websocket|1006/i.test(
+          `${code} ${msg}`
+        );
+      if (isTransientNet) {
+        logger.warn({ err }, 'Transient uncaught network error in server mode (kept alive)');
+        return;
+      }
+      logger.error({ err }, 'Fatal uncaught exception in server mode');
+      shutdown();
+    };
+
+    let shuttingDown = false;
     const shutdown = () => {
+      if (shuttingDown) return;
+      shuttingDown = true;
+      process.off('unhandledRejection', onUnhandledRejection);
+      process.off('uncaughtException', onUncaughtException);
       poller.stop();
       worker.stop();
       scheduler.stop();
@@ -152,6 +176,9 @@ export async function runServerMode(
         });
       });
     };
+
+    process.on('unhandledRejection', onUnhandledRejection);
+    process.on('uncaughtException', onUncaughtException);
     process.once('SIGINT', shutdown);
     process.once('SIGTERM', shutdown);
   });

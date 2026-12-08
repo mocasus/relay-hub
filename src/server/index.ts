@@ -110,7 +110,18 @@ if (isEntryPoint) {
   };
 
   process.on('unhandledRejection', (reason) => {
-    logger.error({ err: reason }, 'Unhandled promise rejection');
+    logger.warn({ err: reason }, 'Unhandled promise rejection (kept alive)');
+  });
+
+  process.on('uncaughtException', (err) => {
+    const msg = err?.message ?? String(err);
+    const code = (err as NodeJS.ErrnoException)?.code ?? '';
+    if (/ECONNRESET|ETIMEDOUT|EPIPE|ENETUNREACH|EHOSTUNREACH|ECONNABORTED|ENOTFOUND|UND_ERR|socket|websocket|1006/i.test(`${code} ${msg}`)) {
+      logger.warn({ err }, 'Transient uncaught network error (kept alive)');
+      return;
+    }
+    logger.error({ err }, 'Fatal uncaught exception');
+    shutdown();
   });
 
   process.on('SIGINT', shutdown);

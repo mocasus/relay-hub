@@ -163,6 +163,18 @@ export class BaileysSessionManager {
 
       this.sock = sock;
 
+      // Guard raw WebSocket error events so sudden Wi-Fi drops (e.g. code 1006) never crash Node
+      try {
+        (sock.ws as { on?: (evt: string, fn: (err: unknown) => void) => void } | undefined)?.on?.(
+          'error',
+          (wsErr) => {
+            logger.warn({ err: wsErr, accountId: this.accountId }, 'Baileys WebSocket error');
+          }
+        );
+      } catch {
+        // ignore
+      }
+
       sock.ev.on('creds.update', () => {
         void saveCreds();
       });

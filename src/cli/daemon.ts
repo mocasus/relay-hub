@@ -301,7 +301,10 @@ export async function runDaemonCommand(parsed: ParsedArgs, ctx: CommandContext):
     }
     if (!status.running) {
       ctx.io.stdout(`${s.bold('RELAYHUB DAEMON')}  ${s.muted('○ STOPPED')}\n`);
-      ctx.io.stdout(`${s.muted('Jalankan:')} relayhub daemon start\n`);
+      ctx.io.stdout(`${s.muted('Jalankan:')} npm run daemon -- start\n`);
+      if (fs.existsSync(status.logPath)) {
+        ctx.io.stdout(`${s.muted('Cek log :')} npm run daemon -- logs\n`);
+      }
       return 0;
     }
     const displayUrl = status.url?.replace('127.0.0.1', 'localhost') ?? `http://localhost:${port}`;
