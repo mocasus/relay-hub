@@ -103,7 +103,7 @@ export const routesView: ViewDefinition = {
       const rowY = y + i;
       const isSel = idx === sel;
       const bg = isSel ? THEME.bgSelected : THEME.bgCanvas;
-      if (isSel) buf.fillRect(rect.x - 1, rowY, rect.w + 2, 1, { bg });
+      if (isSel) buf.fillRect(rect.x, rowY, rect.w - 1, 1, { bg });
 
       const sn = maskSensitive(srcMap.get(r.sourceId) ?? r.sourceId.slice(0, 8), state.privacyMode);
       const dn = maskSensitive(dstMap.get(r.destinationId) ?? r.destinationId.slice(0, 8), state.privacyMode);
@@ -189,12 +189,12 @@ export const routesView: ViewDefinition = {
       rect.y + rect.h - 1,
       rect.w,
       [
-        ['e', 'Edit Filter ($EDITOR)'],
+        ['e', 'Filter'],
         ['a', 'Auto/Draft'],
-        ['Space', 'Toggle'],
-        ['d', 'Hapus'],
+        ['Spc', 'On/Off'],
+        ['d', 'Del'],
       ],
-      { keyFg: THEME.signalLive }
+      { bg: THEME.bgSurface, keyFg: THEME.signalLive }
     );
   },
 

@@ -85,7 +85,7 @@ export const queueView: ViewDefinition = {
       const rowY = y + i;
       const isSel = idx === sel;
       const bg = isSel ? THEME.bgSelected : THEME.bgCanvas;
-      if (isSel) buf.fillRect(rect.x - 1, rowY, rect.w + 2, 1, { bg });
+      if (isSel) buf.fillRect(rect.x, rowY, rect.w - 1, 1, { bg });
 
       const src = maskSensitive(d.sourceName ?? '-', state.privacyMode);
       const dst = maskSensitive(d.destinationName ?? '-', state.privacyMode);
@@ -175,14 +175,14 @@ export const queueView: ViewDefinition = {
       rect.y + rect.h - 1,
       rect.w,
       [
-        ['a', 'Approve'],
+        ['a', 'Appr'],
         ['A', 'All'],
-        ['e', '$EDITOR'],
+        ['e', 'Edit'],
         ['r', 'Retry'],
         ['R', 'All'],
-        ['s', 'Kirim Skrg'],
+        ['s', 'Kirim'],
       ],
-      { keyFg: THEME.signalLive }
+      { bg: THEME.bgSurface, keyFg: THEME.signalLive }
     );
   },
 

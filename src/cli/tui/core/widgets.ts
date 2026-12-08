@@ -192,6 +192,27 @@ export function statusColor(status: string): string {
   return THEME.fgMuted;
 }
 
+export function formatPlatformTag(rawType: string): string {
+  const map: Record<string, string> = {
+    x: 'X',
+    youtube: 'YT',
+    'telegram-public': 'TG',
+    telegram: 'TG',
+    bluesky: 'BSKY',
+    instagram: 'IG',
+    tiktok: 'TT',
+    threads: 'THRD',
+    'github-releases': 'GH',
+    rss: 'RSS',
+    webhook: 'HOOK',
+    'whatsapp-channel': 'WA-CH',
+    'whatsapp-group': 'WA-GR',
+    discord: 'DC',
+    'webhook-out': 'WEBH',
+  };
+  return map[rawType] ?? rawType.toUpperCase().slice(0, 5);
+}
+
 export function drawActionBar(
   buf: CellBuffer,
   x: number,
@@ -200,22 +221,21 @@ export function drawActionBar(
   items: Array<[string, string]>,
   opts?: { bg?: string; keyFg?: string }
 ): void {
-  const bg = opts?.bg;
+  const bg = opts?.bg ?? THEME.bgSurface;
   const keyFg = opts?.keyFg ?? THEME.fgPrimary;
   let cx = x;
   const limit = x + width;
 
   for (let i = 0; i < items.length; i += 1) {
     const [key, label] = items[i];
-    const keyToken = `[${key}]`;
-    const needed = keyToken.length + 1 + label.length + (i < items.length - 1 ? 2 : 0);
-    if (cx + keyToken.length + 2 >= limit) break;
-    cx += buf.writeText(cx, y, keyToken, { fg: keyFg, bg, bold: true }, limit - cx);
+    const keyBadge = ` ${key} `;
+    const needed = keyBadge.length + 1 + label.length;
+    if (cx + needed > limit) break;
+    cx += buf.writeText(cx, y, keyBadge, { fg: keyFg, bg: THEME.bgKeycap, bold: true }, limit - cx);
     cx += buf.writeText(cx, y, ` ${label}`, { fg: THEME.fgSecondary, bg }, limit - cx);
     if (i < items.length - 1 && cx + 2 < limit) {
       cx += buf.writeText(cx, y, '  ', { bg }, limit - cx);
     }
-    if (needed <= 0) break;
   }
 }
 

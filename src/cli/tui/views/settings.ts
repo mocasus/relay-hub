@@ -79,7 +79,7 @@ export const settingsView: ViewDefinition = {
       if (rowY >= rect.y + rect.h) return;
       const isSel = idx === sel;
       const bg = isSel ? THEME.bgSelected : THEME.bgCanvas;
-      if (isSel) buf.fillRect(rect.x - 1, rowY, rect.w + 2, 1, { bg });
+      if (isSel) buf.fillRect(rect.x, rowY, rect.w - 1, 1, { bg });
 
       const sum = sec.summary(state);
       buf.writeText(rect.x, rowY, isSel ? '▎ ' : '  ', { fg: THEME.signalLive, bg, bold: isSel }, 2);

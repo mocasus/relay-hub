@@ -12,8 +12,9 @@ import {
   resolveDefaultDataDir,
   writeRuntimeFile,
 } from './config.js';
-import { ansi } from './format.js';
+import { ansi, stripAnsi } from './format.js';
 import type { RuntimeHandle } from './runtime.js';
+import { stringDisplayWidth } from './tui/core/buffer.js';
 import { parseInputChunk } from './tui/core/input.js';
 import type { CommandContext } from './commands/index.js';
 import { runServerMode } from './commands/core.js';
@@ -32,7 +33,7 @@ export const LAUNCH_OPTIONS: readonly LaunchOption[] = [
     key: '1',
     id: 'cli',
     label: 'CLI Split Ops Console TUI',
-    desc: 'Dashboard interaktif di terminal (Smart Attach / Embedded)',
+    desc: 'Dashboard interaktif real-time di terminal (Smart Attach)',
   },
   {
     key: '2',
@@ -44,76 +45,85 @@ export const LAUNCH_OPTIONS: readonly LaunchOption[] = [
     key: '3',
     id: 'both',
     label: 'Web GUI + CLI TUI (Keduanya)',
-    desc: 'Jalankan Web GUI di browser sekaligus buka TUI di terminal ini',
+    desc: 'Jalankan browser & terminal TUI secara bersamaan',
   },
   {
     key: '4',
     id: 'headless',
     label: 'Headless Server (API Only)',
-    desc: 'Engine & REST/SSE tanpa Web GUI (cocok untuk VPS / background)',
+    desc: 'Engine & REST/SSE tanpa Web GUI (hemat RAM untuk VPS)',
   },
 ];
 
+function fitPlain(text: string, maxW: number): string {
+  if (text.length <= maxW) return text;
+  return maxW > 1 ? `${text.slice(0, maxW - 1)}…` : text.slice(0, maxW);
+}
+
 export function renderLauncherMenu(
   selectedIndex: number,
-  opts?: { color?: boolean; port?: number; serverRunning?: boolean; width?: number }
+  opts?: { color?: boolean; port?: number; serverRunning?: boolean; width?: number; height?: number }
 ): string {
   const color = opts?.color ?? false;
   const port = opts?.port ?? envConfig.port;
-  const cols = Math.max(52, opts?.width ?? (process.stdout.columns || 80));
-  const innerW = Math.min(76, Math.max(46, cols - 6));
+  const cols = Math.max(54, opts?.width ?? (process.stdout.columns || 80));
+  const rows = Math.max(20, opts?.height ?? (process.stdout.rows || 24));
+  const innerW = Math.min(68, Math.max(46, cols - 6));
+  const boxW = innerW + 4;
+  const leftMargin = ' '.repeat(Math.max(1, Math.floor((cols - boxW) / 2)));
   const s = ansi(color);
 
-  const padLine = (content: string, visibleLen: number) => {
-    const pad = Math.max(0, innerW - visibleLen);
-    return `  ${s.muted('│')} ${content}${' '.repeat(pad)} ${s.muted('│')}`;
+  const boxRow = (styledContent: string) => {
+    const visible = stringDisplayWidth(stripAnsi(styledContent));
+    const pad = Math.max(0, innerW - visible);
+    return `${leftMargin}${s.muted('│')} ${styledContent}${' '.repeat(pad)} ${s.muted('│')}`;
   };
 
-  const titlePlain = '◆ RELAYHUB v2.0.0 — Pilih Mode Tampilan';
-  const statusPlain = opts?.serverRunning
-    ? `● Server aktif terdeteksi di http://localhost:${port}`
-    : `○ Port lokal default: http://localhost:${port}`;
+  const leftBrand = `${s.live('◆')} ${s.bold(s.primary('RELAYHUB'))} ${s.muted('v2.0.0')}`;
+  const rightStatusPlain = opts?.serverRunning ? `● :${port} AKTIF` : `○ :${port} SIAP`;
+  const rightStatusStyled = opts?.serverRunning ? s.live(rightStatusPlain) : s.muted(rightStatusPlain);
+  const headerGap = Math.max(
+    2,
+    innerW - stringDisplayWidth(stripAnsi(leftBrand)) - stringDisplayWidth(rightStatusPlain)
+  );
 
   const lines: string[] = [
-    '',
-    `  ${s.muted(`╭${'─'.repeat(innerW + 2)}╮`)}`,
-    padLine(
-      `${s.live('◆')} ${s.bold(s.primary('RELAYHUB'))} ${s.muted('v2.0.0')} ${s.secondary('— Pilih Mode Tampilan')}`,
-      titlePlain.length
-    ),
-    padLine(
-      opts?.serverRunning ? s.live(statusPlain) : s.muted(statusPlain),
-      statusPlain.length
-    ),
-    `  ${s.muted(`├${'─'.repeat(innerW + 2)}┤`)}`,
+    `${leftMargin}${s.muted(`╭${'─'.repeat(innerW + 2)}╮`)}`,
+    boxRow(`${leftBrand}${' '.repeat(headerGap)}${rightStatusStyled}`),
+    boxRow(s.secondary('Pilih mode tampilan yang ingin dijalankan:')),
+    `${leftMargin}${s.muted(`├${'─'.repeat(innerW + 2)}┤`)}`,
+    boxRow(''),
   ];
 
-  const compact = innerW < 68;
-  const labelW = compact ? 24 : 29;
-  const descMax = Math.max(10, innerW - labelW - 9);
-
+  const descMax = Math.max(20, innerW - 7);
   LAUNCH_OPTIONS.forEach((opt, idx) => {
     const active = idx === selectedIndex;
-    const pointer = active ? s.live('▎▸') : '  ';
-    const num = active ? s.bold(s.live(opt.key)) : s.muted(opt.key);
-    const labelText =
-      opt.label.length > labelW ? `${opt.label.slice(0, labelW - 1)}…` : opt.label.padEnd(labelW);
-    const descText =
-      opt.desc.length > descMax ? `${opt.desc.slice(0, descMax - 1)}…` : opt.desc;
-    const label = active ? s.bold(s.primary(labelText)) : s.secondary(labelText);
+    const bar = active ? s.live('▎') : ' ';
+    const numBadge = active
+      ? color
+        ? `\x1b[1;38;2;9;9;11;48;2;52;211;153m ${opt.key} \x1b[0m`
+        : `[${opt.key}]`
+      : s.muted(` ${opt.key} `);
+    const titleText = fitPlain(opt.label, innerW - 8);
+    const title = active ? s.bold(s.primary(titleText)) : s.secondary(titleText);
+    const descText = fitPlain(opt.desc, descMax);
     const desc = active ? s.secondary(descText) : s.muted(descText);
-    const visibleLen = 2 + 4 + 2 + labelText.length + 2 + descText.length;
-    lines.push(padLine(`${pointer} [${num}]  ${label}  ${desc}`, visibleLen));
+
+    lines.push(boxRow(`${bar} ${numBadge}  ${title}`));
+    lines.push(boxRow(`${bar}      ${desc}`));
+    if (idx < LAUNCH_OPTIONS.length - 1) {
+      lines.push(boxRow(''));
+    }
   });
 
-  const footerPlain = '↑/↓ · j/k · klik · 1-4 pilih cepat · Enter jalankan · q keluar';
-  const footerText = footerPlain.length > innerW ? footerPlain.slice(0, innerW) : footerPlain;
-  lines.push(`  ${s.muted(`├${'─'.repeat(innerW + 2)}┤`)}`);
-  lines.push(padLine(s.muted(footerText), footerText.length));
-  lines.push(`  ${s.muted(`╰${'─'.repeat(innerW + 2)}╯`)}`);
-  lines.push('');
+  const footerText = fitPlain('↑/↓ Gerak   1-4 Cepat   Klik Pilih   Enter Buka   q Keluar', innerW);
+  lines.push(boxRow(''));
+  lines.push(`${leftMargin}${s.muted(`├${'─'.repeat(innerW + 2)}┤`)}`);
+  lines.push(boxRow(s.muted(footerText)));
+  lines.push(`${leftMargin}${s.muted(`╰${'─'.repeat(innerW + 2)}╯`)}`);
 
-  return lines.join('\n');
+  const topPad = Math.max(1, Math.floor((rows - lines.length) / 2));
+  return `${'\n'.repeat(topPad)}${lines.join('\n')}\n`;
 }
 
 export async function promptLaunchChoice(opts?: {
@@ -126,12 +136,22 @@ export async function promptLaunchChoice(opts?: {
   }
 
   let selected = 0;
-  // Option rows start on 0-based terminal row 5 (blank, title, status, rule, blank -> row 5..8)
-  const FIRST_OPTION_ROW = 5;
+
+  const getTopPad = () => {
+    const rows = Math.max(20, process.stdout.rows || 24);
+    const cardHeight = 19;
+    return Math.max(1, Math.floor((rows - cardHeight) / 2));
+  };
 
   const draw = () => {
     process.stdout.write('\x1b[?2026h\x1b[2J\x1b[H');
-    process.stdout.write(renderLauncherMenu(selected, { ...opts, width: process.stdout.columns || 80 }));
+    process.stdout.write(
+      renderLauncherMenu(selected, {
+        ...opts,
+        width: process.stdout.columns || 80,
+        height: process.stdout.rows || 24,
+      })
+    );
     process.stdout.write('\x1b[?2026l');
   };
 
@@ -180,10 +200,14 @@ export async function promptLaunchChoice(opts?: {
             return;
           }
           if (evt.action === 'left' && !evt.release) {
-            const idx = evt.y - FIRST_OPTION_ROW;
-            if (idx >= 0 && idx < LAUNCH_OPTIONS.length) {
-              finish(LAUNCH_OPTIONS[idx].id);
-              return;
+            const firstOptY = getTopPad() + 5;
+            const rel = evt.y - firstOptY;
+            if (rel >= 0) {
+              const idx = Math.floor(rel / 3);
+              if (idx >= 0 && idx < LAUNCH_OPTIONS.length && rel % 3 < 2) {
+                finish(LAUNCH_OPTIONS[idx].id);
+                return;
+              }
             }
           }
           continue;

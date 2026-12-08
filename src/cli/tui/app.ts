@@ -87,22 +87,22 @@ export function renderShellFrame(
   const buf = new CellBuffer(W, H, { fg: THEME.fgPrimary, bg: THEME.bgCanvas });
   const hitRegions: HitRegion[] = [];
 
-  // Row 0: Top Status Bar
+  // Row 0: Top Status Bar (balanced symmetric middots, elevated True-Black surface)
   buf.fillRect(0, 0, W, 1, { bg: THEME.bgSurface });
-  let x = 1;
+  let x = 2;
   x += buf.writeText(x, 0, '◆ ', { fg: THEME.signalLive, bg: THEME.bgSurface, bold: true });
   x += buf.writeText(x, 0, 'RELAYHUB', { fg: THEME.fgPrimary, bg: THEME.bgSurface, bold: true });
-  x += buf.writeText(x, 0, '  │  ', { fg: THEME.borderMuted, bg: THEME.bgSurface });
+  x += buf.writeText(x, 0, ' · ', { fg: THEME.borderMuted, bg: THEME.bgSurface });
   x += buf.writeText(x, 0, state.workspaceId, { fg: THEME.fgSecondary, bg: THEME.bgSurface });
-  x += buf.writeText(x, 0, '  │  ', { fg: THEME.borderMuted, bg: THEME.bgSurface });
+  x += buf.writeText(x, 0, ' · ', { fg: THEME.borderMuted, bg: THEME.bgSurface });
   const mode = state.overview?.relayMode ?? 'autopilot';
   const modeLabel = mode === 'autopilot' ? '● AUTOPILOT' : mode === 'review' ? '● KURASI' : '○ STANDBY';
   x += buf.writeText(x, 0, modeLabel, { fg: statusColor(mode), bg: THEME.bgSurface, bold: true });
   if (state.privacyMode) {
-    x += buf.writeText(x, 0, '  PRIVACY', { fg: THEME.signalWarn, bg: THEME.bgElevated, bold: true });
+    x += buf.writeText(x, 0, '  PRIVACY ', { fg: THEME.signalWarn, bg: THEME.bgElevated, bold: true });
   }
 
-  // Right status pills — accurately reflect any connected WA account & avoid false DISCONNECTED while loading
+  // Right status pills
   const connectedAcc = state.waAccounts.find((a) => a.status === 'CONNECTED');
   const waStatus = !state.overview
     ? 'LOADING'
@@ -115,7 +115,9 @@ export function renderShellFrame(
     state.overview?.whatsapp.status === 'CONNECTED'
       ? state.overview.whatsapp.phone
       : connectedAcc?.phone ?? state.overview?.whatsapp.phone;
-  const waPhone = rawPhone ? ` ${maskSensitive(rawPhone, state.privacyMode)}` : '';
+  const formattedPhone = rawPhone
+    ? ` ${rawPhone.startsWith('+') ? '' : '+'}${maskSensitive(rawPhone, state.privacyMode)}`
+    : '';
   const xOk = state.overview?.xAuth.configured;
   const sseText = state.sseConnected
     ? `SSE ● ${state.sseLatencyMs ? `${state.sseLatencyMs}ms` : 'live'}`
@@ -125,10 +127,10 @@ export function renderShellFrame(
     : state.runtimeMode === 'embedded'
       ? 'EMBEDDED'
       : 'ATTACHED';
-  const waPill = waStatus === 'LOADING' ? 'WA ○ SYNC' : `WA ● ${waStatus}${waPhone}`;
+  const waPill = waStatus === 'LOADING' ? 'WA ○ SYNC' : `WA ● ${waStatus}${formattedPhone}`;
   const xPill = `X ${xOk ? '● OK' : '○ GUEST'}`;
-  const rightSummary = `${waPill} │ ${xPill} │ ${sseText} │ ${rtTag}`;
-  const rx = Math.max(x + 2, W - rightSummary.length - 1);
+  const rightSummary = `${waPill} · ${xPill} · ${sseText} · ${rtTag}`;
+  const rx = Math.max(x + 2, W - rightSummary.length - 2);
   if (rx < W - 4) {
     let px = rx;
     px += buf.writeText(
@@ -137,25 +139,25 @@ export function renderShellFrame(
       waPill,
       { fg: waStatus === 'LOADING' ? THEME.fgMuted : statusColor(waStatus), bg: THEME.bgSurface, bold: waStatus === 'CONNECTED' }
     );
-    px += buf.writeText(px, 0, ' │ ', { fg: THEME.borderMuted, bg: THEME.bgSurface });
+    px += buf.writeText(px, 0, ' · ', { fg: THEME.borderMuted, bg: THEME.bgSurface });
     px += buf.writeText(
       px,
       0,
       xPill,
       { fg: xOk ? THEME.signalLive : THEME.fgMuted, bg: THEME.bgSurface }
     );
-    px += buf.writeText(px, 0, ' │ ', { fg: THEME.borderMuted, bg: THEME.bgSurface });
+    px += buf.writeText(px, 0, ' · ', { fg: THEME.borderMuted, bg: THEME.bgSurface });
     px += buf.writeText(
       px,
       0,
       sseText,
       { fg: state.sseConnected ? THEME.signalLive : THEME.signalErr, bg: THEME.bgSurface }
     );
-    px += buf.writeText(px, 0, ' │ ', { fg: THEME.borderMuted, bg: THEME.bgSurface });
+    px += buf.writeText(px, 0, ' · ', { fg: THEME.borderMuted, bg: THEME.bgSurface });
     px += buf.writeText(px, 0, rtTag, { fg: THEME.fgMuted, bg: THEME.bgSurface });
   }
 
-  // Row 1: Horizontal Tab Strip (clickable; active pill with emerald left bar)
+  // Row 1: Horizontal Tab Strip (clean spacious active pill — never glued glyphs)
   buf.fillRect(0, 1, W, 1, { bg: THEME.bgCanvas });
   let tx = 1;
   const draftCount = state.overview?.counts.drafts ?? 0;
@@ -164,20 +166,20 @@ export function renderShellFrame(
     const extra = !compactTabs && tab.key === 'queue' && draftCount > 0 ? `(${draftCount})` : '';
     const tabName = compactTabs ? COMPACT_TAB_LABELS[tab.key] : tab.label;
     const active = state.activeTab === tab.key;
-    const prefix = active ? '▎' : ' ';
-    const label = `${prefix}${tab.num} ${tabName}${extra} `;
+    const label = ` ${tab.num} ${tabName}${extra} `;
     if (tx + label.length <= W) {
       if (active) {
-        buf.writeText(tx, 1, '▎', { fg: THEME.signalLive, bg: THEME.bgElevated, bold: true }, 1);
+        buf.fillRect(tx, 1, label.length, 1, { bg: THEME.bgSelected });
+        buf.writeText(tx + 1, 1, tab.num, { fg: THEME.signalLive, bg: THEME.bgSelected, bold: true }, 1);
         buf.writeText(
-          tx + 1,
+          tx + 2,
           1,
-          `${tab.num} ${tabName}${extra} `,
-          { fg: THEME.fgPrimary, bg: THEME.bgElevated, bold: true },
-          label.length - 1
+          ` ${tabName}${extra}`,
+          { fg: THEME.fgPrimary, bg: THEME.bgSelected, bold: true },
+          label.length - 2
         );
       } else {
-        buf.writeText(tx, 1, ` ${tab.num}`, { fg: THEME.fgMuted, bg: THEME.bgCanvas }, 2);
+        buf.writeText(tx + 1, 1, tab.num, { fg: THEME.fgMuted, bg: THEME.bgCanvas }, 1);
         buf.writeText(tx + 2, 1, ` ${tabName}`, { fg: THEME.fgSecondary, bg: THEME.bgCanvas }, tabName.length + 1);
         if (extra) {
           buf.writeText(
@@ -197,8 +199,8 @@ export function renderShellFrame(
       tx += label.length + 1;
     }
   }
-  if (W >= 100 && tx + 9 < W) {
-    buf.writeText(W - 8, 1, '? Help ', { fg: THEME.fgMuted, bg: THEME.bgCanvas }, 7);
+  if (W >= 104 && tx + 9 < W) {
+    buf.writeText(W - 9, 1, ' ? Help ', { fg: THEME.fgMuted, bg: THEME.bgSurface }, 8);
   }
 
   // Layout dimensions
@@ -263,16 +265,17 @@ export function renderShellFrame(
     buf.drawBox(rightBox.x, rightBox.y, rightBox.w, rightBox.h, {
       borderStyle: {
         fg: state.focusedPane === 'inspector' ? THEME.borderFocus : THEME.borderDim,
-        bg: THEME.bgCanvas,
+        bg: THEME.bgSurface,
       },
+      fillStyle: { fg: THEME.fgPrimary, bg: THEME.bgSurface },
       title: state.focusedPane === 'inspector' ? '● INSPECTOR' : 'INSPECTOR',
       titleStyle: {
         fg: state.focusedPane === 'inspector' ? THEME.fgPrimary : THEME.fgSecondary,
-        bg: THEME.bgCanvas,
+        bg: THEME.bgSurface,
         bold: state.focusedPane === 'inspector',
       },
       rightTitle: state.inspectorScroll > 0 ? `scroll +${state.inspectorScroll}` : undefined,
-      rightTitleStyle: { fg: THEME.fgMuted, bg: THEME.bgCanvas },
+      rightTitleStyle: { fg: THEME.fgMuted, bg: THEME.bgSurface },
     });
 
     hitRegions.push({ rect: leftBox, kind: 'pane', pane: 'list' });
@@ -342,7 +345,7 @@ export function renderShellFrame(
     }
   }
 
-  // Last Row: Dynamic Keybind Footer (highlighted keycaps, or active Toast banner)
+  // Last Row: Dynamic Keybind Footer (clean keycap pills, or active Toast banner)
   const footerY = H - 1;
   const now = Date.now();
   if (state.toast && state.toast.expiresAt > now) {
@@ -353,56 +356,28 @@ export function renderShellFrame(
           ? THEME.signalWarn
           : THEME.signalErr;
     buf.fillRect(0, footerY, W, 1, { bg: THEME.bgElevated });
-    buf.writeText(1, footerY, `● ${truncateWidth(state.toast.text, W - 4)}`, { fg: tFg, bg: THEME.bgElevated, bold: true }, W - 2);
+    buf.writeText(2, footerY, `● ${truncateWidth(state.toast.text, W - 4)}`, { fg: tFg, bg: THEME.bgElevated, bold: true }, W - 3);
   } else {
     buf.fillRect(0, footerY, W, 1, { bg: THEME.bgSurface });
-    if (W >= 112 && activeView.footerHints) {
-      const used = buf.writeText(
-        1,
-        footerY,
-        truncateWidth(activeView.footerHints, Math.floor(W * 0.56)),
-        { fg: THEME.fgPrimary, bg: THEME.bgSurface },
-        Math.floor(W * 0.56)
-      );
-      const sepX = 1 + used + 1;
-      buf.writeText(sepX, footerY, '│ ', { fg: THEME.borderMuted, bg: THEME.bgSurface }, 2);
-      drawActionBar(
-        buf,
-        sepX + 2,
-        footerY,
-        Math.max(0, W - sepX - 3),
-        [
-          ['1-8', 'Tab'],
-          ['Tab', 'Pane'],
-          ['Ctrl+K', 'Cmd'],
-          ['w', 'Ws'],
-          ['m', 'Mode'],
-          ['p', 'Priv'],
-          ['?', 'Help'],
-          ['q', 'Quit'],
-        ],
-        { bg: THEME.bgSurface, keyFg: THEME.signalLive }
-      );
-    } else {
-      drawActionBar(
-        buf,
-        1,
-        footerY,
-        W - 2,
-        [
-          ['1-8', 'Tab'],
-          ['Tab', 'Pane'],
-          ['/', 'Filter'],
-          ['Ctrl+K', 'Cmd'],
-          ['w', 'Ws'],
-          ['m', 'Mode'],
-          ['p', 'Privasi'],
-          ['?', 'Help'],
-          ['q', 'Keluar'],
-        ],
-        { bg: THEME.bgSurface, keyFg: THEME.signalLive }
-      );
-    }
+    drawActionBar(
+      buf,
+      2,
+      footerY,
+      W - 4,
+      [
+        ['1-8', 'Tab'],
+        ['Tab', 'Pane'],
+        ['/', 'Cari'],
+        ['^K', 'Cmd'],
+        ['w', 'Ws'],
+        ['m', 'Mode'],
+        ['p', 'Priv'],
+        ['L', 'Log'],
+        ['?', 'Help'],
+        ['q', 'Keluar'],
+      ],
+      { bg: THEME.bgSurface, keyFg: THEME.fgPrimary }
+    );
   }
 
   // Overlay on top

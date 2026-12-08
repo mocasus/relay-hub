@@ -123,7 +123,7 @@ export const composeView: ViewDefinition = {
       const rowY = y + i;
       const isSel = idx === sel;
       const bg = isSel ? THEME.bgSelected : THEME.bgCanvas;
-      if (isSel) buf.fillRect(rect.x - 1, rowY, rect.w + 2, 1, { bg });
+      if (isSel) buf.fillRect(rect.x, rowY, rect.w - 1, 1, { bg });
 
       const cadence = item.repeatEveryHours > 0 ? `tiap ${item.repeatEveryHours}j` : '1x';
       const title = item.title || truncateWidth(item.text, 24);
@@ -231,13 +231,13 @@ export const composeView: ViewDefinition = {
       rect.y + rect.h - 1,
       rect.w,
       [
-        ['r', 'Jalankan'],
-        ['Space', 'Toggle'],
+        ['r', 'Run'],
+        ['Spc', 'On/Off'],
         ['n', 'Baru'],
         ['e', '$EDITOR'],
-        ['d', 'Hapus'],
+        ['d', 'Del'],
       ],
-      { keyFg: THEME.signalLive }
+      { bg: THEME.bgSurface, keyFg: THEME.signalLive }
     );
   },
 

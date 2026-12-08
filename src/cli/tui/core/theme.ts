@@ -2,12 +2,13 @@ export type ColorMode = 'truecolor' | '256' | 'none';
 
 export const THEME = {
   bgCanvas: '#09090B',
-  bgSurface: '#0F0F12',
+  bgSurface: '#111114',
   bgElevated: '#18181B',
-  bgSelected: '#27272A',
+  bgSelected: '#222228',
+  bgKeycap: '#27272A',
   borderDim: '#27272A',
   borderMuted: '#3F3F46',
-  borderFocus: '#FAFAFA',
+  borderFocus: '#D4D4D8',
   fgPrimary: '#FAFAFA',
   fgSecondary: '#A1A1AA',
   fgMuted: '#71717A',

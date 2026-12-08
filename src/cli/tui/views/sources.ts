@@ -5,6 +5,7 @@ import {
   drawActionBar,
   drawKeyValueBlock,
   drawScrollbar,
+  formatPlatformTag,
   maskSensitive,
   statusColor,
   truncateWidth,
@@ -124,11 +125,12 @@ export const sourcesView: ViewDefinition = {
 
     const items = getFilteredSources(state);
     let y = rect.y;
+    const hdrNameW = Math.max(6, rect.w - 18);
     buf.writeText(
       rect.x,
       y,
-      `SUMBER (${items.length})`,
-      { fg: THEME.fgSecondary, bold: true },
+      `  ST PLAT  ${'SUMBER'.padEnd(hdrNameW)} ${'INT'.padStart(5)}`,
+      { fg: THEME.fgMuted },
       rect.w
     );
     y += 1;
@@ -151,15 +153,16 @@ export const sourcesView: ViewDefinition = {
       const rowY = y + i;
       const isSel = idx === sel;
       const bg = isSel ? THEME.bgSelected : THEME.bgCanvas;
-      if (isSel) buf.fillRect(rect.x - 1, rowY, rect.w + 2, 1, { bg });
+      if (isSel) buf.fillRect(rect.x, rowY, rect.w - 1, 1, { bg });
 
       const statusFg = src.lastError ? THEME.signalErr : src.enabled ? THEME.signalLive : THEME.fgMuted;
+      const tag = formatPlatformTag(src.type).padEnd(5);
       buf.writeText(rect.x, rowY, isSel ? '▎ ' : '  ', { fg: THEME.signalLive, bg, bold: isSel }, 2);
       buf.writeText(rect.x + 2, rowY, src.enabled ? '● ' : '○ ', { fg: statusFg, bg }, 2);
-      buf.writeText(rect.x + 4, rowY, src.type.slice(0, 8).padEnd(9), { fg: THEME.fgMuted, bg }, 9);
-      const nameW = Math.max(6, rect.w - 21);
+      buf.writeText(rect.x + 4, rowY, `${tag} `, { fg: THEME.fgMuted, bg }, 6);
+      const nameW = Math.max(6, rect.w - 18);
       buf.writeText(
-        rect.x + 13,
+        rect.x + 10,
         rowY,
         truncateWidth(maskSensitive(src.name, state.privacyMode), nameW),
         { fg: isSel ? THEME.fgPrimary : THEME.fgSecondary, bg, bold: isSel },
@@ -262,13 +265,13 @@ export const sourcesView: ViewDefinition = {
       rect.w,
       [
         ['s', 'Sync'],
-        ['p', 'Pratinjau'],
-        ['n', 'Tambah'],
-        ['b', 'Bulk X'],
-        ['Space', 'Toggle'],
-        ['d', 'Hapus'],
+        ['p', 'Prev'],
+        ['n', 'Baru'],
+        ['b', 'Bulk'],
+        ['Spc', 'On/Off'],
+        ['d', 'Del'],
       ],
-      { keyFg: THEME.signalLive }
+      { bg: THEME.bgSurface, keyFg: THEME.signalLive }
     );
   },
 

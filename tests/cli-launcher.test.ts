@@ -13,9 +13,14 @@ describe('Interactive RelayHub Launcher & Polish', () => {
     expect(output).toContain('2');
     expect(output).toContain('3');
     expect(output).toContain('4');
-    expect(output).toContain('▸');
+    expect(output).toContain('▎');
     expect(output).toContain('3001');
     expect(/\p{Extended_Pictographic}/u.test(output)).toBe(false);
+
+    // Every card border line has identical width (zero misaligned right border)
+    const boxLines = output.split('\n').filter((l) => /[╭│├╰]/.test(l));
+    const widths = new Set(boxLines.map((l) => l.length));
+    expect(widths.size).toBe(1);
 
     // Narrow 64-col terminal stays tidy without overflowing lines
     const narrow = renderLauncherMenu(0, { color: false, port: 3001, width: 64 });

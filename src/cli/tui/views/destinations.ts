@@ -11,6 +11,7 @@ import {
   drawActionBar,
   drawKeyValueBlock,
   drawScrollbar,
+  formatPlatformTag,
   maskSensitive,
   statusColor,
   truncateWidth,
@@ -64,11 +65,12 @@ export const destinationsView: ViewDefinition = {
   renderList(buf, rect, state, hitRegions) {
     const rows = buildDestRows(state);
     let y = rect.y;
+    const hdrNameW = Math.max(6, rect.w - 22);
     buf.writeText(
       rect.x,
       y,
-      `TUJUAN (${state.destinations.length}) · AKUN WA (${state.waAccounts.length})`,
-      { fg: THEME.fgSecondary, bold: true },
+      `  ST PLAT   ${'TUJUAN / WA POOL'.padEnd(hdrNameW)} ${'INFO'.padStart(9)}`,
+      { fg: THEME.fgMuted },
       rect.w
     );
     y += 1;
@@ -91,36 +93,36 @@ export const destinationsView: ViewDefinition = {
       const rowY = y + i;
       const isSel = idx === sel;
       const bg = isSel ? THEME.bgSelected : THEME.bgCanvas;
-      if (isSel) buf.fillRect(rect.x - 1, rowY, rect.w + 2, 1, { bg });
+      if (isSel) buf.fillRect(rect.x, rowY, rect.w - 1, 1, { bg });
 
       buf.writeText(rect.x, rowY, isSel ? '▎ ' : '  ', { fg: THEME.signalLive, bg, bold: isSel }, 2);
 
       if (row.kind === 'dest') {
         const d = row.dest;
         buf.writeText(rect.x + 2, rowY, d.enabled ? '● ' : '○ ', { fg: d.enabled ? THEME.signalLive : THEME.fgMuted, bg }, 2);
-        buf.writeText(rect.x + 4, rowY, d.type.slice(0, 10).padEnd(11), { fg: THEME.fgMuted, bg }, 11);
-        const nameW = Math.max(6, rect.w - 23);
+        buf.writeText(rect.x + 4, rowY, `${formatPlatformTag(d.type).padEnd(6)} `, { fg: THEME.fgMuted, bg }, 7);
+        const nameW = Math.max(6, rect.w - 20);
         buf.writeText(
-          rect.x + 15,
+          rect.x + 11,
           rowY,
           truncateWidth(maskSensitive(d.name, state.privacyMode), nameW),
           { fg: isSel ? THEME.fgPrimary : THEME.fgSecondary, bg, bold: isSel },
           nameW
         );
-        buf.writeText(rect.x + rect.w - 7, rowY, d.watermarkMode.padStart(7), { fg: THEME.fgMuted, bg }, 7);
+        buf.writeText(rect.x + rect.w - 8, rowY, d.watermarkMode.padStart(7), { fg: THEME.fgMuted, bg }, 7);
       } else {
         const a = row.account;
         buf.writeText(rect.x + 2, rowY, '● ', { fg: statusColor(a.status), bg }, 2);
-        buf.writeText(rect.x + 4, rowY, 'WA POOL'.padEnd(11), { fg: THEME.signalWarn, bg }, 11);
-        const nameW = Math.max(6, rect.w - 28);
+        buf.writeText(rect.x + 4, rowY, 'WA-ACC ', { fg: THEME.signalWarn, bg }, 7);
+        const nameW = Math.max(6, rect.w - 25);
         buf.writeText(
-          rect.x + 15,
+          rect.x + 11,
           rowY,
           truncateWidth(maskSensitive(a.label, state.privacyMode), nameW),
           { fg: isSel ? THEME.fgPrimary : THEME.fgSecondary, bg, bold: isSel },
           nameW
         );
-        buf.writeText(rect.x + rect.w - 12, rowY, a.status.slice(0, 12).padStart(12), { fg: statusColor(a.status), bg }, 12);
+        buf.writeText(rect.x + rect.w - 13, rowY, a.status.slice(0, 12).padStart(12), { fg: statusColor(a.status), bg }, 12);
       }
 
       hitRegions.push({
@@ -171,12 +173,12 @@ export const destinationsView: ViewDefinition = {
         rect.w,
         [
           ['t', 'Test'],
-          ['M', 'Watermark'],
-          ['Space', 'Toggle'],
-          ['q', 'WA QR'],
-          ['d', 'Hapus'],
+          ['M', 'WM'],
+          ['Spc', 'On/Off'],
+          ['q', 'QR'],
+          ['d', 'Del'],
         ],
-        { keyFg: THEME.signalLive }
+        { bg: THEME.bgSurface, keyFg: THEME.signalLive }
       );
       return;
     }
@@ -205,13 +207,13 @@ export const destinationsView: ViewDefinition = {
       rect.w,
       [
         ['q', 'QR'],
-        ['c', 'Channels'],
-        ['g', 'Groups'],
+        ['c', 'Ch'],
+        ['g', 'Grp'],
         ['x', 'Putus'],
-        ['a', 'Akun Baru'],
-        ['d', 'Hapus'],
+        ['a', 'Baru'],
+        ['d', 'Del'],
       ],
-      { keyFg: THEME.signalLive }
+      { bg: THEME.bgSurface, keyFg: THEME.signalLive }
     );
   },
 

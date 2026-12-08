@@ -39,12 +39,13 @@ export const overviewView: ViewDefinition = {
     ];
     metrics.forEach(([label, val, fg], idx) => {
       const mx = rect.x + idx * colW;
-      if (idx > 0 && mx - 1 > rect.x) {
-        buf.setCell(mx - 1, y, '│', { fg: THEME.borderDim });
-        buf.setCell(mx - 1, y + 1, '│', { fg: THEME.borderDim });
+      const padLeft = idx > 0 ? 2 : 0;
+      if (idx > 0 && mx > rect.x) {
+        buf.setCell(mx, y, '│', { fg: THEME.borderDim });
+        buf.setCell(mx, y + 1, '│', { fg: THEME.borderDim });
       }
-      buf.writeText(mx, y, label, { fg: THEME.fgMuted }, colW - 2);
-      buf.writeText(mx, y + 1, val, { fg, bold: true }, colW - 2);
+      buf.writeText(mx + padLeft, y, label, { fg: THEME.fgMuted }, Math.max(1, colW - padLeft - 1));
+      buf.writeText(mx + padLeft, y + 1, val, { fg, bold: true }, Math.max(1, colW - padLeft - 1));
     });
     y += 3;
 
@@ -108,7 +109,7 @@ export const overviewView: ViewDefinition = {
       const rowY = y + i;
       const isSel = idx === sel;
       const bg = isSel ? THEME.bgSelected : THEME.bgCanvas;
-      if (isSel) buf.fillRect(rect.x - 1, rowY, rect.w + 2, 1, { bg });
+      if (isSel) buf.fillRect(rect.x, rowY, rect.w - 1, 1, { bg });
 
       const src = maskSensitive(item.sourceName ?? '-', state.privacyMode);
       const dst = maskSensitive(item.destinationName ?? '-', state.privacyMode);
@@ -213,11 +214,11 @@ export const overviewView: ViewDefinition = {
       rect.w,
       [
         ['a', 'Approve'],
-        ['x', 'Cookie X'],
-        ['s', 'Sync Semua'],
+        ['x', 'Cookie'],
+        ['s', 'Sync'],
         ['m', 'Mode'],
       ],
-      { keyFg: THEME.signalLive }
+      { bg: THEME.bgSurface, keyFg: THEME.signalLive }
     );
   },
 
