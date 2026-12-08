@@ -7,11 +7,11 @@
 Self-hosted multi-platform auto-post hub built on Node.js 24 (`node:sqlite`), Express, React, and a native terminal console. Monitor **10 sources** and publish automatically to **5 destinations** with multi-workspace isolation, a multi-account WhatsApp pool, local media uploads, and Sharp watermarking—no PostgreSQL or Redis required.
 
 <p align="left">
-  <a href="https://github.com/mocasus/relay-hub/releases"><img src="https://img.shields.io/badge/version-2.1.0-18181b?style=flat" alt="Version 2.1.0" /></a>
-  <img src="https://img.shields.io/badge/node-%3E%3D24.0.0-18181b?style=flat" alt="Node.js >=24" />
-  <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-18181b?style=flat" alt="MIT License" /></a>
-  <a href="https://github.com/mocasus/relay-hub/stargazers"><img src="https://img.shields.io/github/stars/mocasus/relay-hub?style=flat&color=18181b" alt="GitHub Stars" /></a>
-  <a href="https://trakteer.id/mocasus/tip"><img src="https://img.shields.io/badge/trakteer-%40mocasus-18181b?style=flat&labelColor=be1e2d" alt="Support on Trakteer" /></a>
+  <a href="https://github.com/mocasus/relay-hub/releases"><img src="https://img.shields.io/badge/version-2.1.0-18181b?style=flat&labelColor=27272a" alt="Version 2.1.0" /></a>
+  <img src="https://img.shields.io/badge/node-%3E%3D24.0.0-18181b?style=flat&labelColor=27272a" alt="Node.js >=24" />
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-18181b?style=flat&labelColor=27272a" alt="MIT License" /></a>
+  <a href="https://github.com/mocasus/relay-hub/stargazers"><img src="https://img.shields.io/github/stars/mocasus/relay-hub?style=flat&labelColor=27272a&color=18181b" alt="GitHub Stars" /></a>
+  <a href="https://trakteer.id/mocasus/tip"><img src="https://img.shields.io/badge/support-Trakteer-18181b?style=flat&labelColor=27272a" alt="Support on Trakteer" /></a>
 </p>
 
 [Quick Start](#quick-start) · [Terminal TUI & CLI](#terminal-tui--cli) · [Platforms](#supported-platforms) · [Features](#key-features) · [Screenshots](#screenshots) · [Configuration](#configuration) · [Support](#support)
@@ -143,26 +143,26 @@ Run `npm link` once to use `relayhub` from any directory. Every subcommand suppo
 
 | Platform | Adapter | Ingestion |
 | :--- | :--- | :--- |
-| **X (Twitter)** | `x` | `rettiwt-api` with 1-paste Cookie parser (JSON, cURL, raw header, Base64), bulk import (up to 100), staggered polling, retry + `fetch` fallback, and Auto-Thread stitching |
-| **YouTube** | `youtube` | Channel Atom Feed (`@handle`, URL, or `UC...` ID — no API key) |
-| **Telegram Public** | `telegram-public` | Public channel web preview (`t.me/s/...`) without a Bot Token |
-| **Bluesky** | `bluesky` | Public ATProto feed API |
-| **Instagram** | `instagram` | Public profile fetch with optional `sessionid` cookie or RSS bridge |
-| **TikTok** | `tiktok` | Public profile embed fetch with optional RSS bridge |
-| **Threads** | `threads` | Public profile fetch with optional RSS bridge |
-| **GitHub Releases** | `github-releases` | GitHub Releases API with automatic Atom Feed fallback (`owner/repo`) |
-| **RSS / Atom** | `rss` | Standard RSS 2.0 and Atom feeds, including third-party bridges |
-| **Inbound Webhook** | `webhook` | Tokenized `POST /api/webhooks/in/:sourceId` for n8n, Make, Zapier, or custom scripts |
+| <img src="./docs/icons/x.svg" width="18" height="18" align="absmiddle" alt="" /> &nbsp;**X (Twitter)** | `x` | `rettiwt-api` with 1-paste Cookie parser (JSON, cURL, raw header, Base64), bulk import (up to 100), staggered polling, retry + `fetch` fallback, and Auto-Thread stitching |
+| <img src="./docs/icons/youtube.svg" width="18" height="18" align="absmiddle" alt="" /> &nbsp;**YouTube** | `youtube` | Channel Atom Feed (`@handle`, URL, or `UC...` ID — no API key) |
+| <img src="./docs/icons/telegram.svg" width="18" height="18" align="absmiddle" alt="" /> &nbsp;**Telegram Public** | `telegram-public` | Public channel web preview (`t.me/s/...`) without a Bot Token |
+| <img src="./docs/icons/bluesky.svg" width="18" height="18" align="absmiddle" alt="" /> &nbsp;**Bluesky** | `bluesky` | Public ATProto feed API |
+| <img src="./docs/icons/instagram.svg" width="18" height="18" align="absmiddle" alt="" /> &nbsp;**Instagram** | `instagram` | Public profile fetch with optional `sessionid` cookie or RSS bridge |
+| <img src="./docs/icons/tiktok.svg" width="18" height="18" align="absmiddle" alt="" /> &nbsp;**TikTok** | `tiktok` | Public profile embed fetch with optional RSS bridge |
+| <img src="./docs/icons/threads.svg" width="18" height="18" align="absmiddle" alt="" /> &nbsp;**Threads** | `threads` | Public profile fetch with optional RSS bridge |
+| <img src="./docs/icons/github.svg" width="18" height="18" align="absmiddle" alt="" /> &nbsp;**GitHub Releases** | `github-releases` | GitHub Releases API with automatic Atom Feed fallback (`owner/repo`) |
+| <img src="./docs/icons/rss.svg" width="18" height="18" align="absmiddle" alt="" /> &nbsp;**RSS / Atom** | `rss` | Standard RSS 2.0 and Atom feeds, including third-party bridges |
+| <img src="./docs/icons/webhook.svg" width="18" height="18" align="absmiddle" alt="" /> &nbsp;**Inbound Webhook** | `webhook` | Tokenized `POST /api/webhooks/in/:sourceId` for n8n, Make, Zapier, or custom scripts |
 
 ### Destinations (5)
 
 | Platform | Adapter | Capabilities |
 | :--- | :--- | :--- |
-| **WhatsApp Channels** | `whatsapp-channel` | `@newsletter` publishing via Baileys or WAHA, `OWNER`/`ADMIN` auto-discovery, invite resolver |
-| **WhatsApp Groups** | `whatsapp-group` | `@g.us` publishing with 1-click group scan from any linked account |
-| **Telegram** | `telegram` | Bot API text, photo, and MP4 video delivery |
-| **Discord** | `discord` | Webhook embeds and media attachments |
-| **Outbound Webhook** | `webhook-out` | Structured JSON `POST` payload with optional secret header |
+| <img src="./docs/icons/whatsapp.svg" width="18" height="18" align="absmiddle" alt="" /> &nbsp;**WhatsApp Channels** | `whatsapp-channel` | `@newsletter` publishing via Baileys or WAHA, `OWNER`/`ADMIN` auto-discovery, invite resolver |
+| <img src="./docs/icons/whatsapp.svg" width="18" height="18" align="absmiddle" alt="" /> &nbsp;**WhatsApp Groups** | `whatsapp-group` | `@g.us` publishing with 1-click group scan from any linked account |
+| <img src="./docs/icons/telegram.svg" width="18" height="18" align="absmiddle" alt="" /> &nbsp;**Telegram** | `telegram` | Bot API text, photo, and MP4 video delivery |
+| <img src="./docs/icons/discord.svg" width="18" height="18" align="absmiddle" alt="" /> &nbsp;**Discord** | `discord` | Webhook embeds and media attachments |
+| <img src="./docs/icons/webhook.svg" width="18" height="18" align="absmiddle" alt="" /> &nbsp;**Outbound Webhook** | `webhook-out` | Structured JSON `POST` payload with optional secret header |
 
 ---
 
@@ -326,6 +326,7 @@ src/
         ├── sources/         # X, YouTube, Telegram, Bluesky, IG, TikTok, Threads, GitHub, RSS, Webhook
         └── destinations/    # WhatsApp Channels & Groups (Baileys/WAHA), Telegram, Discord, Webhook Out
 web/                         # React 19 + Vite + Tailwind CSS v4 (Dark/Light)
+docs/icons/                  # Platform brand SVGs used in README
 docs/screenshots/            # Dashboard captures used in README
 tests/                       # Vitest unit, CLI/TUI, daemon, engine, and API tests
 ```
@@ -353,8 +354,8 @@ See [CHANGELOG.md](./CHANGELOG.md) for the full release history (`v1.0.0` – `v
 
 RelayHub is free and open-source under the MIT License. If it saves you time running WhatsApp Channels, Telegram, or Discord automation, you can support ongoing maintenance:
 
-- **Trakteer** — [trakteer.id/mocasus/tip](https://trakteer.id/mocasus/tip) *(QRIS, GoPay, OVO, DANA, ShopeePay, Bank Transfer)*
-- **GitHub** — Star [mocasus/relay-hub](https://github.com/mocasus/relay-hub)
+- <img src="./web/public/trakteer-icon.png" width="16" height="16" align="absmiddle" alt="" /> &nbsp;**Trakteer** — [trakteer.id/mocasus/tip](https://trakteer.id/mocasus/tip) *(QRIS, GoPay, OVO, DANA, ShopeePay, Bank Transfer)*
+- <img src="./docs/icons/github.svg" width="16" height="16" align="absmiddle" alt="" /> &nbsp;**GitHub** — Star [mocasus/relay-hub](https://github.com/mocasus/relay-hub)
 
 ---
 

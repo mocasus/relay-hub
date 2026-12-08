@@ -100,6 +100,7 @@ const NAV_ITEMS: Array<{ key: TabKey; label: string; icon: typeof Activity }> = 
 const ENGINE_MODES: Array<{
   key: RelayMode;
   label: string;
+  shortTag: string;
   shortDesc: string;
   dotColor: string;
   icon: typeof PlayCircle;
@@ -107,6 +108,7 @@ const ENGINE_MODES: Array<{
   {
     key: 'autopilot',
     label: 'Autopilot',
+    shortTag: 'Auto',
     shortDesc: 'Terbit otomatis',
     dotColor: 'var(--signal-live)',
     icon: PlayCircle,
@@ -114,6 +116,7 @@ const ENGINE_MODES: Array<{
   {
     key: 'review',
     label: 'Kurasi',
+    shortTag: 'Draft',
     shortDesc: 'Masuk Draft dulu',
     dotColor: 'var(--signal-warn)',
     icon: ShieldCheck,
@@ -121,6 +124,7 @@ const ENGINE_MODES: Array<{
   {
     key: 'paused',
     label: 'Standby',
+    shortTag: 'Jeda',
     shortDesc: 'Polling dijeda',
     dotColor: 'var(--fg-secondary)',
     icon: PauseCircle,
@@ -446,7 +450,6 @@ export function App() {
     ENGINE_MODES.findIndex((m) => m.key === relayMode)
   );
   const activeModeMeta = ENGINE_MODES[modeIndex] ?? ENGINE_MODES[0];
-  const ActiveModeIcon = activeModeMeta.icon;
   const activeNavIdx = Math.max(0, NAV_ITEMS.findIndex((n) => n.key === tab));
   const activeNav = NAV_ITEMS[activeNavIdx] ?? NAV_ITEMS[0];
 
@@ -591,49 +594,40 @@ export function App() {
           </div>
         </nav>
 
-        {/* Compact Engine Mode Dropdown */}
-        <div ref={sidebarModeRef} className="relative px-3 pb-2">
+        {/* Engine Mode Selector */}
+        <div ref={sidebarModeRef} className="relative border-t border-[var(--border-hairline)] px-3 pt-3 pb-2">
+          <p className="mb-1.5 px-1 font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--fg-secondary)]">
+            Mode Operasi
+          </p>
           <button
             type="button"
             disabled={switchingMode}
             aria-expanded={sidebarModeOpen}
             aria-haspopup="menu"
             onClick={() => setSidebarModeOpen((v) => !v)}
-            className={`group flex w-full items-center justify-between gap-2.5 rounded-xl border px-2.5 py-2 text-left transition-all ${
+            className={`group flex min-h-9 w-full items-center justify-between gap-2 rounded-lg border px-2.5 text-left transition-colors ${
               sidebarModeOpen
                 ? 'border-[var(--border-strong)] bg-[var(--bg-hover)]'
                 : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]'
             }`}
-            title="Ganti mode operasi RelayHub"
+            title={`Mode Operasi: ${activeModeMeta.label} (${activeModeMeta.shortDesc})`}
           >
-            <span className="flex min-w-0 items-center gap-2.5">
-              <span className="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)]">
-                <ActiveModeIcon
-                  className="h-3.5 w-3.5"
-                  style={{ color: activeModeMeta.dotColor }}
-                  strokeWidth={2}
-                />
-                <span
-                  aria-hidden="true"
-                  className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full ring-2 ring-[var(--bg-surface)]"
-                  style={{ backgroundColor: activeModeMeta.dotColor }}
-                />
-              </span>
-              <span className="min-w-0">
-                <span className="block font-mono text-[9px] uppercase tracking-[0.08em] text-[var(--fg-secondary)]">
-                  Mode Operasi
-                </span>
-                <span className="flex items-center gap-1.5">
-                  <span className="truncate text-xs font-medium text-[var(--fg-primary)]">
-                    {activeModeMeta.label}
-                  </span>
-                  <span className="truncate font-mono text-[10px] text-[var(--fg-secondary)]">
-                    · {activeModeMeta.shortDesc}
-                  </span>
-                </span>
+            <span className="flex min-w-0 items-center gap-2">
+              <span
+                aria-hidden="true"
+                className={`h-2 w-2 shrink-0 rounded-full ${relayMode === 'autopilot' ? 'live-dot' : ''}`}
+                style={{ backgroundColor: activeModeMeta.dotColor }}
+              />
+              <span className="truncate text-xs font-medium text-[var(--fg-primary)]">
+                {activeModeMeta.label}
               </span>
             </span>
-            <ChevronsUpDown className="h-3.5 w-3.5 shrink-0 text-[var(--fg-secondary)] transition-colors group-hover:text-[var(--fg-primary)]" />
+            <span className="flex shrink-0 items-center gap-1.5">
+              <span className="font-mono text-[10px] text-[var(--fg-secondary)]">
+                {activeModeMeta.shortTag}
+              </span>
+              <ChevronsUpDown className="h-3.5 w-3.5 text-[var(--fg-secondary)] transition-colors group-hover:text-[var(--fg-primary)]" />
+            </span>
           </button>
 
           {sidebarModeOpen && (
@@ -641,8 +635,8 @@ export function App() {
               role="menu"
               className="dropdown-menu dropdown-menu-up absolute right-3 bottom-full left-3 z-50 mb-1.5"
             >
-              <p className="px-2.5 pt-1 pb-1.5 font-mono text-[9px] uppercase tracking-[0.08em] text-[var(--fg-secondary)]">
-                Pilih Mode Operasi
+              <p className="px-2.5 pt-1 pb-1.5 font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--fg-secondary)]">
+                Pilih Mode
               </p>
               <div className="space-y-0.5">
                 {ENGINE_MODES.map(({ key, label, shortDesc, dotColor, icon: ModeIcon }) => {
@@ -658,18 +652,16 @@ export function App() {
                       className="dropdown-item"
                     >
                       <span className="flex min-w-0 items-center gap-2.5">
-                        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)]">
-                          <ModeIcon
-                            className="h-3.5 w-3.5"
-                            style={{ color: dotColor }}
-                            strokeWidth={2}
-                          />
-                        </span>
+                        <ModeIcon
+                          className="h-3.5 w-3.5 shrink-0"
+                          style={{ color: dotColor }}
+                          strokeWidth={1.9}
+                        />
                         <span className="min-w-0">
                           <span className="block truncate text-xs font-medium text-[var(--fg-primary)]">
                             {label}
                           </span>
-                          <span className="block truncate font-mono text-[10px] text-[var(--fg-secondary)]">
+                          <span className="block truncate text-[11px] text-[var(--fg-secondary)]">
                             {shortDesc}
                           </span>
                         </span>
@@ -692,7 +684,7 @@ export function App() {
           <button
             type="button"
             onClick={() => setTrakteerOpen(true)}
-            className="flex w-full items-center justify-between gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-left transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]"
+            className="flex min-h-8 w-full items-center justify-between gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-left transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]"
             title="Dukung pengembangan RelayHub di Trakteer.id"
           >
             <span className="flex min-w-0 items-center gap-2">
@@ -714,7 +706,13 @@ export function App() {
             <svg viewBox="0 0 24 24" aria-hidden="true" className="h-3.5 w-3.5 shrink-0 fill-current">
               <path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.02 10.02 0 0 0 22 12.017C22 6.484 17.522 2 12 2Z" />
             </svg>
-            <span className="truncate">Relayhub mocasus</span>
+            <span className="truncate">relay-hub</span>
+            {githubStats.stars !== null && (
+              <span className="inline-flex shrink-0 items-center gap-0.5 text-[10px] tabular-nums text-[var(--fg-secondary)]">
+                <Star className="h-2.5 w-2.5 text-[var(--signal-warn)]" />
+                {githubStats.stars.toLocaleString('id-ID')}
+              </span>
+            )}
           </a>
           <div className="flex items-center gap-1">
             {authStatus.enabled && (
@@ -743,7 +741,7 @@ export function App() {
 
       {/* Main Column */}
       <div className="flex min-h-dvh min-w-0 flex-1 flex-col lg:pl-56">
-        {/* Clean Unified Top Bar */}
+        {/* Clean Simplified Top Bar */}
         <header className="sticky top-0 z-30 border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)]/90 backdrop-blur-xs">
           <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-2 px-4 sm:gap-3 sm:px-8">
             <div className="flex min-w-0 items-center gap-3">
@@ -758,23 +756,23 @@ export function App() {
               </span>
             </div>
 
-            {/* Unified Pill Status Cluster */}
+            {/* Minimal Status & Action Cluster */}
             <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-              {/* Compact Mode Pill Popover (harmonious with WA & X pills) */}
-              <div ref={modeMenuRef} className="relative">
+              {/* Mobile/Tablet Mode Dropdown (hidden on desktop where Sidebar owns Mode Operasi) */}
+              <div ref={modeMenuRef} className="relative lg:hidden">
                 <button
                   type="button"
                   disabled={switchingMode}
                   aria-expanded={modeMenuOpen}
                   aria-haspopup="menu"
                   onClick={() => setModeMenuOpen((v) => !v)}
-                  className="inline-flex min-h-8 items-center gap-2 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--fg-primary)] transition-colors hover:border-[var(--border-strong)] sm:px-3"
+                  className="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--fg-primary)] transition-colors hover:border-[var(--border-strong)]"
                   title="Ganti mode operasi RelayHub"
                 >
-                  <ActiveModeIcon
-                    className="h-3.5 w-3.5 shrink-0"
-                    style={{ color: activeModeMeta.dotColor }}
-                    strokeWidth={2}
+                  <span
+                    aria-hidden="true"
+                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${relayMode === 'autopilot' ? 'live-dot' : ''}`}
+                    style={{ backgroundColor: activeModeMeta.dotColor }}
                   />
                   <span className="font-mono text-[11px]">{activeModeMeta.label}</span>
                   <ChevronDown
@@ -787,7 +785,7 @@ export function App() {
                 {modeMenuOpen && (
                   <div
                     role="menu"
-                    className="dropdown-menu absolute right-0 z-50 mt-2 w-60"
+                    className="dropdown-menu absolute right-0 z-50 mt-2 w-56"
                   >
                     <p className="px-2.5 pt-1.5 pb-1 font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--fg-secondary)]">
                       Mode Operasi
@@ -807,16 +805,16 @@ export function App() {
                           >
                             <span className="flex items-center gap-2.5">
                               <ModeIcon
-                                className="h-4 w-4 shrink-0"
+                                className="h-3.5 w-3.5 shrink-0"
                                 style={{ color: dotColor }}
                                 strokeWidth={1.9}
                               />
                               <span>
-                                <span className="block font-medium text-[var(--fg-primary)]">{label}</span>
+                                <span className="block text-xs font-medium text-[var(--fg-primary)]">{label}</span>
                                 <span className="block text-[11px] text-[var(--fg-secondary)]">{shortDesc}</span>
                               </span>
                             </span>
-                            {active && <Check className="h-3.5 w-3.5 shrink-0 text-[var(--fg-primary)]" />}
+                            {active && <Check className="h-3.5 w-3.5 shrink-0" style={{ color: dotColor }} />}
                           </button>
                         );
                       })}
@@ -870,40 +868,25 @@ export function App() {
                 <span className="font-mono text-[11px]">{xConfigured ? 'Cookie' : 'Guest'}</span>
               </button>
 
+              <span aria-hidden="true" className="mx-0.5 hidden h-4 w-px bg-[var(--border-hairline)] sm:inline-block" />
+
               <button
                 type="button"
                 onClick={() => setTrakteerOpen(true)}
-                className="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--fg-primary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]"
+                className="btn-ghost !min-h-8 !px-2 lg:hidden"
                 title="Dukung pengembangan RelayHub di Trakteer.id"
                 aria-label="Dukung pengembangan RelayHub di Trakteer"
               >
                 <TrakteerMark size="xs" />
-                <span className="hidden font-mono text-[11px] sm:inline">Trakteer</span>
               </button>
-
-              <a
-                href={githubStats.url}
-                target="_blank"
-                rel="noreferrer"
-                className="hidden min-h-8 items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--fg-primary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] sm:inline-flex"
-                title="Beri Star untuk mocasus/relay-hub di GitHub"
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true" className="h-3.5 w-3.5 shrink-0 fill-current">
-                  <path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.02 10.02 0 0 0 22 12.017C22 6.484 17.522 2 12 2Z" />
-                </svg>
-                <Star className="h-3 w-3 shrink-0 text-[var(--signal-warn)]" />
-                <span className="font-mono text-[11px] tabular-nums">
-                  {githubStats.stars !== null ? githubStats.stars.toLocaleString('id-ID') : 'Star'}
-                </span>
-              </a>
 
               <button
                 type="button"
                 onClick={() => setPrivacyHidden((v) => !v)}
-                className={`inline-flex min-h-8 items-center justify-center rounded-full border px-2 text-xs transition-colors ${
+                className={`inline-flex min-h-8 items-center justify-center rounded-lg px-2 text-xs transition-colors ${
                   privacyHidden
-                    ? 'border-[var(--border-strong)] bg-[var(--bg-active)] text-[var(--fg-primary)]'
-                    : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--fg-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]'
+                    ? 'border border-[var(--border-strong)] bg-[var(--bg-active)] text-[var(--fg-primary)]'
+                    : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
                 }`}
                 aria-pressed={privacyHidden}
                 aria-label={privacyHidden ? 'Tampilkan nomor & info sensitif' : 'Sembunyikan nomor & info sensitif'}
@@ -918,7 +901,7 @@ export function App() {
                   setCmdInstant(false);
                   setCmdOpen(true);
                 }}
-                className="inline-flex min-h-8 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[var(--fg-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)] lg:hidden"
+                className="btn-ghost !min-h-8 !px-2 lg:hidden"
                 aria-label="Buka Command Palette"
                 title="Command Palette (Ctrl+K)"
               >
@@ -930,7 +913,7 @@ export function App() {
                 loading={loading}
                 iconOnly
                 ariaLabel="Segarkan semua data"
-                className="hidden min-h-8 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[var(--fg-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)] sm:inline-flex"
+                className="btn-ghost hidden !min-h-8 !px-2 sm:inline-flex"
               />
 
               {authStatus.enabled && (
