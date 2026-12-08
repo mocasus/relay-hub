@@ -1722,12 +1722,25 @@ export function SettingsTab({
 
           async function copyCommand(key: string, cmd: string) {
             try {
-              await navigator.clipboard?.writeText(cmd);
+              if (navigator.clipboard?.writeText) {
+                await navigator.clipboard.writeText(cmd);
+              } else {
+                const ta = document.createElement('textarea');
+                ta.value = cmd;
+                ta.setAttribute('readonly', '');
+                ta.style.position = 'fixed';
+                ta.style.opacity = '0';
+                document.body.appendChild(ta);
+                ta.select();
+                const ok = document.execCommand('copy');
+                document.body.removeChild(ta);
+                if (!ok) throw new Error('copy-failed');
+              }
               setCopiedCliKey(key);
               setTimeout(() => setCopiedCliKey(null), 1800);
               onNotify('Perintah CLI disalin ke clipboard.');
             } catch {
-              onNotify('Gagal menyalin ke clipboard.', true);
+              onNotify('Gagal menyalin otomatis. Salin perintah secara manual.', true);
             }
           }
 

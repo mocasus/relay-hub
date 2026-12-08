@@ -109,6 +109,11 @@ export const sourcesView: ViewDefinition = {
           { fg: isSel ? THEME.fgPrimary : THEME.fgSecondary, bg },
           Math.max(1, rect.w - 11)
         );
+        hitRegions.push({
+          rect: { x: rect.x, y: rowY, w: rect.w, h: 1 },
+          kind: 'listRow',
+          rowIndex: idx,
+        });
       }
 
       buf.writeText(rect.x, rect.y + rect.h - 1, '[Enter] Terbitkan  [e] Edit $EDITOR  [Esc] Kembali', { fg: THEME.fgMuted }, rect.w);
@@ -305,14 +310,18 @@ export const sourcesView: ViewDefinition = {
         subtitle: 'Gunakan ←/→ pada Platform untuk memilih dari 10 platform sumber.',
         fields: [
           { key: 'type', label: 'Platform', value: 'x', options: ALL_SOURCE_TYPES, required: true },
-          { key: 'target', label: 'Username / Handle / Repo / URL', value: '', placeholder: '@akun atau https://...', required: true },
+          { key: 'target', label: 'Username / Handle / Repo / URL (opsional utk webhook)', value: '', placeholder: '@akun atau https://...' },
           { key: 'name', label: 'Label (Opsional)', value: '', placeholder: 'Otomatis dari nama akun' },
           { key: 'interval', label: 'Interval Cek (detik)', value: '90', options: ['60', '90', '180', '300', '900'] },
           { key: 'extra', label: 'Bridge URL / Session / Prerelease (Opsional)', value: '', placeholder: 'Opsional untuk IG/TikTok/Threads/GitHub' },
         ],
         onSubmit: async (vals) => {
           const type = vals.type as SourceType;
-          const config = buildConfigForType(type, vals.target.trim(), vals.extra.trim());
+          const target = vals.target.trim();
+          if (type !== 'webhook' && !target) {
+            throw new Error('Username / Handle / Repo / URL wajib diisi untuk platform ini.');
+          }
+          const config = buildConfigForType(type, target, vals.extra.trim());
           const res = await actions.client.createSource({
             type,
             name: vals.name.trim() || undefined,

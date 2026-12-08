@@ -603,6 +603,10 @@ export async function launchTui(
           state.inspectorScroll = Math.max(0, state.inspectorScroll + delta * 2);
         } else if (state.focusedPane === 'stream') {
           state.streamScroll = Math.max(0, state.streamScroll - delta);
+        } else if (state.activeTab === 'sources' && state.sourcePreview) {
+          const max = Math.max(0, state.sourcePreview.posts.length - 1);
+          state.sourcePreview.selectedIndex = Math.max(0, Math.min(max, state.sourcePreview.selectedIndex + delta));
+          state.inspectorScroll = 0;
         } else {
           const cur = state.selectedIndex[state.activeTab] ?? 0;
           const max = Math.max(0, (views[state.activeTab].getItemCount?.(state) ?? 1) - 1);
@@ -620,7 +624,11 @@ export async function launchTui(
           if (!pointInRect(evt.x, evt.y, region.rect)) continue;
           if (region.kind === 'listRow' && region.rowIndex !== undefined) {
             state.focusedPane = 'list';
-            state.selectedIndex[state.activeTab] = region.rowIndex;
+            if (state.activeTab === 'sources' && state.sourcePreview) {
+              state.sourcePreview.selectedIndex = region.rowIndex;
+            } else {
+              state.selectedIndex[state.activeTab] = region.rowIndex;
+            }
             state.inspectorScroll = 0;
             requestRender();
             return;

@@ -56,10 +56,12 @@ export const LAUNCH_OPTIONS: readonly LaunchOption[] = [
 
 export function renderLauncherMenu(
   selectedIndex: number,
-  opts?: { color?: boolean; port?: number; serverRunning?: boolean }
+  opts?: { color?: boolean; port?: number; serverRunning?: boolean; width?: number }
 ): string {
   const color = opts?.color ?? false;
   const port = opts?.port ?? envConfig.port;
+  const cols = Math.max(48, opts?.width ?? (process.stdout.columns || 80));
+  const ruleW = Math.min(72, Math.max(40, cols - 4));
   const s = ansi(color);
   const statusHint = opts?.serverRunning
     ? s.live(`● Server aktif terdeteksi di http://localhost:${port}`)
@@ -69,22 +71,30 @@ export function renderLauncherMenu(
     '',
     `  ${s.bold('RELAYHUB')} ${s.muted('v2.0.0')}  ${s.secondary('— Pilih Mode Tampilan')}`,
     `  ${statusHint}`,
-    `  ${s.muted('─'.repeat(66))}`,
+    `  ${s.muted('─'.repeat(ruleW))}`,
     '',
   ];
+
+  const compact = cols < 86;
+  const labelW = compact ? 26 : 30;
+  const descMax = Math.max(12, ruleW - labelW - 10);
 
   LAUNCH_OPTIONS.forEach((opt, idx) => {
     const active = idx === selectedIndex;
     const pointer = active ? s.live('▸') : ' ';
     const num = active ? s.live(opt.key) : s.muted(opt.key);
-    const label = active ? s.bold(s.primary(opt.label.padEnd(30))) : s.secondary(opt.label.padEnd(30));
-    const desc = active ? s.secondary(opt.desc) : s.muted(opt.desc);
+    const labelText =
+      opt.label.length > labelW ? `${opt.label.slice(0, labelW - 1)}…` : opt.label.padEnd(labelW);
+    const descText =
+      opt.desc.length > descMax ? `${opt.desc.slice(0, descMax - 1)}…` : opt.desc;
+    const label = active ? s.bold(s.primary(labelText)) : s.secondary(labelText);
+    const desc = active ? s.secondary(descText) : s.muted(descText);
     lines.push(`  ${pointer} [${num}]  ${label}  ${desc}`);
   });
 
   lines.push('');
-  lines.push(`  ${s.muted('─'.repeat(66))}`);
-  lines.push(`  ${s.muted('↑/↓ atau j/k gerak · 1-4 pilih cepat · Enter jalankan · q keluar')}`);
+  lines.push(`  ${s.muted('─'.repeat(ruleW))}`);
+  lines.push(`  ${s.muted('↑/↓ · j/k · klik · 1-4 pilih cepat · Enter jalankan · q keluar')}`);
   lines.push('');
 
   return lines.join('\n');
@@ -100,19 +110,25 @@ export async function promptLaunchChoice(opts?: {
   }
 
   let selected = 0;
+  // Option rows start on 0-based terminal row 5 (blank, title, status, rule, blank -> row 5..8)
+  const FIRST_OPTION_ROW = 5;
 
   const draw = () => {
-    process.stdout.write('\x1b[2J\x1b[H');
-    process.stdout.write(renderLauncherMenu(selected, opts));
+    process.stdout.write('\x1b[?2026h\x1b[2J\x1b[H');
+    process.stdout.write(renderLauncherMenu(selected, { ...opts, width: process.stdout.columns || 80 }));
+    process.stdout.write('\x1b[?2026l');
   };
 
   return new Promise<LaunchChoice | null>((resolve) => {
+    const onResize = () => draw();
+
     const cleanup = () => {
       process.stdin.off('data', onData);
+      process.stdout.off('resize', onResize);
       process.off('SIGINT', onCancel);
       process.off('SIGTERM', onCancel);
       try {
-        process.stdout.write('\x1b[?25h\x1b[0m\x1b[?1049l');
+        process.stdout.write('\x1b[?1006l\x1b[?1000l\x1b[?25h\x1b[0m\x1b[?1049l');
       } catch {
         // ignore
       }
@@ -136,6 +152,26 @@ export async function promptLaunchChoice(opts?: {
     const onData = (chunk: Buffer) => {
       const events = parseInputChunk(chunk);
       for (const evt of events) {
+        if (evt.type === 'mouse') {
+          if (evt.action === 'wheelUp') {
+            selected = (selected - 1 + LAUNCH_OPTIONS.length) % LAUNCH_OPTIONS.length;
+            draw();
+            return;
+          }
+          if (evt.action === 'wheelDown') {
+            selected = (selected + 1) % LAUNCH_OPTIONS.length;
+            draw();
+            return;
+          }
+          if (evt.action === 'left' && !evt.release) {
+            const idx = evt.y - FIRST_OPTION_ROW;
+            if (idx >= 0 && idx < LAUNCH_OPTIONS.length) {
+              finish(LAUNCH_OPTIONS[idx].id);
+              return;
+            }
+          }
+          continue;
+        }
         if (evt.type !== 'key') continue;
         if ((evt.ctrl && evt.name === 'c') || evt.name === 'q' || evt.name === 'escape') {
           finish(null);
@@ -163,12 +199,13 @@ export async function promptLaunchChoice(opts?: {
       }
     };
 
-    process.stdout.write('\x1b[?1049h\x1b[?25l');
+    process.stdout.write('\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1006h');
     if (process.stdin.isTTY && typeof process.stdin.setRawMode === 'function') {
       process.stdin.setRawMode(true);
     }
     process.stdin.resume();
     process.stdin.on('data', onData);
+    process.stdout.on('resize', onResize);
     process.once('SIGINT', onCancel);
     process.once('SIGTERM', onCancel);
     draw();

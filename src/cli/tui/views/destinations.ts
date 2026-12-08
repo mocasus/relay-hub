@@ -105,7 +105,7 @@ export const destinationsView: ViewDefinition = {
         const a = row.account;
         buf.writeText(rect.x + 2, rowY, '● ', { fg: statusColor(a.status), bg }, 2);
         buf.writeText(rect.x + 4, rowY, 'WA POOL'.padEnd(11), { fg: THEME.signalWarn, bg }, 11);
-        const nameW = Math.max(6, rect.w - 27);
+        const nameW = Math.max(6, rect.w - 28);
         buf.writeText(
           rect.x + 15,
           rowY,
@@ -113,7 +113,7 @@ export const destinationsView: ViewDefinition = {
           { fg: isSel ? THEME.fgPrimary : THEME.fgSecondary, bg, bold: isSel },
           nameW
         );
-        buf.writeText(rect.x + rect.w - 11, rowY, a.status.slice(0, 11).padStart(11), { fg: statusColor(a.status), bg }, 11);
+        buf.writeText(rect.x + rect.w - 12, rowY, a.status.slice(0, 12).padStart(12), { fg: statusColor(a.status), bg }, 12);
       }
 
       hitRegions.push({

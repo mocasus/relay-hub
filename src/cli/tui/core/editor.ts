@@ -12,16 +12,43 @@ export interface EditorResult {
   error?: string;
 }
 
-function resolveEditorCommand(): { cmd: string; args: string[] } {
+export function parseEditorCommandLine(raw: string): { cmd: string; args: string[] } {
+  const tokens: string[] = [];
+  let current = '';
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i];
+    if (quote) {
+      if (ch === quote) quote = null;
+      else current += ch;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (/\s/.test(ch)) {
+      if (current) {
+        tokens.push(current);
+        current = '';
+      }
+    } else {
+      current += ch;
+    }
+  }
+  if (current) tokens.push(current);
+  return { cmd: tokens[0] ?? '', args: tokens.slice(1) };
+}
+
+function resolveEditorCandidates(): Array<{ cmd: string; args: string[] }> {
   const raw = (process.env.VISUAL || process.env.EDITOR || '').trim();
   if (raw) {
-    const parts = raw.split(/\s+/).filter(Boolean);
-    return { cmd: parts[0], args: parts.slice(1) };
+    const parsed = parseEditorCommandLine(raw);
+    if (parsed.cmd) return [parsed];
   }
   if (process.platform === 'win32') {
-    return { cmd: 'notepad', args: [] };
+    return [{ cmd: 'notepad', args: [] }];
   }
-  return { cmd: 'nano', args: [] };
+  return [
+    { cmd: 'nano', args: [] },
+    { cmd: 'vi', args: [] },
+  ];
 }
 
 export async function openExternalEditor(
@@ -39,18 +66,27 @@ export async function openExternalEditor(
   session.suspend();
 
   try {
-    const { cmd, args } = resolveEditorCommand();
-    const res = spawnSync(cmd, [...args, tmpFile], {
-      stdio: 'inherit',
-      shell: process.platform === 'win32',
-    });
+    const candidates = resolveEditorCandidates();
+    let res: ReturnType<typeof spawnSync> | null = null;
+    let usedCmd = candidates[0].cmd;
 
-    if (res.error) {
+    for (const candidate of candidates) {
+      usedCmd = candidate.cmd;
+      res = spawnSync(candidate.cmd, [...candidate.args, tmpFile], {
+        stdio: 'inherit',
+        shell: false,
+      });
+      const errCode = (res.error as NodeJS.ErrnoException | undefined)?.code;
+      if (errCode === 'ENOENT') continue;
+      break;
+    }
+
+    if (!res || res.error) {
       return {
         text: initialText,
         changed: false,
         cancelled: true,
-        error: `Gagal menjalankan editor "${cmd}": ${res.error.message}`,
+        error: `Gagal menjalankan editor "${usedCmd}": ${res?.error?.message ?? 'tidak ditemukan'}`,
       };
     }
 

@@ -274,6 +274,11 @@ export async function runWorkspaceCommand(parsed: ParsedArgs, ctx: CommandContex
 export async function runLogsCommand(parsed: ParsedArgs, ctx: CommandContext): Promise<number> {
   const raw = getBoolFlag(parsed.flags, 'raw') || ctx.json;
   const rt = await ctx.openRuntime({ startLoops: true, silentLogs: true });
+  if (rt.authRequired) {
+    await rt.close();
+    ctx.io.stderr('Server membutuhkan autentikasi. Kirim --token <password> atau set env RELAYHUB_TOKEN.\n');
+    return 1;
+  }
   const s = ansi(ctx.color);
 
   if (!raw) {
@@ -281,6 +286,14 @@ export async function runLogsCommand(parsed: ParsedArgs, ctx: CommandContext): P
   }
 
   return new Promise<number>((resolve) => {
+    let finished = false;
+    const stop = (code = 0) => {
+      if (finished) return;
+      finished = true;
+      sub.close();
+      void rt.close().finally(() => resolve(code));
+    };
+
     const sub = rt.client.subscribeEvents(
       (evt) => {
         if (raw) {
@@ -293,17 +306,18 @@ export async function runLogsCommand(parsed: ParsedArgs, ctx: CommandContext): P
         ctx.io.stdout(`${s.muted(time)}  ${s.live(tag)}  ${s.secondary(detail)}\n`);
       },
       (st) => {
+        if (st.error?.includes('401')) {
+          ctx.io.stderr('Autentikasi ditolak (401). Kirim --token <password> atau set env RELAYHUB_TOKEN.\n');
+          stop(1);
+          return;
+        }
         if (!raw && st.error) {
           ctx.io.stderr(`${s.err('SSE terputus:')} ${st.error}\n`);
         }
       }
     );
 
-    const stop = () => {
-      sub.close();
-      void rt.close().finally(() => resolve(0));
-    };
-    process.once('SIGINT', stop);
-    process.once('SIGTERM', stop);
+    process.once('SIGINT', () => stop(0));
+    process.once('SIGTERM', () => stop(0));
   });
 }
