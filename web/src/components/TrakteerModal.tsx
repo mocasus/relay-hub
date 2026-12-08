@@ -6,12 +6,34 @@ export const TRAKTEER_HANDLE = 'mocasus';
 export const TRAKTEER_PROFILE_URL = `https://trakteer.id/${TRAKTEER_HANDLE}`;
 export const TRAKTEER_TIP_URL = `https://trakteer.id/${TRAKTEER_HANDLE}/tip`;
 
+export const TRAKTEER_ICON_URL = 'https://cdn.trakteer.id/images/embed/trbtn-icon.png';
+export const TRAKTEER_AVATAR_URL =
+  'https://mirror-uploads.trakteer.id/images/avatar/ava-ZcMdGaBVZCU4K6odngsphlidWcX3rx5O1743174051.png';
+export const TRAKTEER_UNIT_ICON_URL =
+  'https://mirror-uploads.trakteer.id/images/units/uic-RPoLkbomF4LktuLK6RXYaaEni4Z60u5F1743174870.png';
+
 const QUANTITY_PRESETS = [
-  { qty: 1, label: '1x', caption: 'Kopi' },
-  { qty: 2, label: '2x', caption: 'Santai' },
-  { qty: 5, label: '5x', caption: 'Semangat' },
-  { qty: 10, label: '10x', caption: 'Super' },
+  { qty: 1, label: '1x' },
+  { qty: 2, label: '2x' },
+  { qty: 5, label: '5x' },
+  { qty: 10, label: '10x' },
 ] as const;
+
+export function TrakteerBrandIcon({ className = 'h-4 w-4' }: { className?: string }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) {
+    return <Heart className={`${className} fill-current`} />;
+  }
+  return (
+    <img
+      src={TRAKTEER_ICON_URL}
+      alt=""
+      aria-hidden="true"
+      onError={() => setFailed(true)}
+      className={`${className} shrink-0 object-contain`}
+    />
+  );
+}
 
 export function openTrakteerCheckout(quantity: number): void {
   const checkoutUrl = `${TRAKTEER_TIP_URL}?quantity=${quantity}`;
@@ -37,6 +59,8 @@ interface TrakteerSupportCardProps {
 export function TrakteerSupportCard({ onNotify, compact = false }: TrakteerSupportCardProps) {
   const [quantity, setQuantity] = useState<number>(2);
   const [copied, setCopied] = useState(false);
+  const [avatarFailed, setAvatarFailed] = useState(false);
+  const [unitFailed, setUnitFailed] = useState(false);
 
   const checkoutUrl = `${TRAKTEER_TIP_URL}?quantity=${quantity}`;
 
@@ -53,22 +77,30 @@ export function TrakteerSupportCard({ onNotify, compact = false }: TrakteerSuppo
 
   return (
     <div className={compact ? 'space-y-4' : 'surface-panel overflow-hidden'}>
-      {!compact && (
-        <div className="h-0.5 w-full bg-gradient-to-r from-[#be1e2d] via-[#f43f5e] to-transparent" />
-      )}
+      {!compact && <div className="h-0.5 w-full bg-[#be1e2d]" />}
       <div className={compact ? 'space-y-4' : 'space-y-4 p-4 sm:p-5'}>
         {!compact && (
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-center gap-3">
-              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#f43f5e]/35 bg-[#be1e2d]/20 text-[#fb7185]">
-                <Heart className="h-4.5 w-4.5 fill-current" />
-              </span>
+              {!avatarFailed ? (
+                <img
+                  src={TRAKTEER_AVATAR_URL}
+                  alt="MOCA (@mocasus)"
+                  onError={() => setAvatarFailed(true)}
+                  className="h-10 w-10 shrink-0 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-canvas)] object-cover"
+                />
+              ) : (
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#be1e2d] text-white">
+                  <TrakteerBrandIcon className="h-5 w-5" />
+                </span>
+              )}
               <div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <h3 className="text-sm font-semibold text-[var(--fg-primary)]">
                     MOCA (@{TRAKTEER_HANDLE})
                   </h3>
-                  <span className="rounded-full border border-[#f43f5e]/35 bg-[#be1e2d]/15 px-2 py-0.5 font-mono text-[10px] font-medium text-[#fb7185]">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[#be1e2d] px-2 py-0.5 font-mono text-[10px] font-medium text-white">
+                    <TrakteerBrandIcon className="h-3 w-3" />
                     Trakteer.id
                   </span>
                 </div>
@@ -91,9 +123,9 @@ export function TrakteerSupportCard({ onNotify, compact = false }: TrakteerSuppo
 
         <div>
           <div className="mb-2 flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-[var(--fg-primary)]">Jumlah Traktiran</span>
+            <span className="text-xs font-medium text-[var(--fg-primary)]">Pilih Jumlah Traktiran</span>
             <span className="truncate font-mono text-[11px] text-[var(--fg-secondary)]">
-              trakteer.id/{TRAKTEER_HANDLE}/tip?quantity={quantity}
+              trakteer.id/{TRAKTEER_HANDLE}/tip
             </span>
           </div>
           <div className="grid grid-cols-4 gap-2">
@@ -104,14 +136,24 @@ export function TrakteerSupportCard({ onNotify, compact = false }: TrakteerSuppo
                   key={preset.qty}
                   type="button"
                   onClick={() => setQuantity(preset.qty)}
-                  className={`flex flex-col items-center justify-center rounded-xl border px-2 py-2.5 text-center transition-all ${
+                  className={`flex items-center justify-center gap-1.5 rounded-xl border px-2 py-2.5 transition-all ${
                     active
-                      ? 'border-[#e11d48] bg-[#be1e2d]/20 text-[var(--fg-primary)] shadow-xs'
+                      ? 'border-[#be1e2d] bg-[#be1e2d]/20 text-[var(--fg-primary)] shadow-xs'
                       : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--fg-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]'
                   }`}
                 >
+                  {!unitFailed ? (
+                    <img
+                      src={TRAKTEER_UNIT_ICON_URL}
+                      alt=""
+                      aria-hidden="true"
+                      onError={() => setUnitFailed(true)}
+                      className="h-4 w-4 shrink-0 object-contain"
+                    />
+                  ) : (
+                    <TrakteerBrandIcon className="h-3.5 w-3.5" />
+                  )}
                   <span className="font-mono text-sm font-semibold tabular-nums">{preset.label}</span>
-                  <span className="mt-0.5 text-[10px] opacity-85">{preset.caption}</span>
                 </button>
               );
             })}
@@ -134,7 +176,7 @@ export function TrakteerSupportCard({ onNotify, compact = false }: TrakteerSuppo
             title={checkoutUrl}
             className="inline-flex min-h-9 flex-1 items-center justify-center gap-2 rounded-lg bg-[#be1e2d] px-4 text-xs font-semibold text-white shadow-sm transition-all hover:bg-[#d62233] active:scale-[0.99]"
           >
-            <Heart className="h-3.5 w-3.5 fill-current" />
+            <TrakteerBrandIcon className="h-4 w-4" />
             Traktir {quantity}x di Trakteer.id
             <ExternalLink className="h-3.5 w-3.5 opacity-90" />
           </button>
@@ -163,6 +205,8 @@ interface TrakteerModalProps {
 }
 
 export function TrakteerModal({ open, onClose, onNotify }: TrakteerModalProps) {
+  const [avatarFailed, setAvatarFailed] = useState(false);
+
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -186,21 +230,36 @@ export function TrakteerModal({ open, onClose, onNotify }: TrakteerModalProps) {
         className="w-full max-w-md overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="h-0.5 w-full bg-gradient-to-r from-[#be1e2d] via-[#f43f5e] to-transparent" />
+        <div className="h-0.5 w-full bg-[#be1e2d]" />
         <div className="flex items-start justify-between gap-3 border-b border-[var(--border-hairline)] px-5 py-4">
           <div className="flex items-center gap-3">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#f43f5e]/35 bg-[#be1e2d]/20 text-[#fb7185]">
-              <Heart className="h-4 w-4 fill-current" />
-            </span>
+            {!avatarFailed ? (
+              <img
+                src={TRAKTEER_AVATAR_URL}
+                alt="MOCA (@mocasus)"
+                onError={() => setAvatarFailed(true)}
+                className="h-10 w-10 shrink-0 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-canvas)] object-cover"
+              />
+            ) : (
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#be1e2d] text-white">
+                <TrakteerBrandIcon className="h-5 w-5" />
+              </span>
+            )}
             <div>
-              <h2
-                id="trakteer-modal-title"
-                className="text-sm font-semibold text-[var(--fg-primary)]"
-              >
-                Dukung RelayHub di Trakteer
-              </h2>
-              <p className="font-mono text-[11px] text-[var(--fg-secondary)]">
-                MOCA (@{TRAKTEER_HANDLE}) · trakteer.id/{TRAKTEER_HANDLE}
+              <div className="flex items-center gap-2">
+                <h2
+                  id="trakteer-modal-title"
+                  className="text-sm font-semibold text-[var(--fg-primary)]"
+                >
+                  Dukung MOCA
+                </h2>
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#be1e2d] px-2 py-0.5 font-mono text-[10px] font-medium text-white">
+                  <TrakteerBrandIcon className="h-2.5 w-2.5" />
+                  Trakteer
+                </span>
+              </div>
+              <p className="mt-0.5 font-mono text-[11px] text-[var(--fg-secondary)]">
+                @{TRAKTEER_HANDLE} · trakteer.id/{TRAKTEER_HANDLE}
               </p>
             </div>
           </div>
@@ -223,7 +282,7 @@ export function TrakteerModal({ open, onClose, onNotify }: TrakteerModalProps) {
         </div>
 
         <div className="flex items-center justify-between border-t border-[var(--border-hairline)] bg-[var(--bg-canvas)]/70 px-5 py-2.5 text-[11px] text-[var(--fg-secondary)]">
-          <span>Checkout terbuka aman di jendela Trakteer</span>
+          <span>Checkout resmi Trakteer.id</span>
           <a
             href={TRAKTEER_PROFILE_URL}
             target="_blank"
