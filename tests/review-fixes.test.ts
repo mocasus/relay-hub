@@ -196,4 +196,42 @@ describe('Final review Critical & Important fixes', () => {
       db.close();
     }
   });
+
+  it('shows WA SYNC instead of false DISCONNECTED while loading and detects connected WA pool accounts', () => {
+    const views = createAllViews();
+    const state = createInitialState({
+      runtimeMode: 'embedded',
+      serverUrl: 'http://127.0.0.1:3001',
+      workspaceId: 'default',
+    });
+
+    // Before first overview loads, header must show SYNC (not red DISCONNECTED)
+    const loadingRow = renderShellFrame(state, 120, 32, views).buffer.getRowPlain(0);
+    expect(loadingRow).toContain('WA ○ SYNC');
+    expect(loadingRow).not.toContain('DISCONNECTED');
+
+    // If overview primary is DISCONNECTED but another WA account in pool is CONNECTED, reflect CONNECTED
+    state.overview = {
+      whatsapp: { driver: 'baileys', status: 'DISCONNECTED', detail: '' },
+      relayMode: 'autopilot',
+      xAuth: { configured: false, mode: 'guest' },
+      counts: { sources: 0, activeSources: 0, destinations: 0, routes: 0, delivered24h: 0, pending: 0, failed: 0, drafts: 0 },
+      recentDeliveries: [],
+    };
+    state.waAccounts = [
+      {
+        id: 'wa-brand',
+        workspaceId: 'default',
+        label: 'WA Brand',
+        driver: 'baileys',
+        wahaSession: 'default',
+        status: 'CONNECTED',
+        phone: '628111222333',
+        createdAt: new Date().toISOString(),
+      },
+    ];
+    const connectedRow = renderShellFrame(state, 120, 32, views).buffer.getRowPlain(0);
+    expect(connectedRow).toContain('WA ● CONNECTED');
+    expect(connectedRow).toContain('628111222333');
+  });
 });

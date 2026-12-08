@@ -204,17 +204,19 @@ export class CellBuffer {
       titleStyle?: CellStyle;
       rightTitle?: string;
       rightTitleStyle?: CellStyle;
+      rounded?: boolean;
     }
   ): void {
     if (w < 2 || h < 2) return;
     const bs = opts?.borderStyle;
+    const rounded = opts?.rounded !== false;
     if (opts?.fillStyle) {
       this.fillRect(x + 1, y + 1, w - 2, h - 2, opts.fillStyle);
     }
-    this.setCell(x, y, '┌', bs);
-    this.setCell(x + w - 1, y, '┐', bs);
-    this.setCell(x, y + h - 1, '└', bs);
-    this.setCell(x + w - 1, y + h - 1, '┘', bs);
+    this.setCell(x, y, rounded ? '╭' : '┌', bs);
+    this.setCell(x + w - 1, y, rounded ? '╮' : '┐', bs);
+    this.setCell(x, y + h - 1, rounded ? '╰' : '└', bs);
+    this.setCell(x + w - 1, y + h - 1, rounded ? '╯' : '┘', bs);
     this.drawHLine(x + 1, y, w - 2, bs, '─');
     this.drawHLine(x + 1, y + h - 1, w - 2, bs, '─');
     this.drawVLine(x, y + 1, h - 2, bs, '│');

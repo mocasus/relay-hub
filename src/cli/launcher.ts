@@ -60,41 +60,57 @@ export function renderLauncherMenu(
 ): string {
   const color = opts?.color ?? false;
   const port = opts?.port ?? envConfig.port;
-  const cols = Math.max(48, opts?.width ?? (process.stdout.columns || 80));
-  const ruleW = Math.min(72, Math.max(40, cols - 4));
+  const cols = Math.max(52, opts?.width ?? (process.stdout.columns || 80));
+  const innerW = Math.min(76, Math.max(46, cols - 6));
   const s = ansi(color);
-  const statusHint = opts?.serverRunning
-    ? s.live(`● Server aktif terdeteksi di http://localhost:${port}`)
-    : s.muted(`○ Port lokal default: http://localhost:${port}`);
+
+  const padLine = (content: string, visibleLen: number) => {
+    const pad = Math.max(0, innerW - visibleLen);
+    return `  ${s.muted('│')} ${content}${' '.repeat(pad)} ${s.muted('│')}`;
+  };
+
+  const titlePlain = '◆ RELAYHUB v2.0.0 — Pilih Mode Tampilan';
+  const statusPlain = opts?.serverRunning
+    ? `● Server aktif terdeteksi di http://localhost:${port}`
+    : `○ Port lokal default: http://localhost:${port}`;
 
   const lines: string[] = [
     '',
-    `  ${s.bold('RELAYHUB')} ${s.muted('v2.0.0')}  ${s.secondary('— Pilih Mode Tampilan')}`,
-    `  ${statusHint}`,
-    `  ${s.muted('─'.repeat(ruleW))}`,
-    '',
+    `  ${s.muted(`╭${'─'.repeat(innerW + 2)}╮`)}`,
+    padLine(
+      `${s.live('◆')} ${s.bold(s.primary('RELAYHUB'))} ${s.muted('v2.0.0')} ${s.secondary('— Pilih Mode Tampilan')}`,
+      titlePlain.length
+    ),
+    padLine(
+      opts?.serverRunning ? s.live(statusPlain) : s.muted(statusPlain),
+      statusPlain.length
+    ),
+    `  ${s.muted(`├${'─'.repeat(innerW + 2)}┤`)}`,
   ];
 
-  const compact = cols < 86;
-  const labelW = compact ? 26 : 30;
-  const descMax = Math.max(12, ruleW - labelW - 10);
+  const compact = innerW < 68;
+  const labelW = compact ? 24 : 29;
+  const descMax = Math.max(10, innerW - labelW - 9);
 
   LAUNCH_OPTIONS.forEach((opt, idx) => {
     const active = idx === selectedIndex;
-    const pointer = active ? s.live('▸') : ' ';
-    const num = active ? s.live(opt.key) : s.muted(opt.key);
+    const pointer = active ? s.live('▎▸') : '  ';
+    const num = active ? s.bold(s.live(opt.key)) : s.muted(opt.key);
     const labelText =
       opt.label.length > labelW ? `${opt.label.slice(0, labelW - 1)}…` : opt.label.padEnd(labelW);
     const descText =
       opt.desc.length > descMax ? `${opt.desc.slice(0, descMax - 1)}…` : opt.desc;
     const label = active ? s.bold(s.primary(labelText)) : s.secondary(labelText);
     const desc = active ? s.secondary(descText) : s.muted(descText);
-    lines.push(`  ${pointer} [${num}]  ${label}  ${desc}`);
+    const visibleLen = 2 + 4 + 2 + labelText.length + 2 + descText.length;
+    lines.push(padLine(`${pointer} [${num}]  ${label}  ${desc}`, visibleLen));
   });
 
-  lines.push('');
-  lines.push(`  ${s.muted('─'.repeat(ruleW))}`);
-  lines.push(`  ${s.muted('↑/↓ · j/k · klik · 1-4 pilih cepat · Enter jalankan · q keluar')}`);
+  const footerPlain = '↑/↓ · j/k · klik · 1-4 pilih cepat · Enter jalankan · q keluar';
+  const footerText = footerPlain.length > innerW ? footerPlain.slice(0, innerW) : footerPlain;
+  lines.push(`  ${s.muted(`├${'─'.repeat(innerW + 2)}┤`)}`);
+  lines.push(padLine(s.muted(footerText), footerText.length));
+  lines.push(`  ${s.muted(`╰${'─'.repeat(innerW + 2)}╯`)}`);
   lines.push('');
 
   return lines.join('\n');
@@ -269,9 +285,7 @@ async function runBothGuiAndTui(parsed: ParsedArgs, ctx: CommandContext): Promis
     throw err;
   }
 
-  appCtx.poller.start();
-  appCtx.worker.start();
-  appCtx.scheduler.start();
+  appCtx.startRuntimeLoops();
 
   const boundPort = (server.address() as AddressInfo).port;
   const url = `http://127.0.0.1:${boundPort}`;

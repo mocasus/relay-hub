@@ -55,23 +55,26 @@ export function createApp(opts?: {
     });
   }
 
-  if (opts?.startLoops !== false) {
+  const startRuntimeLoops = () => {
     poller.start();
     worker.start();
     scheduler.start();
 
     // Auto-resume all local Baileys accounts that have saved credentials
     const settings = repo.getSettings();
-    if (settings.waDriver === 'baileys') {
-      for (const acc of repo.listWaAccounts()) {
-        if (acc.driver === 'baileys' && localBaileys.hasSavedAuth(dataDir, acc.id)) {
-          void localBaileys.connect(dataDir, acc.id);
-        }
+    for (const acc of repo.listWaAccounts()) {
+      const effectiveDriver = acc.driver || settings.waDriver;
+      if (effectiveDriver === 'baileys' && localBaileys.hasSavedAuth(dataDir, acc.id)) {
+        void localBaileys.connect(dataDir, acc.id);
       }
     }
+  };
+
+  if (opts?.startLoops !== false) {
+    startRuntimeLoops();
   }
 
-  return { app, db, repo, poller, worker, scheduler };
+  return { app, db, repo, poller, worker, scheduler, startRuntimeLoops };
 }
 
 const isEntryPoint =

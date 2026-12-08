@@ -2,7 +2,9 @@ import type { DeliveryStatus } from '../../../shared/types.js';
 import { formatRelativeTime } from '../../format.js';
 import { THEME } from '../core/theme.js';
 import {
+  drawActionBar,
   drawKeyValueBlock,
+  drawScrollbar,
   maskSensitive,
   statusColor,
   truncateWidth,
@@ -89,9 +91,9 @@ export const queueView: ViewDefinition = {
       const dst = maskSensitive(d.destinationName ?? '-', state.privacyMode);
       const rel = formatRelativeTime(d.updatedAt);
 
-      buf.writeText(rect.x, rowY, isSel ? '▸ ' : '  ', { fg: THEME.signalLive, bg }, 2);
+      buf.writeText(rect.x, rowY, isSel ? '▎ ' : '  ', { fg: THEME.signalLive, bg, bold: isSel }, 2);
       buf.writeText(rect.x + 2, rowY, d.status.padEnd(9), { fg: statusColor(d.status), bg, bold: isSel }, 9);
-      const midW = Math.max(6, rect.w - 22);
+      const midW = Math.max(6, rect.w - 23);
       buf.writeText(
         rect.x + 12,
         rowY,
@@ -99,7 +101,7 @@ export const queueView: ViewDefinition = {
         { fg: isSel ? THEME.fgPrimary : THEME.fgSecondary, bg },
         midW
       );
-      buf.writeText(rect.x + rect.w - 9, rowY, rel.padStart(9), { fg: THEME.fgMuted, bg }, 9);
+      buf.writeText(rect.x + rect.w - 10, rowY, rel.padStart(9), { fg: THEME.fgMuted, bg }, 9);
 
       hitRegions.push({
         rect: { x: rect.x, y: rowY, w: rect.w, h: 1 },
@@ -107,6 +109,7 @@ export const queueView: ViewDefinition = {
         rowIndex: idx,
       });
     }
+    drawScrollbar(buf, rect.x + rect.w - 1, y, maxRows, items.length, start, maxRows);
   },
 
   renderInspector(buf, rect, state) {
@@ -165,12 +168,21 @@ export const queueView: ViewDefinition = {
       buf.writeText(rect.x, y + i, ln, { fg: THEME.fgPrimary }, rect.w);
     }
 
-    buf.writeText(
+    buf.drawHLine(rect.x, rect.y + rect.h - 2, rect.w, { fg: THEME.borderDim });
+    drawActionBar(
+      buf,
       rect.x,
       rect.y + rect.h - 1,
-      '[a] Approve  [A] Approve All  [e] Edit $EDITOR  [r] Retry  [R] Retry All  [s] Send Now',
-      { fg: THEME.fgMuted },
-      rect.w
+      rect.w,
+      [
+        ['a', 'Approve'],
+        ['A', 'All'],
+        ['e', '$EDITOR'],
+        ['r', 'Retry'],
+        ['R', 'All'],
+        ['s', 'Kirim Skrg'],
+      ],
+      { keyFg: THEME.signalLive }
     );
   },
 

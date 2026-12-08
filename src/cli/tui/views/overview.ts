@@ -1,7 +1,9 @@
 import { formatRelativeTime } from '../../format.js';
 import { THEME } from '../core/theme.js';
 import {
+  drawActionBar,
   drawKeyValueBlock,
+  drawScrollbar,
   maskSensitive,
   statusColor,
   truncateWidth,
@@ -37,8 +39,12 @@ export const overviewView: ViewDefinition = {
     ];
     metrics.forEach(([label, val, fg], idx) => {
       const mx = rect.x + idx * colW;
-      buf.writeText(mx, y, label, { fg: THEME.fgMuted }, colW - 1);
-      buf.writeText(mx, y + 1, val, { fg, bold: true }, colW - 1);
+      if (idx > 0 && mx - 1 > rect.x) {
+        buf.setCell(mx - 1, y, '│', { fg: THEME.borderDim });
+        buf.setCell(mx - 1, y + 1, '│', { fg: THEME.borderDim });
+      }
+      buf.writeText(mx, y, label, { fg: THEME.fgMuted }, colW - 2);
+      buf.writeText(mx, y + 1, val, { fg, bold: true }, colW - 2);
     });
     y += 3;
 
@@ -108,9 +114,9 @@ export const overviewView: ViewDefinition = {
       const dst = maskSensitive(item.destinationName ?? '-', state.privacyMode);
       const rel = formatRelativeTime(item.updatedAt);
 
-      buf.writeText(rect.x, rowY, isSel ? '▸ ' : '  ', { fg: THEME.signalLive, bg }, 2);
+      buf.writeText(rect.x, rowY, isSel ? '▎ ' : '  ', { fg: THEME.signalLive, bg, bold: isSel }, 2);
       buf.writeText(rect.x + 2, rowY, item.status.padEnd(9), { fg: statusColor(item.status), bg, bold: isSel }, 9);
-      const midW = Math.max(6, rect.w - 22);
+      const midW = Math.max(6, rect.w - 23);
       buf.writeText(
         rect.x + 12,
         rowY,
@@ -118,7 +124,7 @@ export const overviewView: ViewDefinition = {
         { fg: isSel ? THEME.fgPrimary : THEME.fgSecondary, bg },
         midW
       );
-      buf.writeText(rect.x + rect.w - 9, rowY, rel.padStart(9), { fg: THEME.fgMuted, bg }, 9);
+      buf.writeText(rect.x + rect.w - 10, rowY, rel.padStart(9), { fg: THEME.fgMuted, bg }, 9);
 
       hitRegions.push({
         rect: { x: rect.x, y: rowY, w: rect.w, h: 1 },
@@ -126,6 +132,7 @@ export const overviewView: ViewDefinition = {
         rowIndex: idx,
       });
     }
+    drawScrollbar(buf, rect.x + rect.w - 1, y, maxRows, list.length, start, maxRows);
   },
 
   renderInspector(buf, rect, state) {
@@ -198,12 +205,19 @@ export const overviewView: ViewDefinition = {
       buf.writeText(rect.x, y + i, ln, { fg: THEME.fgPrimary }, rect.w);
     }
 
-    buf.writeText(
+    buf.drawHLine(rect.x, rect.y + rect.h - 2, rect.w, { fg: THEME.borderDim });
+    drawActionBar(
+      buf,
       rect.x,
       rect.y + rect.h - 1,
-      '[a] Approve Draft  [x] Cookie X  [s] Sync Semua  [m] Mode',
-      { fg: THEME.fgMuted },
-      rect.w
+      rect.w,
+      [
+        ['a', 'Approve'],
+        ['x', 'Cookie X'],
+        ['s', 'Sync Semua'],
+        ['m', 'Mode'],
+      ],
+      { keyFg: THEME.signalLive }
     );
   },
 

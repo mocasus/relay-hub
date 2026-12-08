@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { WatermarkConfig, WatermarkPosition, WhatsAppDriver } from '../../../shared/types.js';
 import { THEME } from '../core/theme.js';
 import {
+  drawActionBar,
   drawKeyValueBlock,
   maskSensitive,
   statusColor,
@@ -81,7 +82,7 @@ export const settingsView: ViewDefinition = {
       if (isSel) buf.fillRect(rect.x - 1, rowY, rect.w + 2, 1, { bg });
 
       const sum = sec.summary(state);
-      buf.writeText(rect.x, rowY, isSel ? '▸ ' : '  ', { fg: THEME.signalLive, bg }, 2);
+      buf.writeText(rect.x, rowY, isSel ? '▎ ' : '  ', { fg: THEME.signalLive, bg, bold: isSel }, 2);
       const labelW = Math.max(12, rect.w - 20);
       buf.writeText(
         rect.x + 2,
@@ -123,7 +124,19 @@ export const settingsView: ViewDefinition = {
         },
         { label: 'Proxy X', value: st.xProxyUrl ? maskSensitive(st.xProxyUrl, state.privacyMode) : 'Langsung (tanpa proxy)' },
       ]);
-      buf.writeText(rect.x, rect.y + rect.h - 1, '[Enter] Tempel Cookie X  [e] Edit Proxy URL  [t] Tes Koneksi X', { fg: THEME.fgMuted }, rect.w);
+      buf.drawHLine(rect.x, rect.y + rect.h - 2, rect.w, { fg: THEME.borderDim });
+      drawActionBar(
+        buf,
+        rect.x,
+        rect.y + rect.h - 1,
+        rect.w,
+        [
+          ['Enter', 'Cookie X'],
+          ['e', 'Proxy URL'],
+          ['t', 'Tes Koneksi X'],
+        ],
+        { keyFg: THEME.signalLive }
+      );
       return;
     }
 
@@ -152,12 +165,18 @@ export const settingsView: ViewDefinition = {
         { label: 'Opacity', value: `${Math.round(wm.opacity * 100)}% · warna=${wm.color} · rotasi=${wm.rotation}°` },
         { label: 'Logo PNG', value: wm.logoFilename || '(belum diunggah — preview visual di Web GUI)' },
       ]);
-      buf.writeText(
+      buf.drawHLine(rect.x, rect.y + rect.h - 2, rect.w, { fg: THEME.borderDim });
+      drawActionBar(
+        buf,
         rect.x,
         rect.y + rect.h - 1,
-        '[Space] Toggle  [Enter] Edit Teks/Posisi  [e] Edit 13 Field JSON ($EDITOR)',
-        { fg: THEME.fgMuted },
-        rect.w
+        rect.w,
+        [
+          ['Space', 'Toggle'],
+          ['Enter', 'Edit Cepat'],
+          ['e', '13 Field JSON ($EDITOR)'],
+        ],
+        { keyFg: THEME.signalLive }
       );
       return;
     }

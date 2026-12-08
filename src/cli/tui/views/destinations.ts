@@ -7,7 +7,14 @@ import type {
   WhatsAppDriver,
 } from '../../../shared/types.js';
 import { THEME } from '../core/theme.js';
-import { drawKeyValueBlock, maskSensitive, statusColor, truncateWidth } from '../core/widgets.js';
+import {
+  drawActionBar,
+  drawKeyValueBlock,
+  drawScrollbar,
+  maskSensitive,
+  statusColor,
+  truncateWidth,
+} from '../core/widgets.js';
 import type { TuiState, ViewDefinition } from '../state.js';
 
 const ALL_DEST_TYPES: DestinationType[] = [
@@ -86,7 +93,7 @@ export const destinationsView: ViewDefinition = {
       const bg = isSel ? THEME.bgSelected : THEME.bgCanvas;
       if (isSel) buf.fillRect(rect.x - 1, rowY, rect.w + 2, 1, { bg });
 
-      buf.writeText(rect.x, rowY, isSel ? '▸ ' : '  ', { fg: THEME.signalLive, bg }, 2);
+      buf.writeText(rect.x, rowY, isSel ? '▎ ' : '  ', { fg: THEME.signalLive, bg, bold: isSel }, 2);
 
       if (row.kind === 'dest') {
         const d = row.dest;
@@ -122,6 +129,7 @@ export const destinationsView: ViewDefinition = {
         rowIndex: idx,
       });
     }
+    drawScrollbar(buf, rect.x + rect.w - 1, y, maxRows, rows.length, start, maxRows);
   },
 
   renderInspector(buf, rect, state) {
@@ -155,12 +163,20 @@ export const destinationsView: ViewDefinition = {
         { label: 'Config', value: cfgDisplay || '-' },
       ]);
 
-      buf.writeText(
+      buf.drawHLine(rect.x, rect.y + rect.h - 2, rect.w, { fg: THEME.borderDim });
+      drawActionBar(
+        buf,
         rect.x,
         rect.y + rect.h - 1,
-        '[t] Test Kirim  [M] Cycle Watermark  [Space] Toggle  [q] WA QR  [d] Hapus',
-        { fg: THEME.fgMuted },
-        rect.w
+        rect.w,
+        [
+          ['t', 'Test'],
+          ['M', 'Watermark'],
+          ['Space', 'Toggle'],
+          ['q', 'WA QR'],
+          ['d', 'Hapus'],
+        ],
+        { keyFg: THEME.signalLive }
       );
       return;
     }
@@ -181,12 +197,21 @@ export const destinationsView: ViewDefinition = {
       { label: 'Detail', value: acc.detail ?? '-' },
     ]);
 
-    buf.writeText(
+    buf.drawHLine(rect.x, rect.y + rect.h - 2, rect.w, { fg: THEME.borderDim });
+    drawActionBar(
+      buf,
       rect.x,
       rect.y + rect.h - 1,
-      '[q] Scan QR  [c] Scan Channels  [g] Scan Groups  [x] Putus  [a] Akun Baru  [d] Hapus',
-      { fg: THEME.fgMuted },
-      rect.w
+      rect.w,
+      [
+        ['q', 'QR'],
+        ['c', 'Channels'],
+        ['g', 'Groups'],
+        ['x', 'Putus'],
+        ['a', 'Akun Baru'],
+        ['d', 'Hapus'],
+      ],
+      { keyFg: THEME.signalLive }
     );
   },
 

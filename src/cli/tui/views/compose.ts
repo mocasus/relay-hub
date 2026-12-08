@@ -1,7 +1,9 @@
 import { formatRelativeTime } from '../../format.js';
 import { THEME } from '../core/theme.js';
 import {
+  drawActionBar,
   drawKeyValueBlock,
+  drawScrollbar,
   maskSensitive,
   statusColor,
   truncateWidth,
@@ -125,7 +127,7 @@ export const composeView: ViewDefinition = {
 
       const cadence = item.repeatEveryHours > 0 ? `tiap ${item.repeatEveryHours}j` : '1x';
       const title = item.title || truncateWidth(item.text, 24);
-      buf.writeText(rect.x, rowY, isSel ? '▸ ' : '  ', { fg: THEME.signalLive, bg }, 2);
+      buf.writeText(rect.x, rowY, isSel ? '▎ ' : '  ', { fg: THEME.signalLive, bg, bold: isSel }, 2);
       buf.writeText(
         rect.x + 2,
         rowY,
@@ -133,7 +135,7 @@ export const composeView: ViewDefinition = {
         { fg: item.enabled ? THEME.signalLive : THEME.fgMuted, bg },
         2
       );
-      const nameW = Math.max(8, rect.w - 16);
+      const nameW = Math.max(8, rect.w - 17);
       buf.writeText(
         rect.x + 4,
         rowY,
@@ -141,7 +143,7 @@ export const composeView: ViewDefinition = {
         { fg: isSel ? THEME.fgPrimary : THEME.fgSecondary, bg, bold: isSel },
         nameW
       );
-      buf.writeText(rect.x + rect.w - 10, rowY, cadence.padStart(10), { fg: THEME.fgMuted, bg }, 10);
+      buf.writeText(rect.x + rect.w - 11, rowY, cadence.padStart(10), { fg: THEME.fgMuted, bg }, 10);
 
       hitRegions.push({
         rect: { x: rect.x, y: rowY, w: rect.w, h: 1 },
@@ -149,6 +151,7 @@ export const composeView: ViewDefinition = {
         rowIndex: idx,
       });
     }
+    drawScrollbar(buf, rect.x + rect.w - 1, y, maxRows, items.length, start, maxRows);
   },
 
   renderInspector(buf, rect, state) {
@@ -221,12 +224,20 @@ export const composeView: ViewDefinition = {
       buf.writeText(rect.x, y + i, ln, { fg: THEME.fgPrimary }, rect.w);
     }
 
-    buf.writeText(
+    buf.drawHLine(rect.x, rect.y + rect.h - 2, rect.w, { fg: THEME.borderDim });
+    drawActionBar(
+      buf,
       rect.x,
       rect.y + rect.h - 1,
-      '[r] Jalankan Sekarang  [Space] Toggle  [n] Baru  [e] $EDITOR  [d] Hapus',
-      { fg: THEME.fgMuted },
-      rect.w
+      rect.w,
+      [
+        ['r', 'Jalankan'],
+        ['Space', 'Toggle'],
+        ['n', 'Baru'],
+        ['e', '$EDITOR'],
+        ['d', 'Hapus'],
+      ],
+      { keyFg: THEME.signalLive }
     );
   },
 

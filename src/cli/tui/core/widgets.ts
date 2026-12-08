@@ -191,3 +191,55 @@ export function statusColor(status: string): string {
   if (['FAILED', 'ERROR', 'DISCONNECTED'].includes(up)) return THEME.signalErr;
   return THEME.fgMuted;
 }
+
+export function drawActionBar(
+  buf: CellBuffer,
+  x: number,
+  y: number,
+  width: number,
+  items: Array<[string, string]>,
+  opts?: { bg?: string; keyFg?: string }
+): void {
+  const bg = opts?.bg;
+  const keyFg = opts?.keyFg ?? THEME.fgPrimary;
+  let cx = x;
+  const limit = x + width;
+
+  for (let i = 0; i < items.length; i += 1) {
+    const [key, label] = items[i];
+    const keyToken = `[${key}]`;
+    const needed = keyToken.length + 1 + label.length + (i < items.length - 1 ? 2 : 0);
+    if (cx + keyToken.length + 2 >= limit) break;
+    cx += buf.writeText(cx, y, keyToken, { fg: keyFg, bg, bold: true }, limit - cx);
+    cx += buf.writeText(cx, y, ` ${label}`, { fg: THEME.fgSecondary, bg }, limit - cx);
+    if (i < items.length - 1 && cx + 2 < limit) {
+      cx += buf.writeText(cx, y, '  ', { bg }, limit - cx);
+    }
+    if (needed <= 0) break;
+  }
+}
+
+export function drawScrollbar(
+  buf: CellBuffer,
+  x: number,
+  y: number,
+  height: number,
+  total: number,
+  offset: number,
+  visible: number
+): void {
+  if (height < 2 || total <= visible) return;
+  const thumbSize = Math.max(1, Math.round((visible / total) * height));
+  const maxOffset = Math.max(1, total - visible);
+  const thumbStart = Math.min(
+    height - thumbSize,
+    Math.round((Math.max(0, offset) / maxOffset) * (height - thumbSize))
+  );
+
+  for (let i = 0; i < height; i += 1) {
+    const isThumb = i >= thumbStart && i < thumbStart + thumbSize;
+    buf.setCell(x, y + i, isThumb ? '┃' : '│', {
+      fg: isThumb ? THEME.fgSecondary : THEME.borderDim,
+    });
+  }
+}

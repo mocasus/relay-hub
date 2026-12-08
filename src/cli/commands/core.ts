@@ -65,7 +65,7 @@ export async function runServerMode(
     }
   }
 
-  const { app, db, poller, worker, scheduler } = createApp({
+  const { app, db, poller, worker, scheduler, startRuntimeLoops } = createApp({
     dataDir,
     serveGui: opts.serveGui,
     startLoops: false,
@@ -86,9 +86,7 @@ export async function runServerMode(
     throw err;
   }
 
-  poller.start();
-  worker.start();
-  scheduler.start();
+  startRuntimeLoops();
 
   const url = `http://localhost:${port}`;
   writeRuntimeFile(dataDir, {

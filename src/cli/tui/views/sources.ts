@@ -2,7 +2,9 @@ import type { SourceConfig, SourceType } from '../../../shared/types.js';
 import { formatRelativeTime } from '../../format.js';
 import { THEME } from '../core/theme.js';
 import {
+  drawActionBar,
   drawKeyValueBlock,
+  drawScrollbar,
   maskSensitive,
   statusColor,
   truncateWidth,
@@ -152,10 +154,10 @@ export const sourcesView: ViewDefinition = {
       if (isSel) buf.fillRect(rect.x - 1, rowY, rect.w + 2, 1, { bg });
 
       const statusFg = src.lastError ? THEME.signalErr : src.enabled ? THEME.signalLive : THEME.fgMuted;
-      buf.writeText(rect.x, rowY, isSel ? '▸ ' : '  ', { fg: THEME.signalLive, bg }, 2);
+      buf.writeText(rect.x, rowY, isSel ? '▎ ' : '  ', { fg: THEME.signalLive, bg, bold: isSel }, 2);
       buf.writeText(rect.x + 2, rowY, src.enabled ? '● ' : '○ ', { fg: statusFg, bg }, 2);
       buf.writeText(rect.x + 4, rowY, src.type.slice(0, 8).padEnd(9), { fg: THEME.fgMuted, bg }, 9);
-      const nameW = Math.max(6, rect.w - 20);
+      const nameW = Math.max(6, rect.w - 21);
       buf.writeText(
         rect.x + 13,
         rowY,
@@ -163,7 +165,7 @@ export const sourcesView: ViewDefinition = {
         { fg: isSel ? THEME.fgPrimary : THEME.fgSecondary, bg, bold: isSel },
         nameW
       );
-      buf.writeText(rect.x + rect.w - 6, rowY, `${src.pollIntervalSec}d`.padStart(6), { fg: THEME.fgMuted, bg }, 6);
+      buf.writeText(rect.x + rect.w - 7, rowY, `${src.pollIntervalSec}d`.padStart(6), { fg: THEME.fgMuted, bg }, 6);
 
       hitRegions.push({
         rect: { x: rect.x, y: rowY, w: rect.w, h: 1 },
@@ -171,6 +173,7 @@ export const sourcesView: ViewDefinition = {
         rowIndex: idx,
       });
     }
+    drawScrollbar(buf, rect.x + rect.w - 1, y, maxRows, items.length, start, maxRows);
   },
 
   renderInspector(buf, rect, state) {
@@ -251,12 +254,21 @@ export const sourcesView: ViewDefinition = {
       }
     }
 
-    buf.writeText(
+    buf.drawHLine(rect.x, rect.y + rect.h - 2, rect.w, { fg: THEME.borderDim });
+    drawActionBar(
+      buf,
       rect.x,
       rect.y + rect.h - 1,
-      '[s] Sync  [p] Pratinjau  [n] Tambah  [b] Bulk X  [Space] Toggle  [d] Hapus',
-      { fg: THEME.fgMuted },
-      rect.w
+      rect.w,
+      [
+        ['s', 'Sync'],
+        ['p', 'Pratinjau'],
+        ['n', 'Tambah'],
+        ['b', 'Bulk X'],
+        ['Space', 'Toggle'],
+        ['d', 'Hapus'],
+      ],
+      { keyFg: THEME.signalLive }
     );
   },
 

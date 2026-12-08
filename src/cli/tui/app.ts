@@ -9,7 +9,7 @@ import { parseInputChunk, type InputEvent } from './core/input.js';
 import { AnsiRenderer } from './core/renderer.js';
 import { TerminalSession } from './core/terminal.js';
 import { THEME } from './core/theme.js';
-import { maskSensitive, statusColor, truncateWidth } from './core/widgets.js';
+import { drawActionBar, maskSensitive, statusColor, truncateWidth } from './core/widgets.js';
 import { handleOverlayKey, handleOverlayPaste, renderOverlay } from './overlays.js';
 import {
   createInitialState,
@@ -90,69 +90,115 @@ export function renderShellFrame(
   // Row 0: Top Status Bar
   buf.fillRect(0, 0, W, 1, { bg: THEME.bgSurface });
   let x = 1;
+  x += buf.writeText(x, 0, '◆ ', { fg: THEME.signalLive, bg: THEME.bgSurface, bold: true });
   x += buf.writeText(x, 0, 'RELAYHUB', { fg: THEME.fgPrimary, bg: THEME.bgSurface, bold: true });
-  x += buf.writeText(x, 0, ` · ${state.workspaceId} · `, { fg: THEME.fgMuted, bg: THEME.bgSurface });
+  x += buf.writeText(x, 0, '  │  ', { fg: THEME.borderMuted, bg: THEME.bgSurface });
+  x += buf.writeText(x, 0, state.workspaceId, { fg: THEME.fgSecondary, bg: THEME.bgSurface });
+  x += buf.writeText(x, 0, '  │  ', { fg: THEME.borderMuted, bg: THEME.bgSurface });
   const mode = state.overview?.relayMode ?? 'autopilot';
   const modeLabel = mode === 'autopilot' ? '● AUTOPILOT' : mode === 'review' ? '● KURASI' : '○ STANDBY';
   x += buf.writeText(x, 0, modeLabel, { fg: statusColor(mode), bg: THEME.bgSurface, bold: true });
   if (state.privacyMode) {
-    x += buf.writeText(x, 0, '  [PRIVACY]', { fg: THEME.signalWarn, bg: THEME.bgSurface, bold: true });
+    x += buf.writeText(x, 0, '  PRIVACY', { fg: THEME.signalWarn, bg: THEME.bgElevated, bold: true });
   }
 
-  // Right status pills
-  const waStatus = state.overview?.whatsapp.status ?? 'DISCONNECTED';
-  const waPhone = state.overview?.whatsapp.phone
-    ? ` ${maskSensitive(state.overview.whatsapp.phone, state.privacyMode)}`
-    : '';
+  // Right status pills — accurately reflect any connected WA account & avoid false DISCONNECTED while loading
+  const connectedAcc = state.waAccounts.find((a) => a.status === 'CONNECTED');
+  const waStatus = !state.overview
+    ? 'LOADING'
+    : state.overview.whatsapp.status === 'CONNECTED'
+      ? 'CONNECTED'
+      : connectedAcc
+        ? 'CONNECTED'
+        : state.overview.whatsapp.status;
+  const rawPhone =
+    state.overview?.whatsapp.status === 'CONNECTED'
+      ? state.overview.whatsapp.phone
+      : connectedAcc?.phone ?? state.overview?.whatsapp.phone;
+  const waPhone = rawPhone ? ` ${maskSensitive(rawPhone, state.privacyMode)}` : '';
   const xOk = state.overview?.xAuth.configured;
   const sseText = state.sseConnected
     ? `SSE ● ${state.sseLatencyMs ? `${state.sseLatencyMs}ms` : 'live'}`
     : 'SSE ○ off';
-  const rtTag = state.runtimeMode === 'embedded' ? 'EMBEDDED' : 'ATTACHED';
-  const rightSummary = `WA ● ${waStatus}${waPhone}  X ${xOk ? '● OK' : '○ GUEST'}  ${sseText}  [${rtTag}]`;
+  const rtTag = state.serverUrl.includes('GUI+TUI')
+    ? 'GUI+TUI'
+    : state.runtimeMode === 'embedded'
+      ? 'EMBEDDED'
+      : 'ATTACHED';
+  const waPill = waStatus === 'LOADING' ? 'WA ○ SYNC' : `WA ● ${waStatus}${waPhone}`;
+  const xPill = `X ${xOk ? '● OK' : '○ GUEST'}`;
+  const rightSummary = `${waPill} │ ${xPill} │ ${sseText} │ ${rtTag}`;
   const rx = Math.max(x + 2, W - rightSummary.length - 1);
   if (rx < W - 4) {
     let px = rx;
-    px += buf.writeText(px, 0, `WA ● ${waStatus}${waPhone}`, { fg: statusColor(waStatus), bg: THEME.bgSurface });
-    px += buf.writeText(px, 0, '  ', { bg: THEME.bgSurface });
     px += buf.writeText(
       px,
       0,
-      `X ${xOk ? '● OK' : '○ GUEST'}`,
+      waPill,
+      { fg: waStatus === 'LOADING' ? THEME.fgMuted : statusColor(waStatus), bg: THEME.bgSurface, bold: waStatus === 'CONNECTED' }
+    );
+    px += buf.writeText(px, 0, ' │ ', { fg: THEME.borderMuted, bg: THEME.bgSurface });
+    px += buf.writeText(
+      px,
+      0,
+      xPill,
       { fg: xOk ? THEME.signalLive : THEME.fgMuted, bg: THEME.bgSurface }
     );
-    px += buf.writeText(px, 0, '  ', { bg: THEME.bgSurface });
+    px += buf.writeText(px, 0, ' │ ', { fg: THEME.borderMuted, bg: THEME.bgSurface });
     px += buf.writeText(
       px,
       0,
       sseText,
       { fg: state.sseConnected ? THEME.signalLive : THEME.signalErr, bg: THEME.bgSurface }
     );
-    px += buf.writeText(px, 0, `  [${rtTag}]`, { fg: THEME.fgMuted, bg: THEME.bgSurface });
+    px += buf.writeText(px, 0, ' │ ', { fg: THEME.borderMuted, bg: THEME.bgSurface });
+    px += buf.writeText(px, 0, rtTag, { fg: THEME.fgMuted, bg: THEME.bgSurface });
   }
 
-  // Row 1: Horizontal Tab Strip (clickable; compact labels when narrow so all 8 fit in 80 cols)
+  // Row 1: Horizontal Tab Strip (clickable; active pill with emerald left bar)
   buf.fillRect(0, 1, W, 1, { bg: THEME.bgCanvas });
   let tx = 1;
   const draftCount = state.overview?.counts.drafts ?? 0;
-  const compactTabs = W < 104;
+  const compactTabs = W < 108;
   for (const tab of TUI_TABS) {
     const extra = !compactTabs && tab.key === 'queue' && draftCount > 0 ? `(${draftCount})` : '';
     const tabName = compactTabs ? COMPACT_TAB_LABELS[tab.key] : tab.label;
-    const label = compactTabs ? ` ${tab.num} ${tabName} ` : ` ${tab.num} ${tabName}${extra} `;
     const active = state.activeTab === tab.key;
-    const style = active
-      ? { fg: THEME.fgPrimary, bg: THEME.bgElevated, bold: true }
-      : { fg: THEME.fgSecondary, bg: THEME.bgCanvas };
+    const prefix = active ? '▎' : ' ';
+    const label = `${prefix}${tab.num} ${tabName}${extra} `;
     if (tx + label.length <= W) {
-      buf.writeText(tx, 1, label, style, label.length);
+      if (active) {
+        buf.writeText(tx, 1, '▎', { fg: THEME.signalLive, bg: THEME.bgElevated, bold: true }, 1);
+        buf.writeText(
+          tx + 1,
+          1,
+          `${tab.num} ${tabName}${extra} `,
+          { fg: THEME.fgPrimary, bg: THEME.bgElevated, bold: true },
+          label.length - 1
+        );
+      } else {
+        buf.writeText(tx, 1, ` ${tab.num}`, { fg: THEME.fgMuted, bg: THEME.bgCanvas }, 2);
+        buf.writeText(tx + 2, 1, ` ${tabName}`, { fg: THEME.fgSecondary, bg: THEME.bgCanvas }, tabName.length + 1);
+        if (extra) {
+          buf.writeText(
+            tx + 3 + tabName.length,
+            1,
+            extra,
+            { fg: THEME.signalWarn, bg: THEME.bgCanvas, bold: true },
+            extra.length
+          );
+        }
+      }
       hitRegions.push({
         rect: { x: tx, y: 1, w: label.length, h: 1 },
         kind: 'tab',
         tab: tab.key,
       });
-      tx += label.length + (compactTabs ? 1 : 1);
+      tx += label.length + 1;
     }
+  }
+  if (W >= 100 && tx + 9 < W) {
+    buf.writeText(W - 8, 1, '? Help ', { fg: THEME.fgMuted, bg: THEME.bgCanvas }, 7);
   }
 
   // Layout dimensions
@@ -190,10 +236,11 @@ export function renderShellFrame(
       activeView.renderList(buf, inner, state, hitRegions);
     }
   } else {
-    const leftW = Math.floor(W * 0.49);
-    const rightW = W - leftW;
+    const leftW = Math.floor((W - 1) * 0.49);
+    const rightX = leftW + 1;
+    const rightW = W - rightX;
     const leftBox: Rect = { x: 0, y: middleTop, w: leftW, h: middleHeight };
-    const rightBox: Rect = { x: leftW, y: middleTop, w: rightW, h: middleHeight };
+    const rightBox: Rect = { x: rightX, y: middleTop, w: rightW, h: middleHeight };
 
     const listTitle = state.filterActive
       ? `${activeView.title} · /${state.filterQuery}▏`
@@ -206,7 +253,7 @@ export function renderShellFrame(
         fg: state.focusedPane === 'list' ? THEME.borderFocus : THEME.borderDim,
         bg: THEME.bgCanvas,
       },
-      title: listTitle,
+      title: state.focusedPane === 'list' ? `● ${listTitle}` : listTitle,
       titleStyle: {
         fg: state.focusedPane === 'list' ? THEME.fgPrimary : THEME.fgSecondary,
         bg: THEME.bgCanvas,
@@ -218,12 +265,14 @@ export function renderShellFrame(
         fg: state.focusedPane === 'inspector' ? THEME.borderFocus : THEME.borderDim,
         bg: THEME.bgCanvas,
       },
-      title: 'INSPECTOR',
+      title: state.focusedPane === 'inspector' ? '● INSPECTOR' : 'INSPECTOR',
       titleStyle: {
         fg: state.focusedPane === 'inspector' ? THEME.fgPrimary : THEME.fgSecondary,
         bg: THEME.bgCanvas,
         bold: state.focusedPane === 'inspector',
       },
+      rightTitle: state.inspectorScroll > 0 ? `scroll +${state.inspectorScroll}` : undefined,
+      rightTitleStyle: { fg: THEME.fgMuted, bg: THEME.bgCanvas },
     });
 
     hitRegions.push({ rect: leftBox, kind: 'pane', pane: 'list' });
@@ -231,7 +280,7 @@ export function renderShellFrame(
 
     const leftInner: Rect = { x: 2, y: middleTop + 1, w: Math.max(1, leftW - 4), h: Math.max(1, middleHeight - 2) };
     const rightInner: Rect = {
-      x: leftW + 2,
+      x: rightX + 2,
       y: middleTop + 1,
       w: Math.max(1, rightW - 4),
       h: Math.max(1, middleHeight - 2),
@@ -293,7 +342,7 @@ export function renderShellFrame(
     }
   }
 
-  // Last Row: Dynamic Keybind Footer (or active Toast banner)
+  // Last Row: Dynamic Keybind Footer (highlighted keycaps, or active Toast banner)
   const footerY = H - 1;
   const now = Date.now();
   if (state.toast && state.toast.expiresAt > now) {
@@ -307,9 +356,53 @@ export function renderShellFrame(
     buf.writeText(1, footerY, `● ${truncateWidth(state.toast.text, W - 4)}`, { fg: tFg, bg: THEME.bgElevated, bold: true }, W - 2);
   } else {
     buf.fillRect(0, footerY, W, 1, { bg: THEME.bgSurface });
-    const globalHints = '1-8 Tab  Tab Pane  / Filter  Ctrl+K Cmd  w Ws  m Mode  p Privasi  ? Help  q Keluar';
-    const text = activeView.footerHints ? `${activeView.footerHints}  │  ${globalHints}` : globalHints;
-    buf.writeText(1, footerY, truncateWidth(text, W - 2), { fg: THEME.fgSecondary, bg: THEME.bgSurface }, W - 2);
+    if (W >= 112 && activeView.footerHints) {
+      const used = buf.writeText(
+        1,
+        footerY,
+        truncateWidth(activeView.footerHints, Math.floor(W * 0.56)),
+        { fg: THEME.fgPrimary, bg: THEME.bgSurface },
+        Math.floor(W * 0.56)
+      );
+      const sepX = 1 + used + 1;
+      buf.writeText(sepX, footerY, '│ ', { fg: THEME.borderMuted, bg: THEME.bgSurface }, 2);
+      drawActionBar(
+        buf,
+        sepX + 2,
+        footerY,
+        Math.max(0, W - sepX - 3),
+        [
+          ['1-8', 'Tab'],
+          ['Tab', 'Pane'],
+          ['Ctrl+K', 'Cmd'],
+          ['w', 'Ws'],
+          ['m', 'Mode'],
+          ['p', 'Priv'],
+          ['?', 'Help'],
+          ['q', 'Quit'],
+        ],
+        { bg: THEME.bgSurface, keyFg: THEME.signalLive }
+      );
+    } else {
+      drawActionBar(
+        buf,
+        1,
+        footerY,
+        W - 2,
+        [
+          ['1-8', 'Tab'],
+          ['Tab', 'Pane'],
+          ['/', 'Filter'],
+          ['Ctrl+K', 'Cmd'],
+          ['w', 'Ws'],
+          ['m', 'Mode'],
+          ['p', 'Privasi'],
+          ['?', 'Help'],
+          ['q', 'Keluar'],
+        ],
+        { bg: THEME.bgSurface, keyFg: THEME.signalLive }
+      );
+    }
   }
 
   // Overlay on top
@@ -340,6 +433,7 @@ export async function launchTui(
   let qrPollTimer: NodeJS.Timeout | null = null;
   let toastTimer: NodeJS.Timeout | null = null;
   let refreshDebounce: NodeJS.Timeout | null = null;
+  let syncTimer: NodeJS.Timeout | null = null;
   let sseSub: { close: () => void } | null = null;
   let resolveDone: (() => void) | null = null;
   let exiting = false;
@@ -374,6 +468,7 @@ export async function launchTui(
     stopQrPolling();
     if (toastTimer) clearTimeout(toastTimer);
     if (refreshDebounce) clearTimeout(refreshDebounce);
+    if (syncTimer) clearInterval(syncTimer);
     sseSub?.close();
     session.stdin.off('data', onData);
     session.stdout.off('resize', onResize);
@@ -858,7 +953,8 @@ export async function launchTui(
     void refreshAll();
   }
 
-  // Subscribe live SSE stream
+  // Subscribe live SSE stream (refresh once connected so early Baileys status transitions are never missed)
+  let wasSseConnected = false;
   sseSub = runtime.client.subscribeEvents(
     (evt) => {
       state.liveEvents.push(summarizeHubEvent(evt, state.privacyMode));
@@ -871,14 +967,32 @@ export async function launchTui(
         if (!exiting && !state.overlay) {
           void refreshAll(true);
         }
-      }, 600);
+      }, 450);
     },
     (st) => {
       state.sseConnected = st.connected;
       state.sseLatencyMs = st.latencyMs;
       requestRender();
+      if (st.connected && !wasSseConnected && !exiting && !state.overlay) {
+        wasSseConnected = true;
+        void refreshAll(true);
+      } else if (!st.connected) {
+        wasSseConnected = false;
+      }
     }
   );
+
+  // Periodic background health sync (2.5s while WA is still connecting, 12s steady-state)
+  let tickCounter = 0;
+  syncTimer = setInterval(() => {
+    if (exiting || state.overlay || state.loading) return;
+    tickCounter += 1;
+    const waSt = state.overview?.whatsapp.status;
+    const connecting = waSt === 'CONNECTING' || waSt === 'DISCONNECTED' || !state.overview;
+    if (connecting || tickCounter % 5 === 0) {
+      void refreshAll(true);
+    }
+  }, 2500);
 
   await new Promise<void>((resolve) => {
     resolveDone = resolve;
