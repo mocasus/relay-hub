@@ -136,11 +136,12 @@ cp .env.example .env
 npm install
 npm run build
 
-# Versi Web GUI (buka http://localhost:3001)
-npm run gui          # atau: npm start
+# Buka menu interaktif (pilih sendiri: CLI TUI / Web GUI / Keduanya / Headless)
+npm start            # atau: npm run relayhub
 
-# Versi CLI / Split Ops Console TUI (Smart Attach ke server aktif atau Embedded headless)
-npm run cli
+# Atau langsung jalankan salah satu mode tanpa menu:
+npm run gui          # Versi Web GUI (http://localhost:3001)
+npm run cli          # Versi Split Ops Console TUI (Smart Attach / Embedded)
 ```
 
 Optional global command (`relayhub`) from any folder:
