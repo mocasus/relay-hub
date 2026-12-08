@@ -4,7 +4,7 @@
 
 # RelayHub
 
-Self-hosted multi-platform auto-post hub (**v2.1**) running on Node.js 24's built-in SQLite (`node:sqlite`), Express, React, and a native **Split Ops Console TUI**. Monitor **10 native sources** and publish automatically to **5 native destinations** with multi-workspace isolation, a multi-account WhatsApp pool, background daemon management, local media uploads, and server-side PNG/text watermarking. Zero PostgreSQL or Redis required.
+Self-hosted multi-platform auto-post hub built on Node.js 24 (`node:sqlite`), Express, React, and a native terminal console. Monitor **10 sources** and publish automatically to **5 destinations** with multi-workspace isolation, a multi-account WhatsApp pool, local media uploads, and Sharp watermarking—no PostgreSQL or Redis required.
 
 <p align="left">
   <a href="https://github.com/mocasus/relay-hub/releases"><img src="https://img.shields.io/badge/version-2.1.0-18181b?style=flat" alt="Version 2.1.0" /></a>
@@ -13,7 +13,7 @@ Self-hosted multi-platform auto-post hub (**v2.1**) running on Node.js 24's buil
   <a href="https://github.com/mocasus/relay-hub/stargazers"><img src="https://img.shields.io/github/stars/mocasus/relay-hub?style=flat&color=18181b" alt="GitHub Stars" /></a>
 </p>
 
-[Architecture](#architecture) · [Supported Platforms](#supported-platforms) · [Screenshots](#screenshots) · [Quick Start](#quick-start) · [Configuration](#environment-variables) · [Star History](#star-history)
+[Quick Start](#quick-start) · [Terminal TUI & CLI](#terminal-tui--cli) · [Platforms](#supported-platforms) · [Features](#key-features) · [Screenshots](#screenshots) · [Configuration](#configuration)
 
 <p align="center">
   <picture>
@@ -24,108 +24,9 @@ Self-hosted multi-platform auto-post hub (**v2.1**) running on Node.js 24's buil
 
 ---
 
-## Architecture
-
-```text
-  Sources (X · YouTube · Telegram · Bluesky · IG · TikTok · Threads · GitHub · RSS · Webhook)
-         │  workspace-scoped polling + baseline seed (or instant push via /api/webhooks/in/:id)
-         ▼
-    Route Engine   ──▶  Multi-Source × Multi-Destination Fan-Out + Auto-Thread X combiner
-         │              Cross-Source Auto-Dedup + RT-prefix stripping + Quiet Hours
-         ▼
-   Media & Queue  ──▶  Per-Workspace Relay Mode (Autopilot · Kurasi · Standby)
-         │              Local Upload Library + Sharp Watermark (Text / PNG Logo / Per-Dest Override)
-         ▼
-  Destinations    ──▶  Multi-Account WhatsApp (Channels & Groups) · Telegram · Discord · Webhook Out
-```
-
----
-
-## Supported Platforms
-
-### Sources (10)
-
-| Platform | Adapter | Ingestion Method |
-| :--- | :--- | :--- |
-| **X (Twitter)** | `x` | `rettiwt-api` with 1-paste Cookie parser (JSON, cURL, raw header, Base64), bulk import up to 100 handles, staggered polling, transient retry + `fetch` fallback, and Auto-Thread stitching |
-| **YouTube** | `youtube` | Official Channel Atom Feed (accepts `@handle`, channel URL, or `UC...` ID, no API key) |
-| **Telegram Public** | `telegram-public` | Public channel preview (`t.me/s/...`) without a Bot Token |
-| **Bluesky** | `bluesky` | Official public ATProto feed API |
-| **Instagram** | `instagram` | Public profile fetch with optional `sessionid` cookie or RSS bridge |
-| **TikTok** | `tiktok` | Public profile embed fetch with optional RSS bridge |
-| **Threads** | `threads` | Public profile fetch with optional RSS bridge |
-| **GitHub Releases** | `github-releases` | GitHub Releases API with automatic Atom Feed fallback (`owner/repo`) |
-| **RSS / Atom** | `rss` | Standard RSS 2.0 and Atom feeds, including third-party bridges |
-| **Inbound Webhook** | `webhook` | Secret-tokenized `POST /api/webhooks/in/:sourceId` endpoint for n8n, Make, Zapier, or custom scripts |
-
-### Destinations (5)
-
-| Platform | Adapter | Capabilities |
-| :--- | :--- | :--- |
-| **WhatsApp Channels** | `whatsapp-channel` | `@newsletter` publishing via embedded Baileys or WAHA, auto-discovery for `OWNER`/`ADMIN` channels, invite link resolver |
-| **WhatsApp Groups** | `whatsapp-group` | `@g.us` publishing with 1-click group scan from any linked WhatsApp account |
-| **Telegram** | `telegram` | Bot API text, photo, and MP4 video delivery |
-| **Discord** | `discord` | Webhook embeds and media attachments |
-| **Outbound Webhook** | `webhook-out` | Structured JSON `POST` payload with optional secret header |
-
----
-
-## Core Capabilities
-
-### Multi-Workspace & WhatsApp Account Pool
-Separate Sources, Destinations, Routes, Queue, Compose, Analytics, Relay Mode (`Autopilot`, `Kurasi`, `Standby`), and default Watermark per brand through the sidebar **Workspace Switcher**. Link multiple WhatsApp numbers in isolated per-workspace pools (`data/baileys-auth-<id>`) while sharing global X session cookies. Existing v1.x databases and Baileys sessions migrate automatically without losing routes or requiring a QR re-scan.
-
-### Routing, Deduplication & Media Curation
-- **Multi-Route Fan-Out**: Map multiple sources to multiple destinations in one batch (`POST /api/routes/batch`) with per-route templates, media/keyword/regex filters, URL stripping, find-and-replace rules, and overnight Quiet Hours.
-- **Cross-Source Anti-Double-Post**: Fingerprints normalized captions (SHA-256) and canonical URLs across a configurable `1–168h` window (default `48h`) so mirrored posts never double-publish to the same destination.
-- **Rich Preview Curator (`Sources → Pratinjau`)**: Inspect up to 12 recent posts with proxied image zoom and `<video>` playback, see `Sudah dipost` / `Belum dipost` state, edit captions inline, and publish single or selected items on demand.
-
-### Compose Studio, Local Uploads & Sharp Watermarking
-- **Local Media Library (`data/uploads/`)**: Drag-and-drop photos (up to 15 MB) and MP4 videos (up to 50 MB) directly in Compose. Files ship as native buffers to Baileys, WAHA, Telegram, and Discord with no external media host.
-- **Broadcast Scheduler**: Use 5 built-in or custom templates, formatting shortcuts (`*Bold*`, `_Italic_`, `~Strike~`, `` `Mono` ``), per-platform character gauges, and recurring schedules (`4h`, `6h`, `12h`, daily) persisted in SQLite.
-- **Watermark Studio (`sharp`)**: Composite **Text**, **Transparent PNG Logo**, or **Logo + Text** with 6 font families, 4 presets, 6 positions, live preview, and per-destination overrides (`Ikuti Default`, `Custom Khusus`, `Nonaktif`).
-
-### Operations, Privacy & Accessibility
-- **Display & Privacy**: True-Black Dark and WCAG AAA Light themes, 5 calibrated accent themes, Compact/Comfortable density, Telegram-style privacy blur, Auto-Blur on tab switch, live GitHub star counter, dynamic mode SVG favicon, and `375px` mobile support.
-- **Maintenance, Auto-Alerts & Backoff**: Anti-spam delay + random jitter, per-source exponential auto-backoff on repeated poll failures (`5m`–`30m`), throttled alert webhooks (`alertWebhookUrl`) for permanent delivery failures, expired X cookies, and WhatsApp phone logouts, plus secret-redacted JSON config export/import, SQLite log cleanup, and `/api/diagnostics`.
-
----
-
-## Screenshots
-
-<table>
-  <tr>
-    <td width="50%">
-      <strong>Compose Studio & Scheduler</strong><br />
-      <img src="./docs/screenshots/compose-dark.png" alt="RelayHub Compose — Templates, Formatting Toolbar & Multi-Channel Preview" width="100%" />
-    </td>
-    <td width="50%">
-      <strong>Destinations & WA Auto-Discovery</strong><br />
-      <img src="./docs/screenshots/destinations-dark.png" alt="RelayHub Destinations — Platform Summary, WA Auto-Discovery & Inline Edit" width="100%" />
-    </td>
-  </tr>
-  <tr>
-    <td width="50%">
-      <strong>Multi-Source × Multi-Destination Routes</strong><br />
-      <img src="./docs/screenshots/routes-dark.png" alt="RelayHub Routes — Multi-Destination Picker & Anti-Duplicate Rules" width="100%" />
-    </td>
-    <td width="50%">
-      <strong>7-Day Delivery Analytics</strong><br />
-      <img src="./docs/screenshots/analytics-dark.png" alt="RelayHub 7-Day Analytics & Top Sources/Destinations" width="100%" />
-    </td>
-  </tr>
-</table>
-
-<p align="center">
-  <strong>Watermark Studio & Runtime Settings</strong><br />
-  <img src="./docs/screenshots/settings-dark.png" alt="RelayHub Auto Photo Watermark Studio & Settings" width="100%" />
-</p>
-
----
-
 ## Quick Start
 
-### Option A: Local Setup (Web GUI + CLI / TUI — No Docker)
+### Local (No Docker)
 
 Requires **Node.js 24+**.
 
@@ -135,35 +36,48 @@ cd relay-hub
 cp .env.example .env
 npm install
 npm run build
-
-# Buka menu interaktif (pilih: CLI TUI / Web GUI / Keduanya / Headless / Background Daemon)
-npm start            # atau: npm run run / npm run relayhub
-
-# Atau langsung jalankan salah satu mode tanpa menu:
-npm run gui          # Versi Web GUI (http://localhost:3001)
-npm run cli          # Versi Split Ops Console TUI (Smart Attach / Embedded)
-npm run daemon -- start   # Jalankan di background (tutup terminal tetap aktif)
-npm run daemon -- status  # Cek status, PID, URL, dan uptime daemon
-npm run daemon -- stop    # Hentikan background daemon
+npm start
 ```
 
-Optional global command (`relayhub`) from any folder:
+`npm start` opens an interactive launcher where you choose how to run RelayHub:
+
+| Key | Mode | Best For |
+| :--- | :--- | :--- |
+| `1` | **CLI Split Ops Console TUI** | Managing everything from the terminal (Smart Attach or embedded engine) |
+| `2` | **Web GUI (Browser)** | Full dashboard at `http://localhost:3001` |
+| `3` | **Web GUI + CLI TUI** | Running browser and terminal console side by side |
+| `4` | **Headless Server** | Engine + REST/SSE API only, low RAM for VPS |
+| `5` | **Background Daemon** | Runs detached in the background; stays active after closing the terminal |
+
+You can also skip the menu and start a mode directly:
 
 ```bash
-npm link
-relayhub                       # Split Ops Console TUI (Smart Attach / Embedded)
-relayhub launch                # Menu interaktif pilih mode tampilan
-relayhub daemon start          # Jalankan background daemon (Web GUI + Engine)
-relayhub daemon logs           # Lihat 50 baris log daemon terakhir
-relayhub gui --open            # Jalankan Web GUI & buka browser otomatis
-relayhub server --no-gui       # Jalankan engine + API headless (tanpa Web GUI)
-relayhub status                # Ringkasan koneksi, pipeline, dan antrean
-relayhub wa qr                 # Scan QR WhatsApp langsung dari terminal
-relayhub queue approve-all     # Setujui semua draft kurasi
-relayhub logs                  # Stream SSE event real-time
+npm run gui               # Web GUI at http://localhost:3001
+npm run cli               # Split Ops Console TUI
+npm run daemon -- start   # Start background daemon (logs to data/daemon.log)
+npm run daemon -- status  # Inspect PID, URL, mode, and uptime
+npm run daemon -- stop    # Stop background daemon
 ```
 
-#### Dual-Interface Highlights (CLI / TUI)
+For hot-reloading during development, run `npm run dev` (Web GUI at `http://localhost:5173`) or `npm run dev:cli` (TUI via `tsx`).
+
+### Docker Compose + WAHA (VPS)
+
+```bash
+git clone https://github.com/mocasus/relay-hub.git
+cd relay-hub
+cp .env.example .env
+# Set a strong WAHA_API_KEY in .env before starting
+docker compose up -d --build
+```
+
+The dashboard listens on `http://<server-ip>:3001` connected to the bundled `waha` container. SQLite data persists in `./data`, and WhatsApp sessions persist in the `waha_sessions` volume.
+
+---
+
+## Terminal TUI & CLI
+
+RelayHub ships with a double-buffered **Split Ops Console TUI** and scriptable subcommands that share full feature parity with the Web GUI.
 
 ```text
 ◆ RELAYHUB · default · ● AUTOPILOT         WA ● CONNECTED +62812... · X ● OK · SSE ● 8ms · ATTACHED
@@ -180,57 +94,154 @@ relayhub logs                  # Stream SSE event real-time
  1-8 Tab  Tab Pane  / Cari  ^K Cmd  w Ws  m Mode  p Priv  F Flt  L Log  ? Help  q Keluar
 ```
 
-- **Split Ops Console TUI**: True-Black `#09090B` / `#111114` double-buffered 3-pane terminal UI (`1–8` tabs, permanent List + Inspector + filterable Live SSE Stream `F` / `L`), keyboard (`j/k`, `Tab`, `/`, `Ctrl+K`, `w`, `m`, `p` Privacy Mode, `?`) + mouse click/scroll + **Inline Multi-Line Editor (`e`, `Ctrl+S`)** and external `$EDITOR` (`E`).
-- **Background Daemon + Smart Attach**: Start RelayHub permanently in the background (`relayhub daemon start`), then open/close the TUI anytime (`relayhub`) without interrupting auto-posting. Automatically attaches to running local/Docker/VPS instances (`--url`, `--token` / `RELAYHUB_TOKEN`, `-w`) or spawns an embedded engine if none is running.
-- **Scriptable Subcommands**: Every non-interactive subcommand (`status`, `mode`, `workspace`, `daemon`, `wa`, `sources`, `dest`, `routes`, `queue`, `compose`, `broadcasts`, `analytics`, `settings`, `logs`) supports `--json` and respects `NO_COLOR`.
+- **Smart Attach & Daemon Friendly**: Opening the TUI attaches to any running local, daemon, or remote server (`--url`, `--token`, `-w`). Pressing `q` exits the TUI without stopping a running daemon.
+- **Keyboard & Mouse**: Navigate with `1–8`, `Tab`, `j/k`, `/`, `Ctrl+K` (command palette), `w` (workspaces), `m` (relay mode), `p` (privacy mask), `F` (SSE stream filter: `ALL` / `DEL` / `ERR` / `WA`), and `L` (resize/hide stream), or click/scroll directly with the mouse.
+- **Inline Multi-Line Editor**: Press `e` in **Queue** or **Compose** to edit multi-line captions inside the TUI with line numbers, character counters (`Discord /2000`, `WA/TG /4096`), multi-line paste, and `Ctrl+S` save. Press `E` to open your external `$EDITOR`.
 
-For development hot-reloading, run `npm run dev` (Web GUI on `http://localhost:5173`) or `npm run dev:cli` (TUI via `tsx`).
+### Optional Global Command (`relayhub`)
 
-### Option B: Docker Compose with WAHA (Recommended for VPS)
+Run `npm link` once to use `relayhub` from any directory. Every subcommand supports `--json` and respects `NO_COLOR`.
 
-```bash
-git clone https://github.com/mocasus/relay-hub.git
-cd relay-hub
-cp .env.example .env
-# Set a strong WAHA_API_KEY in .env before starting
-docker compose up -d --build
+| Command | Action |
+| :--- | :--- |
+| `relayhub` | Open Split Ops Console TUI |
+| `relayhub launch` | Open interactive mode launcher |
+| `relayhub daemon start\|stop\|restart\|status\|logs` | Manage the persistent background daemon |
+| `relayhub status` | Print WhatsApp, X auth, pipeline, and queue summary |
+| `relayhub wa qr` | Render WhatsApp pairing QR directly in the terminal |
+| `relayhub queue approve-all` | Approve all pending curation drafts |
+| `relayhub compose --text "..." --dest <id>` | Send or schedule a broadcast (supports `--file`) |
+| `relayhub logs` | Stream live server SSE events |
+
+---
+
+## Supported Platforms
+
+### Sources (10)
+
+| Platform | Adapter | Ingestion |
+| :--- | :--- | :--- |
+| **X (Twitter)** | `x` | `rettiwt-api` with 1-paste Cookie parser (JSON, cURL, raw header, Base64), bulk import (up to 100), staggered polling, retry + `fetch` fallback, and Auto-Thread stitching |
+| **YouTube** | `youtube` | Channel Atom Feed (`@handle`, URL, or `UC...` ID — no API key) |
+| **Telegram Public** | `telegram-public` | Public channel web preview (`t.me/s/...`) without a Bot Token |
+| **Bluesky** | `bluesky` | Public ATProto feed API |
+| **Instagram** | `instagram` | Public profile fetch with optional `sessionid` cookie or RSS bridge |
+| **TikTok** | `tiktok` | Public profile embed fetch with optional RSS bridge |
+| **Threads** | `threads` | Public profile fetch with optional RSS bridge |
+| **GitHub Releases** | `github-releases` | GitHub Releases API with automatic Atom Feed fallback (`owner/repo`) |
+| **RSS / Atom** | `rss` | Standard RSS 2.0 and Atom feeds, including third-party bridges |
+| **Inbound Webhook** | `webhook` | Tokenized `POST /api/webhooks/in/:sourceId` for n8n, Make, Zapier, or custom scripts |
+
+### Destinations (5)
+
+| Platform | Adapter | Capabilities |
+| :--- | :--- | :--- |
+| **WhatsApp Channels** | `whatsapp-channel` | `@newsletter` publishing via Baileys or WAHA, `OWNER`/`ADMIN` auto-discovery, invite resolver |
+| **WhatsApp Groups** | `whatsapp-group` | `@g.us` publishing with 1-click group scan from any linked account |
+| **Telegram** | `telegram` | Bot API text, photo, and MP4 video delivery |
+| **Discord** | `discord` | Webhook embeds and media attachments |
+| **Outbound Webhook** | `webhook-out` | Structured JSON `POST` payload with optional secret header |
+
+---
+
+## Pipeline Architecture
+
+```text
+  Sources (X · YouTube · Telegram · Bluesky · IG · TikTok · Threads · GitHub · RSS · Webhook)
+         │  workspace-scoped polling + baseline seed + per-source exponential auto-backoff
+         ▼
+    Route Engine   ──▶  Multi-Source × Multi-Destination Fan-Out + Auto-Thread X combiner
+         │              Cross-Source Auto-Dedup + HTML entity decoding + Quiet Hours
+         ▼
+   Media & Queue   ──▶  Per-Workspace Relay Mode (Autopilot · Kurasi · Standby)
+         │              Local Upload Library + Sharp Watermark (Text / PNG Logo / Per-Dest Override)
+         ▼
+   Destinations    ──▶  Multi-Account WhatsApp (Channels & Groups) · Telegram · Discord · Webhook Out
 ```
 
-The dashboard runs on `http://<server-ip>:3001` connected to the bundled `waha` container. SQLite data persists in `./data`, and WhatsApp sessions persist in the `waha_sessions` volume.
+---
+
+## Key Features
+
+### Multi-Workspace & WhatsApp Pool
+Isolate Sources, Destinations, Routes, Queue, Compose, Analytics, Relay Mode (`Autopilot`, `Kurasi`, `Standby`), and default Watermark per brand from the **Workspace Switcher**. Link multiple WhatsApp numbers in isolated sessions (`data/baileys-auth-<id>`) while sharing global X cookies.
+
+### Smart Routing & Curation
+- **Batch Fan-Out**: Map multiple sources to multiple destinations in one step (`POST /api/routes/batch`) with custom templates, keyword/regex/media filters, URL & `RT @user:` stripping, find-and-replace rules, and overnight Quiet Hours.
+- **Anti-Double-Post**: Fingerprints normalized text (SHA-256) and canonical URLs across a configurable `1–168h` window (default `48h`) so mirrored stories never publish twice to the same destination.
+- **Rich Preview Curator**: Inspect recent posts with proxied images and video playback, see `Posted` / `Unposted` status, edit captions inline, and publish selectively.
+
+### Compose Studio, Local Media & Watermarking
+- **Local Uploads (`data/uploads/`)**: Drag-and-drop photos (up to 15 MB) and MP4 videos (up to 50 MB) directly in Compose. Media ships as native buffers with no external file host.
+- **Recurring Broadcasts**: Built-in and custom templates, formatting shortcuts (`*Bold*`, `_Italic_`, `~Strike~`, `` `Mono` ``), per-platform character gauges, and recurring schedules (`4h`, `6h`, `12h`, `24h`) in SQLite.
+- **Sharp Watermark Studio**: Composite text, transparent PNG logos, or both with 6 font families, 4 presets, 6 positions, live preview, and per-destination overrides (`Inherit`, `Custom`, `Off`).
+
+### Reliability, Alerts & Privacy
+- **Auto-Alerts & Backoff**: Per-source exponential auto-backoff (`5m` → `30m`) on repeated polling failures, plus cooldown-throttled webhook alerts (`alertWebhookUrl`) for permanent delivery failures, expired X cookies (`401`/`403`), and WhatsApp phone logouts.
+- **Privacy & Themes**: True-Black Dark and WCAG AAA Light themes, 5 accent palettes, Compact/Comfortable density, Telegram-style privacy blur, Auto-Blur on tab switch, optional `DASHBOARD_PASSWORD` protection, and `375px` mobile layout.
 
 ---
 
-## First-Time Setup
+## Screenshots
 
-Use the **Persiapan 1-Klik** panel directly on **Overview**, or complete each step manually:
+<table>
+  <tr>
+    <td width="50%">
+      <strong>Compose Studio & Scheduler</strong><br />
+      <img src="./docs/screenshots/compose-dark.png" alt="RelayHub Compose Studio" width="100%" />
+    </td>
+    <td width="50%">
+      <strong>Destinations & WA Auto-Discovery</strong><br />
+      <img src="./docs/screenshots/destinations-dark.png" alt="RelayHub Destinations" width="100%" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <strong>Multi-Source × Multi-Destination Routes</strong><br />
+      <img src="./docs/screenshots/routes-dark.png" alt="RelayHub Routes" width="100%" />
+    </td>
+    <td width="50%">
+      <strong>7-Day Delivery Analytics</strong><br />
+      <img src="./docs/screenshots/analytics-dark.png" alt="RelayHub 7-Day Analytics" width="100%" />
+    </td>
+  </tr>
+</table>
 
-1. **Pair WhatsApp (`Overview` → `Hubungkan via QR`)**: Link your phone under *Perangkat Tertaut*. In Baileys mode, RelayHub identifies as `Chrome` (`Relayhub mocasus`), and the QR modal provides a 1-click copy helper if WhatsApp Business prompts for a device nickname.
-2. **Paste X Cookies (`Overview` → `Tempel Cookie X` or `Settings`)**: Sign in to `x.com` on a secondary account, copy cookies with **Cookie-Editor (Export JSON)** or DevTools **Copy as cURL**, paste into the single box, and click **Simpan & Tes Cookie**.
-3. **Add Destinations & Routes (`Setup 1-Klik` / `Destinations` / `Sources`)**: Auto-import owned/admin WhatsApp Channels or Groups in 1 click, or run **Setup Jalur Auto-Post (1-Klik)** to create Sources, Destination, and Routes together.
-
-See [CHANGELOG.md](./CHANGELOG.md) for the full release history (`v1.0.0` – `v2.1.0`).
+<p align="center">
+  <strong>Watermark Studio & Runtime Settings</strong><br />
+  <img src="./docs/screenshots/settings-dark.png" alt="RelayHub Watermark Studio & Settings" width="100%" />
+</p>
 
 ---
 
-## WhatsApp Driver Comparison
+## Configuration
+
+### First-Time Setup
+
+Run the 1-click setup panel on **Overview**, or configure each step manually:
+
+1. **Pair WhatsApp**: Open **Overview → Hubungkan via QR** (or run `relayhub wa qr`) and scan from WhatsApp *Linked Devices*.
+2. **Add X Cookies**: Sign in to `x.com` on a secondary account, copy cookies with **Cookie-Editor (Export JSON)** or DevTools **Copy as cURL**, paste into **Settings → Cookie X**, and click **Simpan & Tes Cookie**.
+3. **Connect Routes**: Auto-import owned/admin WhatsApp Channels or Groups in **Destinations**, add your **Sources**, and link them in **Routes**.
+
+### WhatsApp Driver Comparison
 
 | Feature | Baileys Embedded (`WA_DRIVER=baileys`) | WAHA (`WA_DRIVER=waha`) |
 | :--- | :--- | :--- |
 | Requires Docker | No | Yes (bundled in `docker-compose.yml`) |
-| Channel & group auto-discovery | Supported (MEX GraphQL + group metadata) | Supported (REST API) |
+| Channel & group discovery | Supported (MEX GraphQL + group metadata) | Supported (REST API) |
 | Invite link resolver | Supported | Supported |
 | Multi-account pool | Supported (`data/baileys-auth-<id>`) | Session-based |
-| Recommended environment | Local machine / quick setup | Production VPS |
+| Best fit | Local machine / quick setup | Production VPS |
 
----
-
-## Route Templates & Filters
+<details>
+<summary><strong>Route Templates & Filter Reference</strong></summary>
 
 Available template variables:
 
 | Variable | Description |
 | :--- | :--- |
-| `{{text}}` | Post text after `stripUrls`, `stripRtPrefix`, and `replaceRules` transforms |
+| `{{text}}` | Post text after `stripUrls`, `stripRtPrefix`, HTML entity decoding, and `replaceRules` |
 | `{{authorName}}` | Display name of the author or feed title |
 | `{{authorHandle}}` | Author handle (`username` on X, channel/feed identifier elsewhere) |
 | `{{url}}` | Direct link to the original post |
@@ -243,66 +254,76 @@ Per-route filter and transform options:
 - **Text Bounds**: `minTextLength`, `maxTextLength`
 - **Keywords & Regex**: `includeKeywords`, `excludeKeywords`, `regexInclude`, `regexExclude`
 - **Text Transforms**: `stripUrls`, `stripRtPrefix`, `replaceRules` (`find => replace` pairs)
-- **Quiet Hours**: `quietHoursStart` – `quietHoursEnd` (`HH:MM`, supports overnight ranges such as `23:00` → `06:00` by deferring `next_attempt_at`)
+- **Quiet Hours**: `quietHoursStart` – `quietHoursEnd` (`HH:MM`, supports overnight ranges such as `23:00` → `06:00`)
 
----
+</details>
 
-## Environment Variables
+<details>
+<summary><strong>Environment Variables</strong></summary>
 
 Runtime settings can also be edited live from **Settings** (persisted in SQLite, overriding `.env` defaults).
 
 | Variable | Default | Description |
 | :--- | :--- | :--- |
-| `PORT` | `3001` | HTTP server and production dashboard port |
-| `DATA_DIR` | `./data` | Directory for `relayhub.db`, uploads, and Baileys auth files |
+| `PORT` | `3001` | HTTP server and dashboard port |
+| `DATA_DIR` | `./data` | Directory for `relayhub.db`, uploads, daemon logs, and Baileys auth |
 | `WA_DRIVER` | `baileys` | WhatsApp transport driver (`baileys` or `waha`) |
 | `WAHA_BASE_URL` | `http://localhost:3000` | WAHA server base URL (`http://waha:3000` in Compose) |
 | `WAHA_API_KEY` | `change-this-secret-key` | Shared API key for WAHA authentication |
 | `WAHA_SESSION` | `default` | WAHA session name |
 | `X_COOKIE_AUTH_TOKEN` | _(empty)_ | Browser `auth_token` cookie for authenticated X reads |
 | `X_COOKIE_CT0` | _(empty)_ | Browser `ct0` CSRF cookie paired with `auth_token` |
-| `X_PROXY_URL` | _(empty)_ | Optional HTTP/HTTPS/SOCKS proxy URL for X polling (also editable in Settings) |
-| `DASHBOARD_PASSWORD` | _(empty)_ | Optional login password to lock the dashboard and API with an HttpOnly session cookie |
+| `X_PROXY_URL` | _(empty)_ | Optional HTTP/HTTPS/SOCKS proxy URL for X polling |
+| `DASHBOARD_PASSWORD` | _(empty)_ | Optional password to lock the dashboard and API (`HttpOnly` cookie / Bearer token) |
 | `MIN_SEND_DELAY_MS` | `15000` | Minimum anti-spam gap (ms) + random jitter per channel |
 
----
+</details>
 
-## Project Structure
+<details>
+<summary><strong>Project Structure & Verification Scripts</strong></summary>
 
 ```text
 src/
 ├── shared/
-│   ├── types.ts                     # Shared API & domain contracts
-│   └── x-cookie.ts                  # Multi-format X cookie parser (JSON/cURL/header/Base64)
+│   ├── types.ts             # Shared API & domain contracts
+│   ├── x-cookie.ts          # Multi-format X cookie parser (JSON/cURL/header/Base64)
+│   └── html-entities.ts     # HTML entity decoding across adapters & delivery worker
+├── cli/
+│   ├── index.ts             # `relayhub` binary entry point
+│   ├── launcher.ts          # Interactive mode selector (`npm start`)
+│   ├── daemon.ts            # Detached background daemon manager (`start/stop/status/logs`)
+│   ├── runtime.ts           # Smart Attach + single-owner embedded engine
+│   ├── commands/            # Non-interactive scriptable subcommands (`--json`)
+│   └── tui/                 # Double-buffered Split Ops Console TUI, inline editor & 8 views
 └── server/
-    ├── index.ts                     # Express bootstrap & graceful shutdown
-    ├── db/                          # Node 24 SQLite schema, migrations & repository layer
-    ├── api/routes.ts                # REST API, uploads, bulk import, diagnostics, SSE (/api/events)
-    ├── engine/                      # SourcePoller, DeliveryWorker, BroadcastScheduler, dedup, watermark
+    ├── index.ts             # Express bootstrap, auto-resume & graceful shutdown
+    ├── db/                  # Node 24 SQLite schema, migrations & repositories
+    ├── api/routes.ts        # REST API, uploads, diagnostics & SSE (/api/events)
+    ├── engine/              # Poller (auto-backoff), Worker, Scheduler, Alerts, Dedup, Watermark
     └── adapters/
-        ├── sources/                 # X, YouTube, Telegram Public, Bluesky, IG, TikTok, Threads, GitHub, RSS, Webhook
-        └── destinations/            # WhatsApp Channels & Groups (Baileys/WAHA), Telegram, Discord, Webhook Out
-web/                                 # React 19 + Vite + Tailwind CSS v4 (Dark/Light)
-docs/screenshots/                    # Dashboard captures used in README
-tests/                               # Vitest unit, engine, and API smoke tests
+        ├── sources/         # X, YouTube, Telegram, Bluesky, IG, TikTok, Threads, GitHub, RSS, Webhook
+        └── destinations/    # WhatsApp Channels & Groups (Baileys/WAHA), Telegram, Discord, Webhook Out
+web/                         # React 19 + Vite + Tailwind CSS v4 (Dark/Light)
+docs/screenshots/            # Dashboard captures used in README
+tests/                       # Vitest unit, CLI/TUI, daemon, engine, and API tests
 ```
-
----
-
-## Scripts & Verification
 
 ```bash
-npm run typecheck   # Type-check server and web TypeScript configs
+npm run typecheck   # Type-check server, CLI, and web TypeScript configs
 npm test            # Run Vitest suite
-npm run build       # Build server (tsc) and web bundle (vite)
+npm run build       # Build server/CLI (tsc) and web bundle (vite)
 ```
+
+</details>
+
+See [CHANGELOG.md](./CHANGELOG.md) for the full release history (`v1.0.0` – `v2.1.0`).
 
 ---
 
 ## Operational Notes
 
 - Unofficial X scraping and WhatsApp Web automation carry platform rate-limit and account-restriction risks. Use a dedicated secondary X account for cookies and keep `MIN_SEND_DELAY_MS` conservative.
-- RelayHub is designed for trusted local or private network deployments. If exposing port `3001` on a VPS, place it behind a reverse proxy with authentication (Caddy, Nginx, or Tailscale).
+- RelayHub is designed for trusted local or private network deployments. If exposing port `3001` on a VPS, enable `DASHBOARD_PASSWORD` and place it behind a reverse proxy (Caddy, Nginx, or Tailscale).
 
 ---
 
