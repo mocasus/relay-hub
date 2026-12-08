@@ -163,6 +163,7 @@ export function App() {
   const [switchingMode, setSwitchingMode] = useState(false);
   const [optimisticMode, setOptimisticMode] = useState<RelayMode | null>(null);
   const [modeMenuOpen, setModeMenuOpen] = useState(false);
+  const [sidebarModeOpen, setSidebarModeOpen] = useState(false);
   const [qrTarget, setQrTarget] = useState<{ open: boolean; accountId: string; label: string }>({
     open: false,
     accountId: 'primary',
@@ -183,6 +184,7 @@ export function App() {
     source: 'env' | 'settings' | 'none';
   }>({ checked: false, enabled: false, authenticated: true, source: 'none' });
   const modeMenuRef = useRef<HTMLDivElement | null>(null);
+  const sidebarModeRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -267,14 +269,21 @@ export function App() {
   }, [authStatus.checked, authStatus.authenticated]);
 
   useEffect(() => {
-    if (!modeMenuOpen) return;
+    if (!modeMenuOpen && !sidebarModeOpen) return;
     function onClickOutside(e: MouseEvent) {
-      if (modeMenuRef.current && !modeMenuRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (modeMenuOpen && modeMenuRef.current && !modeMenuRef.current.contains(target)) {
         setModeMenuOpen(false);
+      }
+      if (sidebarModeOpen && sidebarModeRef.current && !sidebarModeRef.current.contains(target)) {
+        setSidebarModeOpen(false);
       }
     }
     function onKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape') setModeMenuOpen(false);
+      if (e.key === 'Escape') {
+        setModeMenuOpen(false);
+        setSidebarModeOpen(false);
+      }
     }
     document.addEventListener('mousedown', onClickOutside);
     document.addEventListener('keydown', onKeyDown);
@@ -282,7 +291,7 @@ export function App() {
       document.removeEventListener('mousedown', onClickOutside);
       document.removeEventListener('keydown', onKeyDown);
     };
-  }, [modeMenuOpen]);
+  }, [modeMenuOpen, sidebarModeOpen]);
 
   const notify = useCallback((text: string, isError = false) => {
     setNotice({ id: Date.now(), text, isError });
@@ -447,6 +456,7 @@ export function App() {
   const handleModeChange = useCallback(
     async (mode: RelayMode) => {
       setModeMenuOpen(false);
+      setSidebarModeOpen(false);
       if (mode === relayMode || switchingMode) return;
       setOptimisticMode(mode);
       setSwitchingMode(true);
@@ -580,43 +590,82 @@ export function App() {
           </div>
         </nav>
 
-        {/* Integrated Engine Mode Controller */}
-        <div className="px-3 pb-3">
+        {/* Compact Engine Mode Dropdown */}
+        <div ref={sidebarModeRef} className="relative px-3 pb-2.5">
           <p className="mb-1.5 px-1 font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--fg-secondary)]">
             Mode Operasi
           </p>
-          <div className="mode-stack" role="group" aria-label="Pilih mode operasi RelayHub">
-            <span
-              aria-hidden="true"
-              className="mode-stack-thumb"
-              style={{ transform: `translateY(${modeIndex * 100}%)` }}
+          <button
+            type="button"
+            disabled={switchingMode}
+            aria-expanded={sidebarModeOpen}
+            aria-haspopup="menu"
+            onClick={() => setSidebarModeOpen((v) => !v)}
+            className="flex w-full items-center justify-between gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-2 text-left transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]"
+            title="Ganti mode operasi RelayHub"
+          >
+            <span className="flex min-w-0 items-center gap-2">
+              <ActiveModeIcon
+                className="h-3.5 w-3.5 shrink-0"
+                style={{ color: activeModeMeta.dotColor }}
+                strokeWidth={2}
+              />
+              <span className="min-w-0">
+                <span className="block truncate text-xs font-medium text-[var(--fg-primary)]">
+                  {activeModeMeta.label}
+                </span>
+                <span className="block truncate font-mono text-[10px] text-[var(--fg-secondary)]">
+                  {activeModeMeta.shortDesc}
+                </span>
+              </span>
+            </span>
+            <ChevronDown
+              className={`h-3.5 w-3.5 shrink-0 text-[var(--fg-secondary)] transition-transform duration-150 ${
+                sidebarModeOpen ? 'rotate-180' : ''
+              }`}
             />
-            {ENGINE_MODES.map(({ key, label, shortDesc, dotColor, icon: ModeIcon }) => {
-              const active = relayMode === key;
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  disabled={switchingMode}
-                  data-active={active}
-                  onClick={() => void handleModeChange(key)}
-                  className="mode-stack-btn"
-                >
-                  <span className="flex items-center gap-2">
-                    <ModeIcon
-                      className="h-3.5 w-3.5 shrink-0"
-                      style={{ color: active ? dotColor : 'var(--fg-secondary)' }}
-                      strokeWidth={1.9}
-                    />
-                    <span>{label}</span>
-                  </span>
-                  <span className="font-mono text-[10px] text-[var(--fg-secondary)]">
-                    {active ? shortDesc : ''}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+          </button>
+
+          {sidebarModeOpen && (
+            <div
+              role="menu"
+              className="dropdown-menu absolute right-3 bottom-full left-3 z-50 mb-1.5"
+            >
+              <div className="space-y-0.5">
+                {ENGINE_MODES.map(({ key, label, shortDesc, dotColor, icon: ModeIcon }) => {
+                  const active = relayMode === key;
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={active}
+                      data-active={active}
+                      onClick={() => void handleModeChange(key)}
+                      className="dropdown-item"
+                    >
+                      <span className="flex min-w-0 items-center gap-2">
+                        <ModeIcon
+                          className="h-3.5 w-3.5 shrink-0"
+                          style={{ color: dotColor }}
+                          strokeWidth={1.9}
+                        />
+                        <span className="min-w-0">
+                          <span className="block truncate text-xs font-medium text-[var(--fg-primary)]">
+                            {label}
+                          </span>
+                          <span className="block truncate font-mono text-[10px] text-[var(--fg-secondary)]">
+                            {shortDesc}
+                          </span>
+                        </span>
+                      </span>
+                      {active && <Check className="h-3.5 w-3.5 shrink-0 text-[var(--fg-primary)]" />}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="px-3 pb-2.5">
