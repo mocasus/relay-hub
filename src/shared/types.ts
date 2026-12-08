@@ -344,6 +344,31 @@ export interface WatermarkConfig {
   rotation: number;
 }
 
+export interface XAccountProfile {
+  id: string;
+  userName: string;
+  fullName: string;
+  profileImage?: string;
+  followersCount?: number;
+  followingCount?: number;
+  isVerified?: boolean;
+  fetchedAt: string;
+}
+
+export type XCookieHealthStatus = 'healthy' | 'rate_limited' | 'expired' | 'error' | 'guest' | 'unknown';
+
+export interface XCookieHealth {
+  status: XCookieHealthStatus;
+  configured: boolean;
+  profile: XAccountProfile | null;
+  lastVerifiedAt: string | null;
+  lastSuccessAt: string | null;
+  lastErrorAt: string | null;
+  lastError: string | null;
+  pollsOk24h: number;
+  pollsFailed24h: number;
+}
+
 export interface AppSettings {
   waDriver: WhatsAppDriver;
   relayMode: RelayMode;
@@ -352,6 +377,7 @@ export interface AppSettings {
   wahaSession: string;
   xAuthToken: string;
   xCt0: string;
+  xTwid?: string;
   xProxyUrl: string;
   minSendDelayMs: number;
   maxSendJitterMs: number;
@@ -384,6 +410,8 @@ export interface OverviewResponse {
   xAuth: {
     configured: boolean;
     mode: 'cookie' | 'guest';
+    profile?: XAccountProfile | null;
+    health?: XCookieHealth;
   };
   counts: {
     sources: number;

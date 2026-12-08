@@ -220,10 +220,12 @@ export function OverviewTab({
       await api.updateSettings({
         xAuthToken: parsedCookie.authToken,
         xCt0: parsedCookie.ct0,
+        ...(parsedCookie.twid ? { xTwid: parsedCookie.twid } : {}),
       });
       const test = await api.testXConnection({
         xAuthToken: parsedCookie.authToken,
         xCt0: parsedCookie.ct0,
+        xTwid: parsedCookie.twid,
       });
       setRawCookiePaste('');
       setCookieDrawerOpen(false);
@@ -909,14 +911,29 @@ export function OverviewTab({
               <div className="flex flex-wrap items-center gap-2">
                 <span
                   className={`h-2 w-2 rounded-full ${
-                    xConfigured ? 'bg-[var(--signal-live)]' : 'bg-[var(--fg-secondary)]'
+                    !xConfigured
+                      ? 'bg-[var(--fg-secondary)]'
+                      : overview.xAuth.health?.status === 'expired' ||
+                          overview.xAuth.health?.status === 'error'
+                        ? 'bg-[var(--signal-err)]'
+                        : overview.xAuth.health?.status === 'rate_limited'
+                          ? 'bg-[var(--signal-warn)]'
+                          : 'bg-[var(--signal-live)]'
                   }`}
                 />
                 <PlatformIcon platform="x" size={14} />
                 <span className="text-sm font-medium text-[var(--fg-primary)]">X (Twitter)</span>
                 <span className="font-mono text-xs text-[var(--fg-secondary)]">
                   {xConfigured ? (
-                    <PrivacyValue value="Cookie aktif (SQLite lokal)" hidden={privacyHidden} label="status sesi X" />
+                    <PrivacyValue
+                      value={
+                        overview.xAuth.profile
+                          ? `@${overview.xAuth.profile.userName} (${overview.xAuth.profile.fullName})`
+                          : 'Cookie aktif (SQLite lokal)'
+                      }
+                      hidden={privacyHidden}
+                      label="akun cookie X"
+                    />
                   ) : (
                     'Guest Mode'
                   )}

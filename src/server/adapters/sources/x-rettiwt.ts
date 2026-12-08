@@ -252,7 +252,7 @@ export const xRettiwtAdapter: SourceAdapter = {
       throw new Error(`Source ${source.name} tidak memiliki username X`);
     }
 
-    const apiKey = buildRettiwtApiKey(ctx.settings.xAuthToken, ctx.settings.xCt0);
+    const apiKey = buildRettiwtApiKey(ctx.settings.xAuthToken, ctx.settings.xCt0, ctx.settings.xTwid);
     const proxyUrl = ctx.settings.xProxyUrl?.trim() || undefined;
 
     try {

@@ -237,6 +237,7 @@ export class RelayRepository {
       wahaSession: map.get('wahaSession') ?? envConfig.wahaSession,
       xAuthToken: map.get('xAuthToken') ?? envConfig.xAuthToken,
       xCt0: map.get('xCt0') ?? envConfig.xCt0,
+      xTwid: (map.get('xTwid') ?? '').trim(),
       xProxyUrl: (map.get('xProxyUrl') ?? envConfig.xProxyUrl).trim(),
       minSendDelayMs: Number(map.get('minSendDelayMs') ?? envConfig.minSendDelayMs),
       maxSendJitterMs: Number(map.get('maxSendJitterMs') ?? 5000),
@@ -292,6 +293,27 @@ export class RelayRepository {
       .prepare('SELECT value FROM settings WHERE key = ?')
       .get('dashboardPasswordHash') as { value?: string } | undefined;
     return (row?.value ?? '').trim();
+  }
+
+  getSettingRaw(key: string): string | null {
+    const row = this.db
+      .prepare('SELECT value FROM settings WHERE key = ?')
+      .get(key) as { value?: string } | undefined;
+    return row?.value ?? null;
+  }
+
+  setSettingRaw(key: string, value: string | null): void {
+    if (value === null) {
+      this.db.prepare('DELETE FROM settings WHERE key = ?').run(key);
+      return;
+    }
+    this.db
+      .prepare(
+        `INSERT INTO settings (key, value, updated_at)
+         VALUES (?, ?, datetime('now'))
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')`
+      )
+      .run(key, value);
   }
 
   setDashboardPasswordHash(hash: string): void {

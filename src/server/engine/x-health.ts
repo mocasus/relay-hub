@@ -1,0 +1,316 @@
+import type { XAccountProfile, XCookieHealth, XCookieHealthStatus } from '../../shared/types.js';
+import type { RelayRepository } from '../db/repositories.js';
+import {
+  buildRettiwtApiKey,
+  createRettiwtClient,
+  withXRetry,
+} from '../adapters/sources/x-rettiwt.js';
+import { isXAuthFailure } from './alerts.js';
+
+const X_WEB_BEARER =
+  'AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA';
+
+const SETTING_PROFILE_KEY = 'xAccountProfile';
+const SETTING_HEALTH_META_KEY = 'xHealthMeta';
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+interface StoredHealthMeta {
+  status: XCookieHealthStatus;
+  lastVerifiedAt: string | null;
+  lastSuccessAt: string | null;
+  lastErrorAt: string | null;
+  lastError: string | null;
+}
+
+interface PollSample {
+  at: number;
+  ok: boolean;
+}
+
+const pollSamples: PollSample[] = [];
+
+function pruneSamples(now = Date.now()): void {
+  const cutoff = now - DAY_MS;
+  while (pollSamples.length > 0 && pollSamples[0].at < cutoff) {
+    pollSamples.shift();
+  }
+}
+
+export function resetXHealthSamples(): void {
+  pollSamples.length = 0;
+}
+
+export function classifyXErrorStatus(message: string): XCookieHealthStatus {
+  if (isXAuthFailure(message)) return 'expired';
+  if (/\b429\b|rate.?limit|too many requests/i.test(message)) return 'rate_limited';
+  return 'error';
+}
+
+function upgradeAvatarUrl(url?: string): string | undefined {
+  if (!url || typeof url !== 'string') return undefined;
+  return url.replace(/_normal(\.[a-zA-Z0-9]+)$/, '_bigger$1');
+}
+
+function readStoredProfile(repo: RelayRepository): XAccountProfile | null {
+  const raw = repo.getSettingRaw(SETTING_PROFILE_KEY);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<XAccountProfile>;
+    if (!parsed.userName) return null;
+    return {
+      id: String(parsed.id ?? ''),
+      userName: String(parsed.userName),
+      fullName: String(parsed.fullName ?? parsed.userName),
+      profileImage: parsed.profileImage ? String(parsed.profileImage) : undefined,
+      followersCount: typeof parsed.followersCount === 'number' ? parsed.followersCount : undefined,
+      followingCount: typeof parsed.followingCount === 'number' ? parsed.followingCount : undefined,
+      isVerified: Boolean(parsed.isVerified),
+      fetchedAt: String(parsed.fetchedAt ?? new Date().toISOString()),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function readStoredHealthMeta(repo: RelayRepository): StoredHealthMeta {
+  const raw = repo.getSettingRaw(SETTING_HEALTH_META_KEY);
+  if (!raw) {
+    return {
+      status: 'unknown',
+      lastVerifiedAt: null,
+      lastSuccessAt: null,
+      lastErrorAt: null,
+      lastError: null,
+    };
+  }
+  try {
+    const parsed = JSON.parse(raw) as Partial<StoredHealthMeta>;
+    return {
+      status: parsed.status ?? 'unknown',
+      lastVerifiedAt: parsed.lastVerifiedAt ?? null,
+      lastSuccessAt: parsed.lastSuccessAt ?? null,
+      lastErrorAt: parsed.lastErrorAt ?? null,
+      lastError: parsed.lastError ?? null,
+    };
+  } catch {
+    return {
+      status: 'unknown',
+      lastVerifiedAt: null,
+      lastSuccessAt: null,
+      lastErrorAt: null,
+      lastError: null,
+    };
+  }
+}
+
+function saveHealthMeta(repo: RelayRepository, patch: Partial<StoredHealthMeta>): StoredHealthMeta {
+  const next: StoredHealthMeta = {
+    ...readStoredHealthMeta(repo),
+    ...patch,
+  };
+  repo.setSettingRaw(SETTING_HEALTH_META_KEY, JSON.stringify(next));
+  return next;
+}
+
+export function saveXAccountProfile(repo: RelayRepository, profile: XAccountProfile | null): void {
+  if (!profile) {
+    repo.setSettingRaw(SETTING_PROFILE_KEY, null);
+    return;
+  }
+  repo.setSettingRaw(SETTING_PROFILE_KEY, JSON.stringify(profile));
+  if (profile.id && /^\d+$/.test(profile.id)) {
+    repo.setSettingRaw('xTwid', profile.id);
+  }
+}
+
+export function clearXAccountState(repo: RelayRepository): void {
+  repo.setSettingRaw(SETTING_PROFILE_KEY, null);
+  repo.setSettingRaw(SETTING_HEALTH_META_KEY, null);
+  repo.setSettingRaw('xTwid', null);
+  resetXHealthSamples();
+}
+
+export function recordXPollSuccess(repo: RelayRepository): void {
+  const now = Date.now();
+  pollSamples.push({ at: now, ok: true });
+  pruneSamples(now);
+  saveHealthMeta(repo, {
+    status: 'healthy',
+    lastSuccessAt: new Date(now).toISOString(),
+    lastError: null,
+  });
+}
+
+export function recordXPollFailure(repo: RelayRepository, message: string): void {
+  const now = Date.now();
+  pollSamples.push({ at: now, ok: false });
+  pruneSamples(now);
+  saveHealthMeta(repo, {
+    status: classifyXErrorStatus(message),
+    lastErrorAt: new Date(now).toISOString(),
+    lastError: message,
+  });
+}
+
+export function recordXVerificationSuccess(
+  repo: RelayRepository,
+  profile: XAccountProfile | null
+): XCookieHealth {
+  const nowIso = new Date().toISOString();
+  if (profile) {
+    saveXAccountProfile(repo, profile);
+  }
+  saveHealthMeta(repo, {
+    status: 'healthy',
+    lastVerifiedAt: nowIso,
+    lastSuccessAt: nowIso,
+    lastError: null,
+  });
+  return getXCookieHealth(repo);
+}
+
+export function recordXVerificationFailure(repo: RelayRepository, message: string): XCookieHealth {
+  const nowIso = new Date().toISOString();
+  saveHealthMeta(repo, {
+    status: classifyXErrorStatus(message),
+    lastErrorAt: nowIso,
+    lastError: message,
+  });
+  return getXCookieHealth(repo);
+}
+
+export function getXCookieHealth(repo: RelayRepository): XCookieHealth {
+  const settings = repo.getSettings();
+  const configured = Boolean(settings.xAuthToken.trim() && settings.xCt0.trim());
+  pruneSamples();
+  const pollsOk24h = pollSamples.filter((s) => s.ok).length;
+  const pollsFailed24h = pollSamples.length - pollsOk24h;
+
+  if (!configured) {
+    return {
+      status: 'guest',
+      configured: false,
+      profile: null,
+      lastVerifiedAt: null,
+      lastSuccessAt: null,
+      lastErrorAt: null,
+      lastError: null,
+      pollsOk24h,
+      pollsFailed24h,
+    };
+  }
+
+  const meta = readStoredHealthMeta(repo);
+  const profile = readStoredProfile(repo);
+
+  return {
+    status: meta.status === 'guest' ? 'unknown' : meta.status,
+    configured: true,
+    profile,
+    lastVerifiedAt: meta.lastVerifiedAt,
+    lastSuccessAt: meta.lastSuccessAt,
+    lastErrorAt: meta.lastErrorAt,
+    lastError: meta.lastError,
+    pollsOk24h,
+    pollsFailed24h,
+  };
+}
+
+interface RawVerifyCredentials {
+  id_str?: string;
+  id?: number | string;
+  screen_name?: string;
+  name?: string;
+  profile_image_url_https?: string;
+  followers_count?: number;
+  friends_count?: number;
+  verified?: boolean;
+  ext_is_blue_verified?: boolean;
+}
+
+export async function resolveXAccountProfile(opts: {
+  authToken: string;
+  ct0: string;
+  twid?: string;
+  proxyUrl?: string;
+  fetchImpl?: typeof fetch;
+}): Promise<XAccountProfile | null> {
+  const authToken = opts.authToken.trim();
+  const ct0 = opts.ct0.trim();
+  if (!authToken || !ct0) return null;
+
+  const doFetch = opts.fetchImpl ?? fetch;
+  const twidDigits = opts.twid?.match(/\d{4,25}/)?.[0];
+
+  // Strategy 1: Direct verify_credentials (works even without `twid` cookie!)
+  if (!opts.proxyUrl?.trim()) {
+    const cookieHeader = twidDigits
+      ? `auth_token=${authToken}; ct0=${ct0}; twid=u%3D${twidDigits}`
+      : `auth_token=${authToken}; ct0=${ct0}`;
+    const endpoints = [
+      'https://api.x.com/1.1/account/verify_credentials.json?skip_status=true&include_entities=false',
+      'https://x.com/i/api/1.1/account/verify_credentials.json?skip_status=true&include_entities=false',
+    ];
+    for (const url of endpoints) {
+      try {
+        const res = await doFetch(url, {
+          headers: {
+            authorization: `Bearer ${X_WEB_BEARER}`,
+            cookie: cookieHeader,
+            'x-csrf-token': ct0,
+            'x-twitter-auth-type': 'OAuth2Session',
+            'x-twitter-active-user': 'yes',
+            'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36',
+          },
+          signal: AbortSignal.timeout(10_000),
+        });
+        if (res.ok) {
+          const data = (await res.json()) as RawVerifyCredentials;
+          if (data?.screen_name) {
+            return {
+              id: String(data.id_str ?? data.id ?? twidDigits ?? ''),
+              userName: String(data.screen_name),
+              fullName: String(data.name || data.screen_name),
+              profileImage: upgradeAvatarUrl(data.profile_image_url_https),
+              followersCount: typeof data.followers_count === 'number' ? data.followers_count : undefined,
+              followingCount: typeof data.friends_count === 'number' ? data.friends_count : undefined,
+              isVerified: Boolean(data.verified || data.ext_is_blue_verified),
+              fetchedAt: new Date().toISOString(),
+            };
+          }
+        }
+      } catch {
+        // try next endpoint or rettiwt fallback
+      }
+    }
+  }
+
+  // Strategy 2: Rettiwt self details when `twid` is available (also supports xProxyUrl)
+  if (twidDigits) {
+    try {
+      const apiKey = buildRettiwtApiKey(authToken, ct0, twidDigits);
+      const user = await withXRetry((attempt) =>
+        createRettiwtClient(apiKey, {
+          useFetchAdapter: attempt > 0,
+          proxyUrl: opts.proxyUrl?.trim() || undefined,
+        }).user.details(twidDigits)
+      );
+      if (user?.userName) {
+        return {
+          id: String(user.id ?? twidDigits),
+          userName: String(user.userName),
+          fullName: String(user.fullName || user.userName),
+          profileImage: upgradeAvatarUrl(user.profileImage),
+          followersCount: typeof user.followersCount === 'number' ? user.followersCount : undefined,
+          followingCount: typeof user.followingsCount === 'number' ? user.followingsCount : undefined,
+          isVerified: Boolean(user.isVerified),
+          fetchedAt: new Date().toISOString(),
+        };
+      }
+    } catch {
+      // fall through
+    }
+  }
+
+  return null;
+}

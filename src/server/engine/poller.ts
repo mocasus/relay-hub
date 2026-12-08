@@ -6,6 +6,7 @@ import { computeQuietHoursDelaySec, passesRouteFilters, renderTemplate } from '.
 import { combineSelfThreads } from './thread-combiner.js';
 import { hubEvents } from './events.js';
 import { isXAuthFailure, sendSystemAlert } from './alerts.js';
+import { recordXPollFailure, recordXPollSuccess } from './x-health.js';
 import { logger } from '../logger.js';
 
 export function computeSourceBackoffSec(baseIntervalSec: number, consecutiveFailures: number): number {
@@ -232,6 +233,7 @@ export class SourcePoller {
       if (!source.seeded && !options?.forceEnqueueLatest) {
         this.consecutiveFailures.delete(source.id);
         this.backoffUntil.delete(source.id);
+        if (source.type === 'x') recordXPollSuccess(this.repo);
         const shouldMarkSeeded = posts.length > 0;
         this.repo.updateSource(source.id, {
           seeded: shouldMarkSeeded,
@@ -341,6 +343,7 @@ export class SourcePoller {
 
       this.consecutiveFailures.delete(source.id);
       this.backoffUntil.delete(source.id);
+      if (source.type === 'x') recordXPollSuccess(this.repo);
       this.repo.updateSource(source.id, {
         seeded: true,
         lastPolledAt: nowIso,
@@ -379,6 +382,7 @@ export class SourcePoller {
       });
 
       const settings = this.repo.getSettings();
+      if (source.type === 'x') recordXPollFailure(this.repo, msg);
       const xCookieExpired =
         source.type === 'x' && Boolean(settings.xAuthToken.trim()) && isXAuthFailure(msg);
       if (xCookieExpired) {

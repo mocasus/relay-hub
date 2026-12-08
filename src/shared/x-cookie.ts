@@ -1,7 +1,21 @@
 export interface ParsedXCookies {
   authToken: string;
   ct0: string;
+  twid?: string;
   format: 'json' | 'base64' | 'curl' | 'header' | 'kv' | 'unknown';
+}
+
+function normalizeTwid(raw?: string): string | undefined {
+  if (!raw) return undefined;
+  const decoded = (() => {
+    try {
+      return decodeURIComponent(raw);
+    } catch {
+      return raw;
+    }
+  })();
+  const digits = decoded.match(/\d{4,25}/)?.[0];
+  return digits || undefined;
 }
 
 function decodeBase64IfCookie(raw: string): string | null {
@@ -22,12 +36,14 @@ function decodeBase64IfCookie(raw: string): string | null {
   return null;
 }
 
-function extractCookiePair(text: string): { authToken: string; ct0: string } {
+function extractCookiePair(text: string): { authToken: string; ct0: string; twid?: string } {
   const authMatch = text.match(/(?:^|[\s;'",&{])auth_token["']?\s*[:=]\s*["']?([A-Za-z0-9._-]{10,})["']?/i);
   const ct0Match = text.match(/(?:^|[\s;'",&{])ct0["']?\s*[:=]\s*["']?([A-Za-z0-9._-]{10,})["']?/i);
+  const twidMatch = text.match(/(?:^|[\s;'",&{])twid["']?\s*[:=]\s*["']?([^;\s"',&}]+)["']?/i);
   return {
     authToken: authMatch?.[1]?.trim() ?? '',
     ct0: ct0Match?.[1]?.trim() ?? '',
+    twid: normalizeTwid(twidMatch?.[1]),
   };
 }
 
@@ -51,6 +67,7 @@ export function parseXCookieInput(rawInput: string): ParsedXCookies {
       const parsed = JSON.parse(trimmed) as unknown;
       let authToken = '';
       let ct0 = '';
+      let twid: string | undefined;
 
       if (Array.isArray(parsed)) {
         for (const item of parsed) {
@@ -60,15 +77,17 @@ export function parseXCookieInput(rawInput: string): ParsedXCookies {
           const val = String(rec.value ?? '').trim();
           if (name === 'auth_token' && val) authToken = val;
           if (name === 'ct0' && val) ct0 = val;
+          if (name === 'twid' && val) twid = normalizeTwid(val);
         }
       } else if (parsed && typeof parsed === 'object') {
         const rec = parsed as Record<string, unknown>;
         authToken = String(rec.auth_token ?? rec.authToken ?? '').trim();
         ct0 = String(rec.ct0 ?? '').trim();
+        if (rec.twid) twid = normalizeTwid(String(rec.twid));
       }
 
       if (authToken || ct0) {
-        return { authToken, ct0, format: 'json' };
+        return { authToken, ct0, ...(twid ? { twid } : {}), format: 'json' };
       }
     } catch {
       // Fall through to regex extraction

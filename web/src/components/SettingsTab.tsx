@@ -34,9 +34,10 @@ import type {
   WhatsAppAccountRecord,
   WhatsAppDriver,
   WhatsAppSessionStatus,
+  XCookieHealth,
 } from '../../../src/shared/types';
 import { parseXCookieInput } from '../../../src/shared/x-cookie';
-import { api, getActiveWorkspaceId } from '../api';
+import { api, formatRelativeTime, getActiveWorkspaceId } from '../api';
 import { PlatformIcon } from './PlatformIcon';
 import { PrivacyValue } from './PrivacyValue';
 import { RefreshButton } from './RefreshButton';
@@ -111,6 +112,8 @@ export function SettingsTab({
   const [busyWaId, setBusyWaId] = useState<string | null>(null);
   const [diag, setDiag] = useState<DiagnosticsResponse | null>(null);
   const [loadingDiag, setLoadingDiag] = useState(false);
+  const [xHealth, setXHealth] = useState<XCookieHealth | null>(null);
+  const [xAvatarFailed, setXAvatarFailed] = useState(false);
   const [rawCookiePaste, setRawCookiePaste] = useState('');
   const [saving, setSaving] = useState(false);
   const [savingX, setSavingX] = useState(false);
@@ -143,6 +146,18 @@ export function SettingsTab({
 
   useEffect(() => {
     void api.getSettings().then((res) => setForm(res.settings));
+    void api.getXHealth().then((res) => {
+      setXHealth(res.health);
+      if (res.health.configured && !res.health.profile) {
+        void api
+          .getXHealth(true)
+          .then((fresh) => {
+            setXHealth(fresh.health);
+            setXAvatarFailed(false);
+          })
+          .catch(() => {});
+      }
+    }).catch(() => {});
     void refreshDiagnostics();
   }, []);
 
@@ -163,6 +178,7 @@ export function SettingsTab({
       const updated = await api.updateSettings({
         xAuthToken: parsedPaste.authToken,
         xCt0: parsedPaste.ct0,
+        ...(parsedPaste.twid ? { xTwid: parsedPaste.twid } : {}),
         ...(form ? { xProxyUrl: form.xProxyUrl.trim() } : {}),
       });
       setForm(updated.settings);
@@ -171,8 +187,13 @@ export function SettingsTab({
       const test = await api.testXConnection({
         xAuthToken: parsedPaste.authToken,
         xCt0: parsedPaste.ct0,
+        xTwid: parsedPaste.twid,
         xProxyUrl: updated.settings.xProxyUrl,
       });
+      if (test.health) {
+        setXHealth(test.health);
+        setXAvatarFailed(false);
+      }
       onNotify(`Cookie X tersimpan & aktif (${test.mode}): ${test.detail}`);
       onSaved();
       void refreshDiagnostics();
@@ -267,8 +288,10 @@ export function SettingsTab({
     if (!window.confirm('Hapus cookie X dan kembali ke Guest Mode?')) return;
     setSavingX(true);
     try {
-      const updated = await api.updateSettings({ xAuthToken: '', xCt0: '' });
+      const updated = await api.updateSettings({ xAuthToken: '', xCt0: '', xTwid: '' });
       setForm(updated.settings);
+      if (updated.xHealth) setXHealth(updated.xHealth);
+      setXAvatarFailed(false);
       setRawCookiePaste('');
       onNotify('Cookie X dihapus.');
       onSaved();
@@ -304,11 +327,18 @@ export function SettingsTab({
       const res = await api.testXConnection({
         xAuthToken: parsedPaste.authToken || form.xAuthToken,
         xCt0: parsedPaste.ct0 || form.xCt0,
+        xTwid: parsedPaste.twid || form.xTwid,
         xProxyUrl: form.xProxyUrl.trim(),
       });
+      if (res.health) {
+        setXHealth(res.health);
+        setXAvatarFailed(false);
+      }
       onNotify(`[${res.mode}] ${res.detail}`);
+      onSaved();
       void refreshDiagnostics();
     } catch (err) {
+      void api.getXHealth().then((r) => setXHealth(r.health)).catch(() => {});
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
       setTestingX(false);
@@ -492,6 +522,137 @@ export function SettingsTab({
           </div>
         </div>
 
+        {hasSavedXCookie && (
+          <div className="surface-panel p-4">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex min-w-0 items-center gap-3">
+                {xHealth?.profile?.profileImage && !xAvatarFailed && !privacyHidden ? (
+                  <img
+                    src={`/api/media-proxy?url=${encodeURIComponent(xHealth.profile.profileImage)}`}
+                    alt={xHealth.profile.fullName}
+                    onError={() => setXAvatarFailed(true)}
+                    className="h-10 w-10 shrink-0 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-canvas)] object-cover"
+                  />
+                ) : (
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-canvas)] font-mono text-sm font-semibold text-[var(--fg-primary)]">
+                    {privacyHidden
+                      ? '•'
+                      : (xHealth?.profile?.userName?.slice(0, 1) || 'X').toUpperCase()}
+                  </div>
+                )}
+
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="truncate text-sm font-semibold text-[var(--fg-primary)]">
+                      {xHealth?.profile ? (
+                        <PrivacyValue
+                          value={xHealth.profile.fullName}
+                          hidden={privacyHidden}
+                          label="nama akun X"
+                        />
+                      ) : (
+                        'Akun Cookie X Tersimpan'
+                      )}
+                    </span>
+                    {xHealth?.profile?.isVerified && (
+                      <span
+                        className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-[var(--signal-live-bg)] text-[var(--signal-live)]"
+                        title="Akun X terverifikasi"
+                      >
+                        <Check className="h-2.5 w-2.5" />
+                      </span>
+                    )}
+                    <span
+                      className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[10px] font-medium ${
+                        xHealth?.status === 'healthy'
+                          ? 'border-[var(--signal-live-border)] bg-[var(--signal-live-bg)] text-[var(--signal-live)]'
+                          : xHealth?.status === 'rate_limited'
+                            ? 'border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)] text-[var(--signal-warn)]'
+                            : xHealth?.status === 'expired' || xHealth?.status === 'error'
+                              ? 'border-[var(--signal-err-border)] bg-[var(--signal-err-bg)] text-[var(--signal-err)]'
+                              : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--fg-secondary)]'
+                      }`}
+                    >
+                      {xHealth?.status === 'healthy'
+                        ? '● Sehat'
+                        : xHealth?.status === 'rate_limited'
+                          ? '● Rate-Limit'
+                          : xHealth?.status === 'expired'
+                            ? '● Cookie Expired'
+                            : xHealth?.status === 'error'
+                              ? '● Error'
+                              : '○ Belum Diverifikasi'}
+                    </span>
+                  </div>
+                  <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 font-mono text-xs text-[var(--fg-secondary)]">
+                    {xHealth?.profile ? (
+                      <>
+                        <span className="text-[var(--fg-primary)]">
+                          <PrivacyValue
+                            value={`@${xHealth.profile.userName}`}
+                            hidden={privacyHidden}
+                            label="username X"
+                          />
+                        </span>
+                        {typeof xHealth.profile.followersCount === 'number' && (
+                          <span className="tabular-nums">
+                            {xHealth.profile.followersCount.toLocaleString('id-ID')} pengikut
+                          </span>
+                        )}
+                      </>
+                    ) : (
+                      <span>Klik Tes Koneksi X untuk membaca @username & profil aktif.</span>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid shrink-0 grid-cols-3 gap-3 border-t border-[var(--border-hairline)] pt-2.5 sm:border-t-0 sm:border-l sm:pt-0 sm:pl-4">
+                <div>
+                  <div className="font-mono text-[10px] uppercase tracking-wide text-[var(--fg-secondary)]">
+                    Verifikasi
+                  </div>
+                  <div className="mt-0.5 font-mono text-xs tabular-nums text-[var(--fg-primary)]">
+                    {xHealth?.lastVerifiedAt ? formatRelativeTime(xHealth.lastVerifiedAt) : 'Belum'}
+                  </div>
+                </div>
+                <div>
+                  <div className="font-mono text-[10px] uppercase tracking-wide text-[var(--fg-secondary)]">
+                    Poll 24j
+                  </div>
+                  <div className="mt-0.5 font-mono text-xs tabular-nums">
+                    <span className="text-[var(--signal-live)]">{xHealth?.pollsOk24h ?? 0} ok</span>
+                    <span className="mx-1 text-[var(--fg-secondary)]">/</span>
+                    <span
+                      className={
+                        (xHealth?.pollsFailed24h ?? 0) > 0
+                          ? 'text-[var(--signal-err)]'
+                          : 'text-[var(--fg-secondary)]'
+                      }
+                    >
+                      {xHealth?.pollsFailed24h ?? 0} fail
+                    </span>
+                  </div>
+                </div>
+                <div>
+                  <div className="font-mono text-[10px] uppercase tracking-wide text-[var(--fg-secondary)]">
+                    Poll Akhir
+                  </div>
+                  <div className="mt-0.5 font-mono text-xs tabular-nums text-[var(--fg-primary)]">
+                    {xHealth?.lastSuccessAt ? formatRelativeTime(xHealth.lastSuccessAt) : '-'}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {xHealth?.lastError && (
+              <p className="mt-2.5 border-t border-[var(--border-hairline)] pt-2 text-xs text-[var(--signal-err)]">
+                Error terakhir: {xHealth.lastError}
+              </p>
+            )}
+          </div>
+        )}
+
         <div className="surface-panel p-4">
           <label htmlFor="smart-x-cookie" className="mb-2 block text-xs font-medium text-[var(--fg-secondary)]">
             Tempel Cookie-Editor JSON, Copy as cURL, Header Cookie, atau Base64
@@ -515,6 +676,9 @@ export function SettingsTab({
                   <span className={parsedPaste.ct0 ? 'text-[var(--signal-live)]' : 'text-[var(--signal-err)]'}>
                     ct0 {parsedPaste.ct0 ? '✓' : '✗'}
                   </span>
+                  {parsedPaste.twid && (
+                    <span className="text-[var(--signal-live)]">twid ✓</span>
+                  )}
                 </>
               ) : (
                 <span className="text-[var(--fg-secondary)]">

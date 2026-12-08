@@ -26,6 +26,8 @@ import type {
   WhatsAppGroupInfo,
   WhatsAppSessionStatus,
   WorkspaceRecord,
+  XAccountProfile,
+  XCookieHealth,
 } from '../../src/shared/types';
 
 const WORKSPACE_STORAGE_KEY = 'relayhub-workspace';
@@ -423,13 +425,18 @@ export const api = {
     apiRequest<{ ok: boolean; count: number }>('/api/deliveries/retry-failed', { method: 'POST' }),
 
   getSettings: () => apiRequest<{ settings: AppSettings }>('/api/settings'),
+  getXHealth: (refresh = false) =>
+    apiRequest<{ health: XCookieHealth }>(`/api/settings/x-health${refresh ? '?refresh=1' : ''}`),
   updateSettings: (
     patch: Partial<Omit<AppSettings, 'watermark'>> & {
       watermark?: Partial<WatermarkConfig>;
       xRawCookie?: string;
     }
   ) =>
-    apiRequest<{ settings: AppSettings }>('/api/settings', { method: 'PUT', body: JSON.stringify(patch) }),
+    apiRequest<{ settings: AppSettings; xHealth?: XCookieHealth }>('/api/settings', {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    }),
   previewWatermark: (watermark: Partial<WatermarkConfig>, tone: 'dark' | 'light' = 'dark') =>
     apiRequest<{ dataUrl: string }>('/api/watermark/preview', {
       method: 'POST',
@@ -438,10 +445,17 @@ export const api = {
   testXConnection: (payload?: {
     xAuthToken?: string;
     xCt0?: string;
+    xTwid?: string;
     xRawCookie?: string;
     xProxyUrl?: string;
   }) =>
-    apiRequest<{ ok: boolean; mode: string; detail: string }>('/api/settings/test-x', {
+    apiRequest<{
+      ok: boolean;
+      mode: string;
+      detail: string;
+      profile?: XAccountProfile | null;
+      health?: XCookieHealth;
+    }>('/api/settings/test-x', {
       method: 'POST',
       body: JSON.stringify(payload ?? {}),
     }),

@@ -39,6 +39,13 @@ import { cleanGitHubRepo } from '../adapters/sources/github-releases.js';
 import { getDestinationAdapter, listDestinationAdapters } from '../adapters/destinations/registry.js';
 import { WahaClient } from '../adapters/destinations/whatsapp-waha.js';
 import { localBaileys } from '../adapters/destinations/whatsapp-baileys.js';
+import {
+  clearXAccountState,
+  getXCookieHealth,
+  recordXVerificationFailure,
+  recordXVerificationSuccess,
+  resolveXAccountProfile,
+} from '../engine/x-health.js';
 import { hubEvents, type HubEvent } from '../engine/events.js';
 import { renderTemplate } from '../engine/template.js';
 import {
@@ -199,6 +206,7 @@ const updateSettingsSchema = z.object({
   wahaSession: z.string().trim().optional(),
   xAuthToken: z.string().trim().optional(),
   xCt0: z.string().trim().optional(),
+  xTwid: z.string().trim().max(40).optional(),
   xProxyUrl: z
     .string()
     .trim()
@@ -900,6 +908,7 @@ export function createApiRouter(deps: {
     const whatsapp = await getWhatsAppStatus(repo.getPrimaryWaAccountId(wsId));
     const settings = repo.getSettings(wsId);
     const xConfigured = Boolean(settings.xAuthToken.trim() && settings.xCt0.trim());
+    const xHealth = getXCookieHealth(repo);
     const counts = repo.getOverviewCounts(wsId);
     const recentDeliveries = repo.listDeliveries(15, undefined, wsId);
     res.json({
@@ -908,6 +917,8 @@ export function createApiRouter(deps: {
       xAuth: {
         configured: xConfigured,
         mode: xConfigured ? 'cookie' : 'guest',
+        profile: xHealth.profile,
+        health: xHealth,
       },
       counts,
       recentDeliveries,
@@ -1744,9 +1755,33 @@ export function createApiRouter(deps: {
     res.json({ settings: repo.getSettings(getWorkspaceId(req)) });
   });
 
+  router.get('/settings/x-health', async (req, res) => {
+    try {
+      const refresh = req.query.refresh === '1' || req.query.refresh === 'true';
+      const current = repo.getSettings();
+      const configured = Boolean(current.xAuthToken.trim() && current.xCt0.trim());
+      if (refresh && configured) {
+        const profile = await resolveXAccountProfile({
+          authToken: current.xAuthToken,
+          ct0: current.xCt0,
+          twid: current.xTwid,
+          proxyUrl: current.xProxyUrl,
+        });
+        if (profile) {
+          const health = recordXVerificationSuccess(repo, profile);
+          return res.json({ health });
+        }
+      }
+      res.json({ health: getXCookieHealth(repo) });
+    } catch (err) {
+      res.status(400).json({ error: errorMessage(err) });
+    }
+  });
+
   router.put('/settings', (req, res) => {
     try {
       const wsId = getWorkspaceId(req);
+      const prevSettings = repo.getSettings(wsId);
       const { xRawCookie, ...rest } = updateSettingsSchema.parse(req.body);
       const patch = { ...rest };
       if (xRawCookie && xRawCookie.trim()) {
@@ -1759,12 +1794,29 @@ export function createApiRouter(deps: {
         }
         patch.xAuthToken = parsed.authToken;
         patch.xCt0 = parsed.ct0;
+        if (parsed.twid) {
+          patch.xTwid = parsed.twid;
+        }
       }
+
+      const clearedCookie =
+        (patch.xAuthToken !== undefined && !patch.xAuthToken.trim()) ||
+        (patch.xCt0 !== undefined && !patch.xCt0.trim());
+      const changedCookie =
+        (patch.xAuthToken !== undefined && patch.xAuthToken !== prevSettings.xAuthToken) ||
+        (patch.xCt0 !== undefined && patch.xCt0 !== prevSettings.xCt0);
+
+      if (clearedCookie) {
+        clearXAccountState(repo);
+      } else if (changedCookie) {
+        clearXAccountState(repo);
+      }
+
       const updated = repo.updateSettings(patch, wsId);
       if (patch.relayMode) {
         hubEvents.publish('settings.updated', { workspaceId: wsId, relayMode: updated.relayMode });
       }
-      res.json({ settings: updated });
+      res.json({ settings: updated, xHealth: getXCookieHealth(repo) });
     } catch (err) {
       res.status(400).json({ error: errorMessage(err) });
     }
@@ -1775,6 +1827,7 @@ export function createApiRouter(deps: {
       const current = repo.getSettings();
       let authToken = typeof req.body?.xAuthToken === 'string' ? req.body.xAuthToken : current.xAuthToken;
       let ct0 = typeof req.body?.xCt0 === 'string' ? req.body.xCt0 : current.xCt0;
+      let twid = typeof req.body?.xTwid === 'string' ? req.body.xTwid : (current.xTwid ?? '');
       const proxyUrl =
         typeof req.body?.xProxyUrl === 'string' ? req.body.xProxyUrl.trim() : current.xProxyUrl;
 
@@ -1782,24 +1835,54 @@ export function createApiRouter(deps: {
         const parsed = parseXCookieInput(req.body.xRawCookie);
         if (parsed.authToken) authToken = parsed.authToken;
         if (parsed.ct0) ct0 = parsed.ct0;
+        if (parsed.twid) twid = parsed.twid;
       }
 
-      const apiKey = buildRettiwtApiKey(authToken, ct0);
-      const probe = await withXRetry((attempt) =>
-        createRettiwtClient(apiKey, {
-          useFetchAdapter: attempt > 0,
-          proxyUrl: proxyUrl || undefined,
-        }).user.details('X')
-      );
+      const apiKey = buildRettiwtApiKey(authToken, ct0, twid);
+      const profile = apiKey
+        ? await resolveXAccountProfile({ authToken, ct0, twid, proxyUrl })
+        : null;
+
+      let probeName = profile?.userName ?? '';
+      if (!profile) {
+        const probe = await withXRetry((attempt) =>
+          createRettiwtClient(apiKey, {
+            useFetchAdapter: attempt > 0,
+            proxyUrl: proxyUrl || undefined,
+          }).user.details('X')
+        );
+        probeName = probe?.userName ?? '';
+      }
+
+      const matchesSaved =
+        Boolean(apiKey) &&
+        authToken.trim() === current.xAuthToken.trim() &&
+        ct0.trim() === current.xCt0.trim();
+      const health = matchesSaved
+        ? recordXVerificationSuccess(repo, profile)
+        : getXCookieHealth(repo);
+
+      const detail = profile
+        ? `Terhubung sebagai @${profile.userName} (${profile.fullName}).`
+        : probeName
+          ? `Koneksi X aktif (teruji pada @${probeName}).`
+          : 'Koneksi X aktif.';
+
       res.json({
         ok: true,
         mode: apiKey ? 'Cookie Session (Stabil)' : 'Guest Mode (Terbatas)',
-        detail: probe?.fullName ? `Koneksi X aktif (teruji pada @${probe.userName}).` : 'Koneksi X aktif.',
+        detail,
+        profile,
+        health,
       });
     } catch (err) {
       const msg = formatXErrorMessage(err);
+      const current = repo.getSettings();
+      if (current.xAuthToken.trim() && current.xCt0.trim()) {
+        recordXVerificationFailure(repo, msg);
+      }
       const hint =
-        !req.body?.xAuthToken && !repo.getSettings().xAuthToken
+        !req.body?.xAuthToken && !current.xAuthToken
           ? ' Guest Mode sering dibatasi X — tempel Cookie X di atas agar stabil.'
           : '';
       res.status(400).json({ error: `Gagal menghubungi X: ${msg}.${hint}` });

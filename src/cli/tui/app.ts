@@ -151,6 +151,24 @@ export function renderShellFrame(
     ? ` ${rawPhone.startsWith('+') ? '' : '+'}${maskSensitive(rawPhone, state.privacyMode)}`
     : '';
   const xOk = state.overview?.xAuth.configured;
+  const xHandle = state.overview?.xAuth.profile?.userName;
+  const xHealthSt = state.overview?.xAuth.health?.status;
+  const xPill = !xOk
+    ? 'X ○ GUEST'
+    : xHealthSt === 'expired'
+      ? 'X ● EXPIRED'
+      : xHealthSt === 'rate_limited'
+        ? 'X ● 429'
+        : xHandle
+          ? `X ● ${maskSensitive(`@${xHandle}`, state.privacyMode)}`
+          : 'X ● OK';
+  const xPillFg = !xOk
+    ? THEME.fgMuted
+    : xHealthSt === 'expired' || xHealthSt === 'error'
+      ? THEME.signalErr
+      : xHealthSt === 'rate_limited'
+        ? THEME.signalWarn
+        : THEME.signalLive;
   const sseText = state.sseConnected
     ? `SSE ● ${state.sseLatencyMs ? `${state.sseLatencyMs}ms` : 'live'}`
     : 'SSE ○ off';
@@ -160,7 +178,6 @@ export function renderShellFrame(
       ? 'EMBEDDED'
       : 'ATTACHED';
   const waPill = waStatus === 'LOADING' ? 'WA ○ SYNC' : `WA ● ${waStatus}${formattedPhone}`;
-  const xPill = `X ${xOk ? '● OK' : '○ GUEST'}`;
   const rightSummary = `${waPill} · ${xPill} · ${sseText} · ${rtTag}`;
   const rx = Math.max(x + 2, W - rightSummary.length - 2);
   if (rx < W - 4) {
@@ -176,7 +193,7 @@ export function renderShellFrame(
       px,
       0,
       xPill,
-      { fg: xOk ? THEME.signalLive : THEME.fgMuted, bg: THEME.bgSurface }
+      { fg: xPillFg, bg: THEME.bgSurface }
     );
     px += buf.writeText(px, 0, ' · ', { fg: THEME.borderMuted, bg: THEME.bgSurface });
     px += buf.writeText(

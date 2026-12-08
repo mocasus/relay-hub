@@ -116,14 +116,59 @@ export const settingsView: ViewDefinition = {
     }
 
     if (sec.id === 'x-session') {
-      drawKeyValueBlock(buf, rect.x, y, rect.w, [
+      const xHealth = state.overview?.xAuth.health;
+      const xProfile = state.overview?.xAuth.profile ?? xHealth?.profile ?? null;
+      const healthLabel =
+        !st.xAuthToken
+          ? '○ GUEST MODE'
+          : xHealth?.status === 'healthy'
+            ? '● SEHAT'
+            : xHealth?.status === 'rate_limited'
+              ? '● RATE-LIMIT'
+              : xHealth?.status === 'expired'
+                ? '● COOKIE EXPIRED'
+                : xHealth?.status === 'error'
+                  ? '● ERROR'
+                  : '○ BELUM DIVERIFIKASI';
+      const healthFg =
+        !st.xAuthToken
+          ? THEME.signalWarn
+          : xHealth?.status === 'healthy'
+            ? THEME.signalLive
+            : xHealth?.status === 'rate_limited'
+              ? THEME.signalWarn
+              : xHealth?.status === 'expired' || xHealth?.status === 'error'
+                ? THEME.signalErr
+                : THEME.fgSecondary;
+
+      const rows: Array<{ label: string; value: string; valueStyle?: { fg?: string; bold?: boolean } }> = [
+        {
+          label: 'Status X',
+          value: healthLabel,
+          valueStyle: { fg: healthFg, bold: true },
+        },
+        {
+          label: 'Akun Aktif',
+          value: xProfile
+            ? `${maskSensitive(`@${xProfile.userName}`, state.privacyMode)} (${maskSensitive(xProfile.fullName, state.privacyMode)})`
+            : st.xAuthToken
+              ? 'Belum dicek — tekan [t] Tes Koneksi X'
+              : '-',
+        },
+        {
+          label: 'Poll 24 Jam',
+          value: xHealth ? `${xHealth.pollsOk24h} ok · ${xHealth.pollsFailed24h} gagal` : '0 ok · 0 gagal',
+        },
         {
           label: 'Cookie X',
-          value: st.xAuthToken ? `● Terpasang (auth=${st.xAuthToken.length}c, ct0=${st.xCt0.length}c)` : '○ Kosong (Guest Mode)',
-          valueStyle: { fg: st.xAuthToken ? THEME.signalLive : THEME.signalWarn, bold: true },
+          value: st.xAuthToken ? `auth=${st.xAuthToken.length}c, ct0=${st.xCt0.length}c` : 'Kosong',
         },
         { label: 'Proxy X', value: st.xProxyUrl ? maskSensitive(st.xProxyUrl, state.privacyMode) : 'Langsung (tanpa proxy)' },
-      ]);
+      ];
+      if (xHealth?.lastError) {
+        rows.push({ label: 'Error', value: xHealth.lastError, valueStyle: { fg: THEME.signalErr } });
+      }
+      drawKeyValueBlock(buf, rect.x, y, rect.w, rows);
       buf.drawHLine(rect.x, rect.y + rect.h - 2, rect.w, { fg: THEME.borderDim });
       drawActionBar(
         buf,
@@ -289,8 +334,12 @@ export const settingsView: ViewDefinition = {
       }
       if (key.name === 't') {
         actions.notify('Menguji koneksi X...', 'warn');
-        const res = await actions.client.testXConnection();
-        actions.notify(`[${res.mode}] ${res.detail}`, res.ok ? 'live' : 'err');
+        try {
+          const res = await actions.client.testXConnection();
+          actions.notify(`[${res.mode}] ${res.detail}`, res.ok ? 'live' : 'err');
+        } finally {
+          await actions.refreshAll(true);
+        }
         return true;
       }
     }

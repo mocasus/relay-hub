@@ -148,10 +148,17 @@ export const overviewView: ViewDefinition = {
     if (!item) {
       buf.writeText(rect.x, y, 'SIAP OPERASI', { fg: THEME.fgPrimary, bold: true }, rect.w);
       y += 2;
+      const xProf = ov.xAuth.profile;
+      const xLabel = ov.xAuth.configured
+        ? xProf
+          ? `${maskSensitive(`@${xProf.userName}`, state.privacyMode)} (${maskSensitive(xProf.fullName, state.privacyMode)})`
+          : 'Cookie aktif (belum dicek)'
+        : 'Guest Mode';
       y = drawKeyValueBlock(buf, rect.x, y, rect.w, [
         { label: 'Server', value: maskSensitive(state.serverUrl, state.privacyMode) },
         { label: 'Mode', value: ov.relayMode.toUpperCase(), valueStyle: { fg: statusColor(ov.relayMode), bold: true } },
         { label: 'WhatsApp', value: ov.whatsapp.detail ?? ov.whatsapp.status },
+        { label: 'Akun X', value: xLabel },
       ]);
       y += 2;
       buf.writeText(rect.x, y, 'Aksi Cepat:', { fg: THEME.fgSecondary, bold: true }, rect.w);
