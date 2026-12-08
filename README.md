@@ -351,16 +351,21 @@ See [CHANGELOG.md](./CHANGELOG.md) for the full release history (`v1.0.0` – `v
 
 ## Support
 
-RelayHub is free and open-source under the MIT License. If it saves you time running WhatsApp Channels, Telegram, or Discord automation, you can support ongoing maintenance and new adapters:
+RelayHub is free and open-source under the MIT License. If it helps run your WhatsApp Channels, Telegram, or Discord automation, you can support ongoing maintenance and new adapters:
+
+| Channel | Link | Notes |
+| :--- | :--- | :--- |
+| **Trakteer** | [trakteer.id/mocasus/tip](https://trakteer.id/mocasus/tip) | QRIS, GoPay, OVO, DANA, ShopeePay, Bank Transfer |
+| **GitHub** | [mocasus/relay-hub](https://github.com/mocasus/relay-hub) | Star the repository or report issues |
 
 <p align="left">
   <a href="https://trakteer.id/mocasus/tip" target="_blank" rel="noreferrer">
-    <img src="https://cdn.trakteer.id/images/embed/trbtn-red-1.png" alt="Trakteer mocasus" height="40" />
+    <img src="https://img.shields.io/badge/Dukung_di_Trakteer-@mocasus-be1e2d?style=for-the-badge" alt="Dukung di Trakteer @mocasus" />
+  </a>
+  <a href="https://github.com/mocasus/relay-hub/stargazers" target="_blank" rel="noreferrer">
+    <img src="https://img.shields.io/badge/Star_on_GitHub-relay--hub-18181b?style=for-the-badge&logo=github" alt="Star on GitHub" />
   </a>
 </p>
-
-- **Trakteer (QRIS / GoPay / OVO / DANA / Bank Transfer)**: [trakteer.id/mocasus/tip](https://trakteer.id/mocasus/tip)
-- **GitHub**: Star [mocasus/relay-hub](https://github.com/mocasus/relay-hub) to help others discover the project.
 
 ---
 
