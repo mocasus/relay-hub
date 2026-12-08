@@ -180,7 +180,7 @@ export function renderOverlay(buf: CellBuffer, state: TuiState): void {
       ['m', 'Ganti Relay Mode (Autopilot / Kurasi / Standby)'],
       ['p', 'Toggle Privacy Mode (sensor nomor WA, handle, URL)'],
       ['L / F', 'Ukuran Live Stream SSE (L) & Filter ALL/DEL/ERR/WA (F)'],
-      ['r', 'Refresh semua data dari server'],
+      ['r / Ctrl+L', 'Refresh data dari server (r) / Repaint penuh layar terminal (Ctrl+L)'],
       ['e / E', 'Edit teks multi-baris di modal inline (e) atau $EDITOR eksternal (E)'],
       ['?', 'Buka / tutup panduan keybindings ini'],
       ['q / Ctrl+C', 'Keluar rapi dan pulihkan terminal'],

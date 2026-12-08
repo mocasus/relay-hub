@@ -812,6 +812,11 @@ export async function launchTui(
       quit();
       return;
     }
+    if (evt.ctrl && evt.name === 'l') {
+      prevBuffer = null;
+      requestRender();
+      return;
+    }
 
     if (state.overlay) {
       await handleOverlayKey(evt, state, actions);
@@ -1055,10 +1060,15 @@ export async function launchTui(
   );
 
   // Periodic background health sync (2.5s while WA is still connecting, 12s steady-state)
+  // Plus periodic clean full repaint (~60s) so long sessions self-heal after terminal sleep/glitches
   let tickCounter = 0;
   syncTimer = setInterval(() => {
     if (exiting || state.overlay || state.loading) return;
     tickCounter += 1;
+    if (tickCounter % 24 === 0) {
+      prevBuffer = null;
+      requestRender();
+    }
     const waSt = state.overview?.whatsapp.status;
     const connecting = waSt === 'CONNECTING' || waSt === 'DISCONNECTED' || !state.overview;
     if (connecting || tickCounter % 5 === 0) {

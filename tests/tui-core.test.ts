@@ -93,20 +93,39 @@ describe('Double-buffered ANSI TUI Engine Core', () => {
     };
 
     const session = new TerminalSession(fakeIn as never, fakeOut as never);
+    const origLog = console.log;
     session.enter();
     expect(written).toContain('\x1b[?1049h');
+    expect(written).toContain('\x1b[?7l');
     expect(written).toContain('\x1b[?1006h');
+    // console.log is muted while TUI owns the screen (prevents Baileys/libsignal corruption)
+    expect(console.log).not.toBe(origLog);
 
     written = '';
     session.exit();
     expect(written).toContain('\x1b[?25h');
+    expect(written).toContain('\x1b[?7h');
     expect(written).toContain('\x1b[?1006l');
     expect(written).toContain('\x1b[?1049l');
+    expect(console.log).toBe(origLog);
 
     // Second exit is a no-op (idempotent)
     written = '';
     session.exit();
     expect(written).toBe('');
+  });
+
+  it('prevents bottom-right scroll wrap and wide-char cursor drift on full redraws', () => {
+    const renderer = new AnsiRenderer('truecolor');
+    const buf = new CellBuffer(6, 2);
+    buf.writeText(0, 0, '中A');
+    buf.writeText(0, 1, '12345Z');
+    const frame = renderer.renderDiff(buf, null);
+    expect(frame).toContain('\x1b[2J\x1b[H');
+    // Explicit cursor positioning emitted after wide char '中' -> col 3 (1-based)
+    expect(frame).toContain('\x1b[1;3H');
+    // Bottom-right corner cell (6,2) 'Z' is skipped to avoid Windows terminal scroll wrap
+    expect(frame).not.toContain('Z');
   });
 
   it('masks sensitive handles, phones, and URLs in Privacy Mode and wraps/truncates text cleanly', () => {

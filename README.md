@@ -26,20 +26,21 @@ Self-hosted multi-platform auto-post hub built on Node.js 24 (`node:sqlite`), Ex
 
 ## Quick Start
 
-### Local (No Docker)
+### Local (No Docker, No `.env` Needed)
 
 Requires **Node.js 24+**.
 
 ```bash
 git clone https://github.com/mocasus/relay-hub.git
 cd relay-hub
-cp .env.example .env
 npm install
 npm run build
 npm start
 ```
 
-`npm start` opens an interactive launcher where you choose how to run RelayHub:
+No `.env` file is required—RelayHub starts with built-in defaults (`localhost:3001`, SQLite in `./data`, embedded WhatsApp Baileys). Pair WhatsApp QR, paste X Cookies, and set optional Proxy or Dashboard Password live inside **Settings** once running.
+
+`npm start` opens an interactive launcher where you pick how to run RelayHub:
 
 | Key | Mode | Best For |
 | :--- | :--- | :--- |
@@ -60,6 +61,26 @@ npm run daemon -- stop    # Stop background daemon
 ```
 
 For hot-reloading during development, run `npm run dev` (Web GUI at `http://localhost:5173`) or `npm run dev:cli` (TUI via `tsx`).
+
+### Android Smartphone as a 24/7 Server (Termux — No Root)
+
+An old Android phone works well as a low-power 24/7 RelayHub host using [Termux (F-Droid)](https://f-droid.org/packages/com.termux/). No Docker or `.env` needed.
+
+```bash
+pkg update && pkg upgrade -y
+pkg install nodejs git -y
+termux-wake-lock          # Keeps CPU awake while the screen is off
+
+git clone https://github.com/mocasus/relay-hub.git
+cd relay-hub
+npm install
+npm run build
+npm run daemon -- start   # Runs in the background on port 3001
+```
+
+- **Access from PC/Browser**: Open `http://<phone-local-ip>:3001` on the same Wi-Fi (or use Tailscale for remote access), or attach directly in Termux via `npm run cli`.
+- **Keep Alive**: Disable Android Battery Optimization for Termux so the OS does not kill the daemon.
+- **Image Watermarks**: `sharp` is optional. RelayHub installs and delivers photos normally without it; run `pkg install libvips` before `npm install` only if you want on-device photo watermarking.
 
 ### Docker Compose + WAHA (VPS)
 
@@ -95,7 +116,7 @@ RelayHub ships with a double-buffered **Split Ops Console TUI** and scriptable s
 ```
 
 - **Smart Attach & Daemon Friendly**: Opening the TUI attaches to any running local, daemon, or remote server (`--url`, `--token`, `-w`). Pressing `q` exits the TUI without stopping a running daemon.
-- **Keyboard & Mouse**: Navigate with `1–8`, `Tab`, `j/k`, `/`, `Ctrl+K` (command palette), `w` (workspaces), `m` (relay mode), `p` (privacy mask), `F` (SSE stream filter: `ALL` / `DEL` / `ERR` / `WA`), and `L` (resize/hide stream), or click/scroll directly with the mouse.
+- **Keyboard & Mouse**: Navigate with `1–8`, `Tab`, `j/k`, `/`, `Ctrl+K` (command palette), `w` (workspaces), `m` (relay mode), `p` (privacy mask), `F` (SSE stream filter: `ALL` / `DEL` / `ERR` / `WA`), `L` (resize/hide stream), and `Ctrl+L` (full screen repaint), or click/scroll directly with the mouse.
 - **Inline Multi-Line Editor**: Press `e` in **Queue** or **Compose** to edit multi-line captions inside the TUI with line numbers, character counters (`Discord /2000`, `WA/TG /4096`), multi-line paste, and `Ctrl+S` save. Press `E` to open your external `$EDITOR`.
 
 ### Optional Global Command (`relayhub`)

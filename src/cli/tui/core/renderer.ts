@@ -65,13 +65,16 @@ export class AnsiRenderer {
 
   renderDiff(next: CellBuffer, prev: CellBuffer | null): string {
     const fullRedraw = !prev || prev.width !== next.width || prev.height !== next.height;
-    let body = '';
+    let body = fullRedraw ? '\x1b[0m\x1b[2J\x1b[H' : '';
     let lastX = -1;
     let lastY = -1;
     let lastStyle = '';
 
     for (let y = 0; y < next.height; y += 1) {
       for (let x = 0; x < next.width; x += 1) {
+        // Never write the bottom-right corner cell to prevent line-wrap scroll on Windows conhost/PowerShell
+        if (y === next.height - 1 && x === next.width - 1) continue;
+
         const cell = next.getCell(x, y);
         if (!cell || cell.wideContinuation) continue;
         const oldCell = fullRedraw ? null : prev.getCell(x, y);
@@ -89,12 +92,13 @@ export class AnsiRenderer {
 
         body += cell.char;
         const nextCell = next.getCell(x + 1, y);
-        lastX = nextCell?.wideContinuation ? x + 2 : x + 1;
+        // After any wide char, force explicit cursor positioning on the next cell so font width quirks cannot drift the row
+        lastX = nextCell?.wideContinuation ? -1 : x + 1;
         lastY = y;
       }
     }
 
     if (!body) return '';
-    return `\x1b[?2026h${body}\x1b[0m\x1b[?2026l`;
+    return `\x1b[?2026h\x1b[?25l${body}\x1b[0m\x1b[?2026l`;
   }
 }

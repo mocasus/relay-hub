@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import sharp from 'sharp';
 import type {
   MediaAttachment,
   WatermarkConfig,
@@ -10,6 +9,19 @@ import type {
 } from '../../shared/types.js';
 import type { PreparedMediaAttachment } from '../adapters/destinations/types.js';
 import { logger } from '../logger.js';
+
+type SharpFactory = (typeof import('sharp'))['default'];
+let sharpLoader: Promise<SharpFactory | null> | null = null;
+let warnedMissingSharp = false;
+
+async function getSharp(): Promise<SharpFactory | null> {
+  if (!sharpLoader) {
+    sharpLoader = import('sharp')
+      .then((mod) => mod.default)
+      .catch(() => null);
+  }
+  return sharpLoader;
+}
 
 const VALID_POSITIONS: ReadonlySet<WatermarkPosition> = new Set([
   'top-left',
@@ -364,7 +376,16 @@ export async function applyWatermarkToImageBuffer(
     return { buffer: inputBuffer, mimeType: 'image/jpeg' };
   }
 
-  const image = sharp(inputBuffer, { failOn: 'none' }).rotate();
+  const sharpFn = await getSharp();
+  if (!sharpFn) {
+    if (!warnedMissingSharp) {
+      warnedMissingSharp = true;
+      logger.warn('Sharp tidak tersedia — watermark foto dilewati (foto tetap terkirim normal).');
+    }
+    return { buffer: inputBuffer, mimeType: 'image/jpeg' };
+  }
+
+  const image = sharpFn(inputBuffer, { failOn: 'none' }).rotate();
   const meta = await image.metadata();
   const width = meta.width ?? 1080;
   const height = meta.height ?? 720;
@@ -418,7 +439,14 @@ export async function renderWatermarkPreviewBuffer(
           <rect x="56" y="290" width="210" height="14" rx="5" fill="#FFFFFF" fill-opacity="0.08" />
         </svg>`;
 
-  const baseBuf = await sharp(Buffer.from(bgSvg, 'utf8')).jpeg({ quality: 90 }).toBuffer();
+  const sharpFn = await getSharp();
+  if (!sharpFn) {
+    throw new Error(
+      'Sharp tidak tersedia pada perangkat ini (mis. Android Termux tanpa libvips). Install libvips atau nonaktifkan watermark.'
+    );
+  }
+
+  const baseBuf = await sharpFn(Buffer.from(bgSvg, 'utf8')).jpeg({ quality: 90 }).toBuffer();
   const forcedCfg = sanitizeWatermarkConfig({ ...rawConfig, enabled: true });
   const result = await applyWatermarkToImageBuffer(baseBuf, forcedCfg, dataDir);
   return result.buffer;
