@@ -14,6 +14,7 @@ import {
   writeRuntimeFile,
 } from '../config.js';
 import { ansi, formatKeyValue, formatModeBadge, formatStatusBadge, formatTable } from '../format.js';
+import { copyTextToClipboard, pickPrimaryBrowserUrl } from '../network.js';
 import type { CommandContext } from './index.js';
 
 function openBrowserUrl(url: string): void {
@@ -89,6 +90,7 @@ export async function runServerMode(
   startRuntimeLoops();
 
   const url = `http://localhost:${port}`;
+  const netInfo = pickPrimaryBrowserUrl(port);
   writeRuntimeFile(dataDir, {
     pid: process.pid,
     url: `http://127.0.0.1:${port}`,
@@ -98,16 +100,34 @@ export async function runServerMode(
   });
 
   const s = ansi(ctx.color);
+  const autoCopyDisabled = getBoolFlag(parsed.flags, 'no-copy');
+  const clip =
+    opts.serveGui && !autoCopyDisabled
+      ? copyTextToClipboard(netInfo.url, { isTty: ctx.io.isTty, writeStdout: ctx.io.stdout })
+      : { copied: false, method: null };
+
+  const kvRows: Array<[string, string]> = [['Local', s.primary(url)]];
+  if (netInfo.allEndpoints.length > 0) {
+    netInfo.allEndpoints.slice(0, 3).forEach((ep, idx) => {
+      const tag = ep.kind === 'tailscale' ? 'Tailscale' : ep.kind === 'wifi' ? 'Wi-Fi' : ep.interfaceName;
+      kvRows.push([
+        idx === 0 ? 'Network' : 'Network (alt)',
+        `${s.live(ep.url)} ${s.muted(`(${tag})`)}`,
+      ]);
+    });
+  }
+  if (clip.copied) {
+    kvRows.push([
+      'Clipboard',
+      `${s.live('● Otomatis disalin')} ${s.secondary(`${netInfo.url} — tinggal paste di browser`)}`,
+    ]);
+  }
+  kvRows.push(['Data Dir', s.secondary(dataDir)]);
+  kvRows.push(['Attach CLI', s.secondary(`npm run cli -- --url ${url}`)]);
+
   ctx.io.stdout(
     `\n${s.bold('RELAYHUB')} ${s.muted('v2.1.0')} ${opts.serveGui ? s.live('● WEB GUI + API') : s.warn('● HEADLESS SERVER')}\n` +
-      `${formatKeyValue(
-        [
-          ['URL', s.primary(url)],
-          ['Data Dir', s.secondary(dataDir)],
-          ['Attach CLI', s.secondary(`npm run cli -- --url ${url}`)],
-        ],
-        { color: ctx.color }
-      )}\n\nTekan Ctrl+C untuk menghentikan server.\n`
+      `${formatKeyValue(kvRows, { color: ctx.color })}\n\nTekan Ctrl+C untuk menghentikan server.\n`
   );
 
   if (opts.serveGui && getBoolFlag(parsed.flags, 'open')) {

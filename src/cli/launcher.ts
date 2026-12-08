@@ -19,6 +19,7 @@ import { parseInputChunk } from './tui/core/input.js';
 import type { CommandContext } from './commands/index.js';
 import { runServerMode } from './commands/core.js';
 import { startDaemon } from './daemon.js';
+import { copyTextToClipboard, pickPrimaryBrowserUrl } from './network.js';
 
 export type LaunchChoice = 'cli' | 'gui' | 'both' | 'headless' | 'daemon';
 
@@ -401,11 +402,21 @@ export async function runLaunchCommand(parsed: ParsedArgs, ctx: CommandContext):
     const res = await startDaemon({ port, dataDir, serveGui: true });
     const s = ansi(ctx.color);
     const displayUrl = res.status.url?.replace('127.0.0.1', 'localhost') ?? `http://localhost:${port}`;
+    const netInfo = pickPrimaryBrowserUrl(port);
+    const clip = copyTextToClipboard(netInfo.url, { isTty: ctx.io.isTty, writeStdout: ctx.io.stdout });
     const badge = res.alreadyRunning ? s.warn('● SUDAH AKTIF') : s.live('● BERJALAN DI BACKGROUND');
+    const netLine = netInfo.endpoint
+      ? `  Network    : ${s.live(netInfo.endpoint.url)} ${s.muted(`(${netInfo.endpoint.interfaceName})`)}\n`
+      : '';
+    const clipLine = clip.copied
+      ? `  Clipboard  : ${s.live('● Otomatis disalin')} ${s.secondary(`${netInfo.url} — tinggal paste di browser`)}\n`
+      : '';
     ctx.io.stdout(
       `\n${s.bold('RELAYHUB DAEMON')}  ${badge}\n` +
         `  PID        : ${res.status.pid ?? '-'}\n` +
-        `  Web GUI    : ${s.primary(displayUrl)}\n` +
+        `  Local      : ${s.primary(displayUrl)}\n` +
+        netLine +
+        clipLine +
         `  Log File   : ${s.secondary(res.status.logPath)}\n` +
         `  Attach TUI : ${s.secondary('npm start  (pilih [1] — keluar TUI tidak mematikan daemon)')}\n` +
         `  Hentikan   : ${s.secondary('npm run daemon -- stop')}\n\n`

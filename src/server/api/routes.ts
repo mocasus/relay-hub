@@ -1215,6 +1215,85 @@ export function createApiRouter(deps: {
     res.json({ deleted: true });
   });
 
+  router.post('/sources/sync-all', async (req, res) => {
+    try {
+      const wsId = getWorkspaceId(req);
+      const targets = repo
+        .listSources(wsId)
+        .filter((s) => s.enabled && s.type !== 'webhook');
+
+      const results: Array<{
+        sourceId: string;
+        sourceName: string;
+        ok: boolean;
+        fetchedCount: number;
+        newItemsCount: number;
+        enqueuedCount: number;
+        seededNow: boolean;
+        error?: string;
+      }> = [];
+
+      const runOne = async (src: (typeof targets)[number]) => {
+        try {
+          const r = await poller.pollSource(src.id);
+          results.push({
+            sourceId: src.id,
+            sourceName: src.name,
+            ok: true,
+            fetchedCount: r.fetchedCount,
+            newItemsCount: r.newItemsCount,
+            enqueuedCount: r.enqueuedCount,
+            seededNow: r.seededNow,
+          });
+        } catch (err) {
+          results.push({
+            sourceId: src.id,
+            sourceName: src.name,
+            ok: false,
+            fetchedCount: 0,
+            newItemsCount: 0,
+            enqueuedCount: 0,
+            seededNow: false,
+            error: errorMessage(err),
+          });
+        }
+      };
+
+      const nonX = targets.filter((s) => s.type !== 'x');
+      const xSources = targets.filter((s) => s.type === 'x');
+
+      // Poll non-X sources in small parallel batches (3 at a time)
+      for (let i = 0; i < nonX.length; i += 3) {
+        await Promise.all(nonX.slice(i, i + 3).map(runOne));
+      }
+      // Poll X sources sequentially to avoid concurrent socket resets
+      for (let i = 0; i < xSources.length; i += 1) {
+        await runOne(xSources[i]);
+        if (i < xSources.length - 1) {
+          await new Promise((r) => setTimeout(r, 400));
+        }
+      }
+
+      const succeeded = results.filter((r) => r.ok).length;
+      const failed = results.length - succeeded;
+      const fetchedCount = results.reduce((sum, r) => sum + r.fetchedCount, 0);
+      const newItemsCount = results.reduce((sum, r) => sum + r.newItemsCount, 0);
+      const enqueuedCount = results.reduce((sum, r) => sum + r.enqueuedCount, 0);
+
+      res.json({
+        total: results.length,
+        succeeded,
+        failed,
+        fetchedCount,
+        newItemsCount,
+        enqueuedCount,
+        results,
+      });
+    } catch (err) {
+      res.status(400).json({ error: errorMessage(err) });
+    }
+  });
+
   router.post('/sources/:id/sync', async (req, res) => {
     try {
       const forceEnqueueLatest = Boolean(req.body?.forceEnqueueLatest);

@@ -599,4 +599,40 @@ describe('HTTP API smoke tests', () => {
       headless.db.close();
     }
   });
+
+  it('supports POST /api/sources/sync-all skipping disabled and webhook sources cleanly', async () => {
+    const fresh = createApp({ dbPath: ':memory:', startLoops: false });
+    const sServer = fresh.app.listen(0);
+    const sPort = (sServer.address() as AddressInfo).port;
+    const sUrl = `http://127.0.0.1:${sPort}`;
+    try {
+      // Create a webhook source and a disabled RSS source -> neither should be polled
+      await fetch(`${sUrl}/api/sources`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ type: 'webhook', name: 'Push Only', config: {} }),
+      });
+      await fetch(`${sUrl}/api/sources`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'rss',
+          name: 'Paused RSS',
+          config: { feedUrl: 'https://example.invalid/rss.xml' },
+          enabled: false,
+        }),
+      });
+
+      const res = await fetch(`${sUrl}/api/sources/sync-all`, { method: 'POST' });
+      expect(res.status).toBe(200);
+      const data = (await res.json()) as { total: number; succeeded: number; failed: number; results: unknown[] };
+      expect(data.total).toBe(0);
+      expect(data.succeeded).toBe(0);
+      expect(data.failed).toBe(0);
+      expect(data.results).toEqual([]);
+    } finally {
+      await new Promise<void>((resolve) => sServer.close(() => resolve()));
+      fresh.db.close();
+    }
+  });
 });

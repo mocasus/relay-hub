@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   Check,
   ChevronDown,
@@ -184,7 +184,29 @@ export function SourcesTab({
   const [bulkAutoPublish, setBulkAutoPublish] = useState(true);
 
   const [submitting, setSubmitting] = useState(false);
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const [busyAction, setBusyAction] = useState<{
+    id: string;
+    kind: 'sync' | 'force' | 'preview' | 'toggle' | 'delete' | 'webhook';
+  } | null>(null);
+  const [syncAllProgress, setSyncAllProgress] = useState<{
+    running: boolean;
+    total: number;
+    completed: number;
+    succeeded: number;
+    failed: number;
+    newItems: number;
+    enqueued: number;
+    currentName: string | null;
+    currentId: string | null;
+    cancelled: boolean;
+  } | null>(null);
+  const [rowSyncBadge, setRowSyncBadge] = useState<
+    Record<
+      string,
+      { ok: boolean; label: string; highlight: 'live' | 'muted' | 'err' }
+    >
+  >({});
+  const cancelSyncAllRef = useRef(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [preview, setPreview] = useState<{
     sourceId: string;
@@ -280,7 +302,7 @@ export function SourcesTab({
 
   async function handleTestWebhook(source: SourceRecord) {
     const secret = String((source.config as { secret?: string }).secret ?? '');
-    setBusyId(source.id);
+    setBusyAction({ id: source.id, kind: 'webhook' });
     try {
       const res = await api.triggerInboundWebhook(source.id, secret, {
         title: `Tes Webhook (${source.name})`,
@@ -294,7 +316,7 @@ export function SourcesTab({
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
-      setBusyId(null);
+      setBusyAction(null);
     }
   }
 
@@ -325,29 +347,172 @@ export function SourcesTab({
     }
   }
 
+  function flashRowBadge(
+    sourceId: string,
+    badge: { ok: boolean; label: string; highlight: 'live' | 'muted' | 'err' }
+  ) {
+    setRowSyncBadge((prev) => ({ ...prev, [sourceId]: badge }));
+    window.setTimeout(() => {
+      setRowSyncBadge((prev) => {
+        if (prev[sourceId] !== badge) return prev;
+        const next = { ...prev };
+        delete next[sourceId];
+        return next;
+      });
+    }, 9000);
+  }
+
   async function handleSync(source: SourceRecord, forceEnqueueLatest = false) {
-    setBusyId(source.id);
+    setBusyAction({ id: source.id, kind: forceEnqueueLatest ? 'force' : 'sync' });
     try {
       const { result } = await api.syncSource(source.id, forceEnqueueLatest);
       if (forceEnqueueLatest) {
+        flashRowBadge(source.id, {
+          ok: true,
+          label: `Dikirim (${result.enqueuedCount})`,
+          highlight: 'live',
+        });
         onNotify(`${source.name}: postingan terbaru masuk antrean kirim (${result.enqueuedCount} job).`);
       } else if (result.seededNow) {
+        flashRowBadge(source.id, {
+          ok: true,
+          label: `Baseline ${result.fetchedCount}`,
+          highlight: 'muted',
+        });
         onNotify(`${source.name}: baseline ${result.fetchedCount} post lama disimpan.`);
       } else {
+        flashRowBadge(source.id, {
+          ok: true,
+          label:
+            result.newItemsCount > 0
+              ? `+${result.newItemsCount} baru · ${result.enqueuedCount} antrean`
+              : `${result.fetchedCount} dicek · 0 baru`,
+          highlight: result.newItemsCount > 0 ? 'live' : 'muted',
+        });
         onNotify(
           `${source.name}: ${result.fetchedCount} dicek, ${result.newItemsCount} baru, ${result.enqueuedCount} masuk antrean.`
         );
       }
       onReload();
     } catch (err) {
+      flashRowBadge(source.id, { ok: false, label: 'Gagal sync', highlight: 'err' });
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
-      setBusyId(null);
+      setBusyAction(null);
     }
   }
 
+  async function handleSyncAll() {
+    const targets = sources.filter((s) => s.enabled && s.type !== 'webhook');
+    if (targets.length === 0) {
+      onNotify('Tidak ada sumber aktif yang bisa disinkronkan.', true);
+      return;
+    }
+
+    cancelSyncAllRef.current = false;
+    setRowSyncBadge({});
+    let completed = 0;
+    let succeeded = 0;
+    let failed = 0;
+    let newItems = 0;
+    let enqueued = 0;
+
+    setSyncAllProgress({
+      running: true,
+      total: targets.length,
+      completed: 0,
+      succeeded: 0,
+      failed: 0,
+      newItems: 0,
+      enqueued: 0,
+      currentName: targets[0].name,
+      currentId: targets[0].id,
+      cancelled: false,
+    });
+
+    // Sync non-X first, then X sequentially to keep X sockets healthy
+    const ordered = [
+      ...targets.filter((s) => s.type !== 'x'),
+      ...targets.filter((s) => s.type === 'x'),
+    ];
+
+    for (let i = 0; i < ordered.length; i += 1) {
+      if (cancelSyncAllRef.current) break;
+      const src = ordered[i];
+      setSyncAllProgress({
+        running: true,
+        total: ordered.length,
+        completed,
+        succeeded,
+        failed,
+        newItems,
+        enqueued,
+        currentName: src.name,
+        currentId: src.id,
+        cancelled: false,
+      });
+
+      try {
+        const { result } = await api.syncSource(src.id, false);
+        succeeded += 1;
+        newItems += result.newItemsCount;
+        enqueued += result.enqueuedCount;
+        flashRowBadge(src.id, {
+          ok: true,
+          label: result.seededNow
+            ? `Baseline ${result.fetchedCount}`
+            : result.newItemsCount > 0
+              ? `+${result.newItemsCount} baru`
+              : '0 baru',
+          highlight: result.newItemsCount > 0 ? 'live' : 'muted',
+        });
+      } catch {
+        failed += 1;
+        flashRowBadge(src.id, { ok: false, label: 'Gagal', highlight: 'err' });
+      }
+      completed += 1;
+
+      setSyncAllProgress({
+        running: true,
+        total: ordered.length,
+        completed,
+        succeeded,
+        failed,
+        newItems,
+        enqueued,
+        currentName: ordered[i + 1]?.name ?? null,
+        currentId: ordered[i + 1]?.id ?? null,
+        cancelled: false,
+      });
+
+      if (src.type === 'x' && i < ordered.length - 1 && !cancelSyncAllRef.current) {
+        await new Promise((r) => setTimeout(r, 350));
+      }
+    }
+
+    const wasCancelled = cancelSyncAllRef.current;
+    setSyncAllProgress({
+      running: false,
+      total: ordered.length,
+      completed,
+      succeeded,
+      failed,
+      newItems,
+      enqueued,
+      currentName: null,
+      currentId: null,
+      cancelled: wasCancelled,
+    });
+
+    const summary = wasCancelled
+      ? `Sync Semua dihentikan (${completed}/${ordered.length} selesai, ${newItems} baru).`
+      : `Sync Semua selesai: ${succeeded}/${ordered.length} berhasil · ${newItems} post baru · ${enqueued} masuk antrean${failed > 0 ? ` · ${failed} gagal` : ''}.`;
+    onNotify(summary, failed > 0 && succeeded === 0);
+    onReload();
+  }
+
   async function handleTest(source: SourceRecord) {
-    setBusyId(source.id);
+    setBusyAction({ id: source.id, kind: 'preview' });
     try {
       const res = await api.testSource(source.id);
       setPreview({ sourceId: source.id, sourceName: source.name, posts: res.posts });
@@ -359,25 +524,25 @@ export function SourcesTab({
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
-      setBusyId(null);
+      setBusyAction(null);
     }
   }
 
   async function handleToggle(source: SourceRecord) {
-    setBusyId(source.id);
+    setBusyAction({ id: source.id, kind: 'toggle' });
     try {
       await api.updateSource(source.id, { enabled: !source.enabled });
       onReload();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
-      setBusyId(null);
+      setBusyAction(null);
     }
   }
 
   async function handleDelete(source: SourceRecord) {
     if (!window.confirm(`Hapus source "${source.name}" beserta semua route terkait?`)) return;
-    setBusyId(source.id);
+    setBusyAction({ id: source.id, kind: 'delete' });
     try {
       await api.deleteSource(source.id);
       onNotify(`Source ${source.name} dihapus.`);
@@ -385,13 +550,18 @@ export function SourcesTab({
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
-      setBusyId(null);
+      setBusyAction(null);
     }
   }
 
   const hasXSource = sources.some((s) => s.type === 'x');
   const activePlatform = SOURCE_PLATFORM_MAP[type];
   const activeCount = useMemo(() => sources.filter((s) => s.enabled).length, [sources]);
+  const pollableActiveCount = useMemo(
+    () => sources.filter((s) => s.enabled && s.type !== 'webhook').length,
+    [sources]
+  );
+  const isSyncingAll = Boolean(syncAllProgress?.running);
   const filteredSources = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return sources;
@@ -420,7 +590,21 @@ export function SourcesTab({
           </p>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          {pollableActiveCount > 0 && (
+            <button
+              type="button"
+              disabled={isSyncingAll || busyAction !== null}
+              onClick={() => void handleSyncAll()}
+              className="btn-secondary !min-h-8 whitespace-nowrap !px-3 !text-xs"
+              title={`Sinkronkan semua ${pollableActiveCount} sumber aktif sekarang`}
+            >
+              <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${isSyncingAll ? 'spin-refresh' : ''}`} />
+              {isSyncingAll && syncAllProgress
+                ? `Sync ${syncAllProgress.completed}/${syncAllProgress.total}...`
+                : 'Sync Semua'}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -442,6 +626,73 @@ export function SourcesTab({
           </button>
         </div>
       </div>
+
+      {syncAllProgress && (
+        <div className="surface-panel px-3.5 py-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex min-w-0 items-center gap-2">
+              {syncAllProgress.running ? (
+                <RefreshCw className="h-3.5 w-3.5 shrink-0 text-[var(--signal-live)] spin-refresh" />
+              ) : (
+                <Check
+                  className={`h-3.5 w-3.5 shrink-0 ${
+                    syncAllProgress.failed > 0 && syncAllProgress.succeeded === 0
+                      ? 'text-[var(--signal-err)]'
+                      : 'text-[var(--signal-live)]'
+                  }`}
+                />
+              )}
+              <span className="truncate font-medium text-[var(--fg-primary)]">
+                {syncAllProgress.running
+                  ? `Menyinkronkan (${syncAllProgress.completed}/${syncAllProgress.total})${
+                      syncAllProgress.currentName ? ` · ${syncAllProgress.currentName}` : ''
+                    }`
+                  : syncAllProgress.cancelled
+                    ? `Sync dihentikan (${syncAllProgress.completed}/${syncAllProgress.total})`
+                    : `Sync selesai · ${syncAllProgress.succeeded}/${syncAllProgress.total} ok`}
+              </span>
+              <span className="font-mono text-[11px] tabular-nums text-[var(--fg-secondary)]">
+                {syncAllProgress.newItems} baru · {syncAllProgress.enqueued} antrean
+                {syncAllProgress.failed > 0 ? ` · ${syncAllProgress.failed} gagal` : ''}
+              </span>
+            </div>
+            {syncAllProgress.running ? (
+              <button
+                type="button"
+                onClick={() => {
+                  cancelSyncAllRef.current = true;
+                }}
+                className="btn-ghost !min-h-6 !px-2 !text-[11px]"
+              >
+                Hentikan
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setSyncAllProgress(null)}
+                aria-label="Tutup ringkasan sync"
+                className="btn-ghost !min-h-6 !px-1.5"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+          <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-[var(--bg-canvas)]">
+            <div
+              className="h-full rounded-full transition-all duration-300"
+              style={{
+                width: `${Math.round(
+                  (syncAllProgress.completed / Math.max(1, syncAllProgress.total)) * 100
+                )}%`,
+                backgroundColor:
+                  syncAllProgress.failed > 0 && syncAllProgress.succeeded === 0
+                    ? 'var(--signal-err)'
+                    : 'var(--signal-live)',
+              }}
+            />
+          </div>
+        </div>
+      )}
 
       {hasXSource && !xConfigured && (
         <div className="flex flex-col gap-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between">
@@ -505,12 +756,23 @@ export function SourcesTab({
         </div>
       ) : (
         <div className="surface-panel divide-y divide-[var(--border-hairline)] overflow-hidden">
-          {filteredSources.map((s) => (
+          {filteredSources.map((s) => {
+            const isRowBusy = busyAction?.id === s.id;
+            const isRowSyncing =
+              (isRowBusy && busyAction.kind === 'sync') ||
+              (isSyncingAll && syncAllProgress?.currentId === s.id);
+            const isRowForcing = isRowBusy && busyAction.kind === 'force';
+            const isRowPreviewing = isRowBusy && busyAction.kind === 'preview';
+            const isRowLocked = isRowBusy || isSyncingAll;
+            const syncBadge = rowSyncBadge[s.id];
+            const inBackoff = Boolean(s.lastError && /auto-backoff/i.test(s.lastError));
+
+            return (
             <div
               key={s.id}
               className={`flex flex-col gap-2.5 px-3.5 py-2.5 transition-colors hover:bg-[var(--bg-hover)] lg:flex-row lg:items-center lg:justify-between ${
                 s.enabled ? '' : 'opacity-65'
-              }`}
+              } ${isRowSyncing ? 'bg-[var(--bg-elevated)]/60' : ''}`}
             >
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
@@ -537,6 +799,24 @@ export function SourcesTab({
                   )}
                   {!s.seeded && s.type !== 'webhook' && (
                     <span className="font-mono text-[11px] text-[var(--fg-secondary)]">Seeding...</span>
+                  )}
+                  {inBackoff && (
+                    <span className="rounded border border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--signal-warn)]">
+                      Backoff
+                    </span>
+                  )}
+                  {syncBadge && (
+                    <span
+                      className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${
+                        syncBadge.highlight === 'live'
+                          ? 'border-[var(--signal-live-border)] bg-[var(--signal-live-bg)] text-[var(--signal-live)]'
+                          : syncBadge.highlight === 'err'
+                            ? 'border-[var(--signal-err-border)] bg-[var(--signal-err-bg)] text-[var(--signal-err)]'
+                            : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--fg-secondary)]'
+                      }`}
+                    >
+                      {syncBadge.label}
+                    </span>
                   )}
                   <span className="hidden text-[var(--border-strong)] sm:inline">·</span>
                   <span className="font-mono text-[11px] tabular-nums text-[var(--fg-secondary)]">
@@ -577,7 +857,7 @@ export function SourcesTab({
                     </button>
                     <button
                       type="button"
-                      disabled={busyId === s.id}
+                      disabled={isRowLocked}
                       onClick={() => void handleTestWebhook(s)}
                       className="btn-secondary !min-h-7 whitespace-nowrap !px-2 !text-xs"
                     >
@@ -589,37 +869,37 @@ export function SourcesTab({
                   <>
                     <button
                       type="button"
-                      disabled={busyId === s.id}
+                      disabled={isRowLocked}
                       onClick={() => void handleTest(s)}
                       className="btn-secondary !min-h-7 whitespace-nowrap !px-2 !text-xs"
                     >
                       <Eye className="h-3 w-3" />
-                      Pratinjau
+                      {isRowPreviewing ? 'Memuat...' : 'Pratinjau'}
                     </button>
                     <button
                       type="button"
-                      disabled={busyId === s.id}
+                      disabled={isRowLocked}
                       onClick={() => void handleSync(s, false)}
                       className="btn-secondary !min-h-7 whitespace-nowrap !px-2 !text-xs"
                     >
-                      <RefreshCw className={`h-3 w-3 ${busyId === s.id ? 'spin-refresh' : ''}`} />
-                      {busyId === s.id ? 'Sync...' : 'Sync'}
+                      <RefreshCw className={`h-3 w-3 ${isRowSyncing ? 'spin-refresh' : ''}`} />
+                      {isRowSyncing ? 'Sync...' : 'Sync'}
                     </button>
                     <button
                       type="button"
-                      disabled={busyId === s.id}
+                      disabled={isRowLocked}
                       onClick={() => void handleSync(s, true)}
                       className="btn-secondary !min-h-7 whitespace-nowrap !px-2 !text-xs"
                       title="Kirim paksa 1 postingan terbaru ke semua route aktif"
                     >
                       <Send className="h-3 w-3" />
-                      Kirim
+                      {isRowForcing ? 'Mengirim...' : 'Kirim'}
                     </button>
                   </>
                 )}
                 <button
                   type="button"
-                  disabled={busyId === s.id}
+                  disabled={isRowLocked}
                   onClick={() => void handleToggle(s)}
                   className="btn-ghost !min-h-7 !px-1.5"
                   aria-label={s.enabled ? 'Jeda sumber' : 'Aktifkan sumber'}
@@ -629,7 +909,7 @@ export function SourcesTab({
                 </button>
                 <button
                   type="button"
-                  disabled={busyId === s.id}
+                  disabled={isRowLocked}
                   onClick={() => void handleDelete(s)}
                   className="btn-danger !min-h-7 !px-1.5"
                   aria-label={`Hapus ${s.name}`}
@@ -639,7 +919,8 @@ export function SourcesTab({
                 </button>
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
 

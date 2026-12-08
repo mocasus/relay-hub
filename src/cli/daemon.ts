@@ -12,12 +12,15 @@ import {
   resolvePackageRoot,
 } from './config.js';
 import { ansi, formatKeyValue } from './format.js';
+import { copyTextToClipboard, detectLanEndpoints, pickPrimaryBrowserUrl } from './network.js';
 import type { CommandContext } from './commands/index.js';
 
 export interface DaemonStatus {
   running: boolean;
   pid?: number;
   url?: string;
+  lanUrls?: string[];
+  primaryUrl?: string;
   mode?: 'embedded' | 'server' | 'gui';
   guiEnabled?: boolean;
   startedAt?: string;
@@ -82,11 +85,22 @@ export async function getDaemonStatus(dataDirOverride?: string): Promise<DaemonS
   const uptimeSec = Number.isFinite(startedMs)
     ? Math.max(0, Math.floor((Date.now() - startedMs) / 1000))
     : undefined;
+  let parsedPort = envConfig.port;
+  try {
+    const u = new URL(record.url);
+    if (u.port) parsedPort = Number(u.port);
+  } catch {
+    // ignore
+  }
+  const lanUrls = detectLanEndpoints(parsedPort).map((ep) => ep.url);
+  const primaryUrl = lanUrls[0] ?? record.url.replace('127.0.0.1', 'localhost');
 
   return {
     running: true,
     pid: record.pid,
     url: record.url,
+    lanUrls,
+    primaryUrl,
     mode: record.mode,
     guiEnabled: record.guiEnabled,
     startedAt: record.startedAt,
@@ -291,18 +305,21 @@ export async function runDaemonCommand(parsed: ParsedArgs, ctx: CommandContext):
       return 0;
     }
     const displayUrl = status.url?.replace('127.0.0.1', 'localhost') ?? `http://localhost:${port}`;
+    const rows: Array<[string, string]> = [
+      ['PID', String(status.pid)],
+      ['Local', s.primary(displayUrl)],
+    ];
+    if (status.lanUrls && status.lanUrls.length > 0) {
+      rows.push(['Network', s.live(status.lanUrls[0])]);
+    }
+    rows.push(
+      ['Mode', status.guiEnabled ? 'Web GUI + Engine' : 'Headless Engine'],
+      ['Uptime', formatUptime(status.uptimeSec)],
+      ['Log File', s.secondary(status.logPath)]
+    );
     ctx.io.stdout(
       `${s.bold('RELAYHUB DAEMON')}  ${s.live('● RUNNING')}\n` +
-        `${formatKeyValue(
-          [
-            ['PID', String(status.pid)],
-            ['URL', s.primary(displayUrl)],
-            ['Mode', status.guiEnabled ? 'Web GUI + Engine' : 'Headless Engine'],
-            ['Uptime', formatUptime(status.uptimeSec)],
-            ['Log File', s.secondary(status.logPath)],
-          ],
-          { color: ctx.color }
-        )}\n`
+        `${formatKeyValue(rows, { color: ctx.color })}\n`
     );
     return 0;
   }
@@ -314,20 +331,40 @@ export async function runDaemonCommand(parsed: ParsedArgs, ctx: CommandContext):
       return 0;
     }
     const displayUrl = res.status.url?.replace('127.0.0.1', 'localhost') ?? `http://localhost:${port}`;
+    const netInfo = pickPrimaryBrowserUrl(port);
+    const clip =
+      res.status.guiEnabled && !getBoolFlag(parsed.flags, 'no-copy')
+        ? copyTextToClipboard(netInfo.url, { isTty: ctx.io.isTty, writeStdout: ctx.io.stdout })
+        : { copied: false, method: null };
     const badge = res.alreadyRunning ? s.warn('● ALREADY RUNNING') : s.live('● STARTED');
+    const rows: Array<[string, string]> = [
+      ['PID', String(res.status.pid ?? '-')],
+      ['Local', s.primary(displayUrl)],
+    ];
+    if (netInfo.allEndpoints.length > 0) {
+      netInfo.allEndpoints.slice(0, 3).forEach((ep, idx) => {
+        const tag = ep.kind === 'tailscale' ? 'Tailscale' : ep.kind === 'wifi' ? 'Wi-Fi' : ep.interfaceName;
+        rows.push([
+          idx === 0 ? 'Network' : 'Network (alt)',
+          `${s.live(ep.url)} ${s.muted(`(${tag})`)}`,
+        ]);
+      });
+    }
+    if (clip.copied) {
+      rows.push([
+        'Clipboard',
+        `${s.live('● Otomatis disalin')} ${s.secondary(`${netInfo.url} — tinggal paste di browser`)}`,
+      ]);
+    }
+    rows.push(
+      ['Mode', res.status.guiEnabled ? 'Web GUI + Engine' : 'Headless Engine'],
+      ['Log File', s.secondary(res.status.logPath)],
+      ['Attach TUI', s.secondary('npm start  (pilih [1] CLI TUI)')],
+      ['Hentikan', s.secondary('npm run daemon -- stop')]
+    );
     ctx.io.stdout(
       `\n${s.bold('RELAYHUB DAEMON')}  ${badge}\n` +
-        `${formatKeyValue(
-          [
-            ['PID', String(res.status.pid ?? '-')],
-            ['URL', s.primary(displayUrl)],
-            ['Mode', res.status.guiEnabled ? 'Web GUI + Engine' : 'Headless Engine'],
-            ['Log File', s.secondary(res.status.logPath)],
-            ['Attach TUI', s.secondary('npm start  (pilih [1] CLI TUI)')],
-            ['Hentikan', s.secondary('npm run daemon -- stop')],
-          ],
-          { color: ctx.color }
-        )}\n`
+        `${formatKeyValue(rows, { color: ctx.color })}\n`
     );
     return 0;
   }
@@ -358,8 +395,15 @@ export async function runDaemonCommand(parsed: ParsedArgs, ctx: CommandContext):
       return 0;
     }
     const displayUrl = res.status.url?.replace('127.0.0.1', 'localhost') ?? `http://localhost:${port}`;
+    const netInfo = pickPrimaryBrowserUrl(port);
+    const clip =
+      res.status.guiEnabled && !getBoolFlag(parsed.flags, 'no-copy')
+        ? copyTextToClipboard(netInfo.url, { isTty: ctx.io.isTty, writeStdout: ctx.io.stdout })
+        : { copied: false, method: null };
+    const netNote = netInfo.endpoint ? ` · Network ${netInfo.endpoint.url}` : '';
+    const clipNote = clip.copied ? ' · URL disalin ke clipboard' : '';
     ctx.io.stdout(
-      `${s.live('●')} Daemon RelayHub di-restart ${s.muted(`(PID ${res.status.pid}, ${displayUrl})`)}.\n`
+      `${s.live('●')} Daemon RelayHub di-restart ${s.muted(`(PID ${res.status.pid}, ${displayUrl}${netNote}${clipNote})`)}.\n`
     );
     return 0;
   }

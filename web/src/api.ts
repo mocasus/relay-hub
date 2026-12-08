@@ -300,6 +300,25 @@ export const api = {
     apiRequest<{
       result: { fetchedCount: number; newItemsCount: number; enqueuedCount: number; seededNow: boolean };
     }>(`/api/sources/${id}/sync`, { method: 'POST', body: JSON.stringify({ forceEnqueueLatest }) }),
+  syncAllSources: () =>
+    apiRequest<{
+      total: number;
+      succeeded: number;
+      failed: number;
+      fetchedCount: number;
+      newItemsCount: number;
+      enqueuedCount: number;
+      results: Array<{
+        sourceId: string;
+        sourceName: string;
+        ok: boolean;
+        fetchedCount: number;
+        newItemsCount: number;
+        enqueuedCount: number;
+        seededNow: boolean;
+        error?: string;
+      }>;
+    }>('/api/sources/sync-all', { method: 'POST' }),
   testSource: (id: string) =>
     apiRequest<{ posts: PreviewPostItem[]; totalFetched: number }>(`/api/sources/${id}/test`, {
       method: 'POST',

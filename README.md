@@ -78,7 +78,7 @@ npm run build
 npm run daemon -- start   # Runs in the background on port 3001
 ```
 
-- **Access from PC/Browser**: Open `http://<phone-local-ip>:3001` on the same Wi-Fi (or use Tailscale for remote access), or attach directly in Termux via `npm run cli`.
+- **Auto-Detect IP & Auto-Copy**: Starting `npm run gui` or `npm run daemon -- start` automatically detects your phone's Wi-Fi / Tailscale IP (`http://<phone-ip>:3001`) and copies it straight to the clipboard (via `termux-clipboard-set` or Termux OSC 52) — just paste it into your browser.
 - **Keep Alive**: Disable Android Battery Optimization for Termux so the OS does not kill the daemon.
 - **Image Watermarks**: `sharp` is optional. RelayHub installs and delivers photos normally without it; run `pkg install libvips` before `npm install` only if you want on-device photo watermarking.
 
