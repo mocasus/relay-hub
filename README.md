@@ -354,6 +354,12 @@ See [CHANGELOG.md](./CHANGELOG.md) for the full release history (`v1.0.0` – `v
 
 RelayHub is free and open-source under the MIT License. If it saves you time running WhatsApp Channels, Telegram, or Discord automation, you can support ongoing maintenance:
 
+<p align="left">
+  <a href="https://trakteer.id/mocasus/tip" target="_blank" rel="noreferrer">
+    <img src="./docs/icons/trakteer-btn.png" alt="Dukung @mocasus di Trakteer" height="40" />
+  </a>
+</p>
+
 - <img src="./web/public/trakteer-icon.png" width="16" height="16" align="absmiddle" alt="" /> &nbsp;**Trakteer** — [trakteer.id/mocasus/tip](https://trakteer.id/mocasus/tip) *(QRIS, GoPay, OVO, DANA, ShopeePay, Bank Transfer)*
 - <img src="./docs/icons/github.svg" width="16" height="16" align="absmiddle" alt="" /> &nbsp;**GitHub** — Star [mocasus/relay-hub](https://github.com/mocasus/relay-hub)
 
