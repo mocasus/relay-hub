@@ -6,7 +6,7 @@ export const TRAKTEER_HANDLE = 'mocasus';
 export const TRAKTEER_PROFILE_URL = `https://trakteer.id/${TRAKTEER_HANDLE}`;
 export const TRAKTEER_TIP_URL = `https://trakteer.id/${TRAKTEER_HANDLE}/tip`;
 
-export const TRAKTEER_ICON_URL = 'https://cdn.trakteer.id/images/embed/trbtn-icon.png';
+export const TRAKTEER_ICON_URL = '/trakteer-icon.png';
 export const TRAKTEER_AVATAR_URL =
   'https://mirror-uploads.trakteer.id/images/avatar/ava-ZcMdGaBVZCU4K6odngsphlidWcX3rx5O1743174051.png';
 
@@ -33,6 +33,7 @@ export function TrakteerMark({ size = 'sm' }: { size?: 'xs' | 'sm' | 'md' }) {
         <img
           src={TRAKTEER_ICON_URL}
           alt=""
+          decoding="async"
           onError={() => setFailed(true)}
           className={`${imgCls} object-contain`}
         />
@@ -83,6 +84,8 @@ export function TrakteerSupportRow({ onNotify }: TrakteerSupportRowProps) {
           <img
             src={TRAKTEER_AVATAR_URL}
             alt="MOCA (@mocasus)"
+            loading="lazy"
+            decoding="async"
             onError={() => setAvatarFailed(true)}
             className="h-9 w-9 shrink-0 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-canvas)] object-cover"
           />
@@ -178,6 +181,8 @@ export function TrakteerModal({ open, onClose, onNotify }: TrakteerModalProps) {
               <img
                 src={TRAKTEER_AVATAR_URL}
                 alt="MOCA (@mocasus)"
+                loading="lazy"
+                decoding="async"
                 onError={() => setAvatarFailed(true)}
                 className="h-10 w-10 shrink-0 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-canvas)] object-cover"
               />

@@ -7,6 +7,7 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  ChevronsUpDown,
   Eye,
   EyeOff,
   GitBranch,
@@ -591,46 +592,58 @@ export function App() {
         </nav>
 
         {/* Compact Engine Mode Dropdown */}
-        <div ref={sidebarModeRef} className="relative px-3 pb-2.5">
-          <p className="mb-1.5 px-1 font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--fg-secondary)]">
-            Mode Operasi
-          </p>
+        <div ref={sidebarModeRef} className="relative px-3 pb-2">
           <button
             type="button"
             disabled={switchingMode}
             aria-expanded={sidebarModeOpen}
             aria-haspopup="menu"
             onClick={() => setSidebarModeOpen((v) => !v)}
-            className="flex w-full items-center justify-between gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-2 text-left transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]"
+            className={`group flex w-full items-center justify-between gap-2.5 rounded-xl border px-2.5 py-2 text-left transition-all ${
+              sidebarModeOpen
+                ? 'border-[var(--border-strong)] bg-[var(--bg-hover)]'
+                : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]'
+            }`}
             title="Ganti mode operasi RelayHub"
           >
-            <span className="flex min-w-0 items-center gap-2">
-              <ActiveModeIcon
-                className="h-3.5 w-3.5 shrink-0"
-                style={{ color: activeModeMeta.dotColor }}
-                strokeWidth={2}
-              />
+            <span className="flex min-w-0 items-center gap-2.5">
+              <span className="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)]">
+                <ActiveModeIcon
+                  className="h-3.5 w-3.5"
+                  style={{ color: activeModeMeta.dotColor }}
+                  strokeWidth={2}
+                />
+                <span
+                  aria-hidden="true"
+                  className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full ring-2 ring-[var(--bg-surface)]"
+                  style={{ backgroundColor: activeModeMeta.dotColor }}
+                />
+              </span>
               <span className="min-w-0">
-                <span className="block truncate text-xs font-medium text-[var(--fg-primary)]">
-                  {activeModeMeta.label}
+                <span className="block font-mono text-[9px] uppercase tracking-[0.08em] text-[var(--fg-secondary)]">
+                  Mode Operasi
                 </span>
-                <span className="block truncate font-mono text-[10px] text-[var(--fg-secondary)]">
-                  {activeModeMeta.shortDesc}
+                <span className="flex items-center gap-1.5">
+                  <span className="truncate text-xs font-medium text-[var(--fg-primary)]">
+                    {activeModeMeta.label}
+                  </span>
+                  <span className="truncate font-mono text-[10px] text-[var(--fg-secondary)]">
+                    · {activeModeMeta.shortDesc}
+                  </span>
                 </span>
               </span>
             </span>
-            <ChevronDown
-              className={`h-3.5 w-3.5 shrink-0 text-[var(--fg-secondary)] transition-transform duration-150 ${
-                sidebarModeOpen ? 'rotate-180' : ''
-              }`}
-            />
+            <ChevronsUpDown className="h-3.5 w-3.5 shrink-0 text-[var(--fg-secondary)] transition-colors group-hover:text-[var(--fg-primary)]" />
           </button>
 
           {sidebarModeOpen && (
             <div
               role="menu"
-              className="dropdown-menu absolute right-3 bottom-full left-3 z-50 mb-1.5"
+              className="dropdown-menu dropdown-menu-up absolute right-3 bottom-full left-3 z-50 mb-1.5"
             >
+              <p className="px-2.5 pt-1 pb-1.5 font-mono text-[9px] uppercase tracking-[0.08em] text-[var(--fg-secondary)]">
+                Pilih Mode Operasi
+              </p>
               <div className="space-y-0.5">
                 {ENGINE_MODES.map(({ key, label, shortDesc, dotColor, icon: ModeIcon }) => {
                   const active = relayMode === key;
@@ -644,12 +657,14 @@ export function App() {
                       onClick={() => void handleModeChange(key)}
                       className="dropdown-item"
                     >
-                      <span className="flex min-w-0 items-center gap-2">
-                        <ModeIcon
-                          className="h-3.5 w-3.5 shrink-0"
-                          style={{ color: dotColor }}
-                          strokeWidth={1.9}
-                        />
+                      <span className="flex min-w-0 items-center gap-2.5">
+                        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)]">
+                          <ModeIcon
+                            className="h-3.5 w-3.5"
+                            style={{ color: dotColor }}
+                            strokeWidth={2}
+                          />
+                        </span>
                         <span className="min-w-0">
                           <span className="block truncate text-xs font-medium text-[var(--fg-primary)]">
                             {label}
@@ -659,7 +674,12 @@ export function App() {
                           </span>
                         </span>
                       </span>
-                      {active && <Check className="h-3.5 w-3.5 shrink-0 text-[var(--fg-primary)]" />}
+                      {active && (
+                        <Check
+                          className="h-3.5 w-3.5 shrink-0"
+                          style={{ color: dotColor }}
+                        />
+                      )}
                     </button>
                   );
                 })}
