@@ -513,12 +513,34 @@ export interface AnalyticsResponse {
   }>;
 }
 
+export type XTweetCleanupMediaFilter = 'all' | 'with-media' | 'text-only';
+
+export interface XTweetCleanupFilterOptions {
+  includeTweets?: boolean;
+  includeReplies?: boolean;
+  includeRetweets?: boolean;
+  olderThanDays?: number;
+  minLikesProtect?: number;
+  excludeKeywords?: string[];
+  includeKeywords?: string[];
+  mediaFilter?: XTweetCleanupMediaFilter;
+  excludeIds?: string[];
+  onlyIds?: string[];
+}
+
 export interface XTweetCleanupSample {
   id: string;
   text: string;
   createdAt?: string;
+  kind: 'tweet' | 'reply' | 'retweet';
   isRetweet: boolean;
   isReply: boolean;
+  isPinned: boolean;
+  hasMedia: boolean;
+  likeCount: number;
+  retweetCount: number;
+  willDelete: boolean;
+  skipReason: string | null;
   url: string;
 }
 
@@ -541,9 +563,20 @@ export interface XTweetCleanupPreview {
   pinnedTweets: XTweetCleanupPinnedItem[];
   scannedCount: number;
   deletableCount: number;
+  includeTweets: boolean;
   includeReplies: boolean;
   includeRetweets: boolean;
+  breakdown: {
+    totalScanned: number;
+    tweetsCount: number;
+    repliesCount: number;
+    retweetsCount: number;
+    pinnedCount: number;
+    protectedCount: number;
+    matchingDeleteCount: number;
+  };
   sampleTargets: XTweetCleanupSample[];
+  items: XTweetCleanupSample[];
 }
 
 export interface XTweetCleanupLogEntry {
@@ -557,12 +590,14 @@ export interface XTweetCleanupStatus {
   state: 'idle' | 'running' | 'completed' | 'cancelled' | 'failed';
   userName: string | null;
   pinnedTweetIds: string[];
+  includeTweets: boolean;
   includeReplies: boolean;
   includeRetweets: boolean;
   scanned: number;
   deleted: number;
   unretweeted: number;
   skippedPinned: number;
+  skippedFiltered: number;
   failed: number;
   rateLimited: boolean;
   startedAt: string | null;

@@ -29,6 +29,7 @@ import type {
   WorkspaceRecord,
   XAccountProfile,
   XCookieHealth,
+  XTweetCleanupFilterOptions,
   XTweetCleanupPreview,
   XTweetCleanupStatus,
 } from '../../src/shared/types';
@@ -656,7 +657,7 @@ export const api = {
     }),
   getXCleanerStatus: () =>
     apiRequest<{ status: XTweetCleanupStatus }>('/api/settings/x-cleaner/status'),
-  previewXCleanup: (payload?: { includeReplies?: boolean; includeRetweets?: boolean }) =>
+  previewXCleanup: (payload?: XTweetCleanupFilterOptions) =>
     apiRequest<{ preview: XTweetCleanupPreview; status: XTweetCleanupStatus }>(
       '/api/settings/x-cleaner/preview',
       {
@@ -664,11 +665,7 @@ export const api = {
         body: JSON.stringify(payload ?? {}),
       }
     ),
-  startXCleanup: (payload: {
-    confirmText: string;
-    includeReplies?: boolean;
-    includeRetweets?: boolean;
-  }) =>
+  startXCleanup: (payload: XTweetCleanupFilterOptions & { confirmText: string }) =>
     apiRequest<{ status: XTweetCleanupStatus }>('/api/settings/x-cleaner/start', {
       method: 'POST',
       body: JSON.stringify(payload),

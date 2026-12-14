@@ -294,4 +294,139 @@ describe('X Tweet Cleaner (Delete All Except Pinned)', () => {
       db.close();
     }
   });
+
+  it('protects replies, reposts, recent posts, high-like tweets, excluded keywords, and manual picks', async () => {
+    const fixedNow = new Date('2026-12-14T12:00:00.000Z').getTime();
+    const tweets: CleanerTweet[] = [
+      {
+        id: '2001',
+        fullText: 'Pinned utama',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        tweetBy: { id: '999001', userName: 'mocasus' },
+      },
+      {
+        id: '2002',
+        fullText: 'Tweet lama biasa',
+        createdAt: '2026-09-01T00:00:00.000Z',
+        likeCount: 3,
+        tweetBy: { id: '999001', userName: 'mocasus' },
+      },
+      {
+        id: '2003',
+        fullText: 'Tweet baru kemarin',
+        createdAt: '2026-12-13T00:00:00.000Z',
+        likeCount: 2,
+        tweetBy: { id: '999001', userName: 'mocasus' },
+      },
+      {
+        id: '2004',
+        fullText: 'Tweet viral lama',
+        createdAt: '2026-09-01T00:00:00.000Z',
+        likeCount: 150,
+        tweetBy: { id: '999001', userName: 'mocasus' },
+      },
+      {
+        id: '2005',
+        fullText: 'Info #penting jangan dihapus',
+        createdAt: '2026-09-01T00:00:00.000Z',
+        likeCount: 1,
+        tweetBy: { id: '999001', userName: 'mocasus' },
+      },
+      {
+        id: '2006',
+        fullText: 'Reply lama yang harus aman',
+        createdAt: '2026-09-01T00:00:00.000Z',
+        replyTo: '555',
+        tweetBy: { id: '999001', userName: 'mocasus' },
+      },
+      {
+        id: '2007',
+        fullText: 'RT @other: Repost lama harus aman',
+        createdAt: '2026-09-01T00:00:00.000Z',
+        retweetedTweet: { id: '7777', fullText: 'Repost lama' },
+        tweetBy: { id: '999001', userName: 'mocasus' },
+      },
+      {
+        id: '2008',
+        fullText: 'Tweet lama dengan foto tapi ditandai excludeIds',
+        createdAt: '2026-09-01T00:00:00.000Z',
+        media: [{ type: 'photo', url: 'https://pbs.twimg.com/media/1.jpg' }],
+        tweetBy: { id: '999001', userName: 'mocasus' },
+      },
+    ];
+
+    const unposted: string[] = [];
+    const remaining = new Map(tweets.map((t) => [t.id, t]));
+    const client: XCleanerClient = {
+      async getUserDetails() {
+        return {
+          id: '999001',
+          userName: 'mocasus',
+          fullName: 'MOCA',
+          statusesCount: remaining.size,
+          pinnedTweets: ['2001'],
+        };
+      },
+      async getTweetDetails(id) {
+        return remaining.get(id);
+      },
+      async getTimeline() {
+        return { list: Array.from(remaining.values()), next: undefined };
+      },
+      async getReplies() {
+        return { list: Array.from(remaining.values()), next: undefined };
+      },
+      async unpost(id) {
+        unposted.push(id);
+        remaining.delete(id);
+        return true;
+      },
+      async unretweet() {
+        return true;
+      },
+    };
+
+    const cleaner = new XTweetCleaner({
+      createClient: () => client,
+      resolveProfile: async () => ({
+        id: '999001',
+        userName: 'mocasus',
+        fullName: 'MOCA',
+        isVerified: false,
+        fetchedAt: new Date(fixedNow).toISOString(),
+      }),
+      sleep: async () => {},
+      delayMs: 0,
+      now: () => fixedNow,
+    });
+
+    await cleaner.startCleanup(makeSettings(), {
+      confirmText: 'HAPUS @mocasus',
+      includeTweets: true,
+      includeReplies: false,
+      includeRetweets: false,
+      olderThanDays: 30,
+      minLikesProtect: 50,
+      excludeKeywords: ['#penting'],
+      excludeIds: ['2008'],
+    });
+    const st = await cleaner.waitForCompletion();
+
+    expect(st.state).toBe('completed');
+    // ONLY 2002 passes all filters! All others are protected.
+    expect(unposted).toEqual(['2002']);
+    expect(st.skippedPinned).toBe(1);
+    expect(st.skippedFiltered).toBe(6);
+
+    // Manual cherry-pick mode: even if pinned 2001 is passed in onlyIds, pinned MUST NEVER be deleted!
+    unposted.length = 0;
+    await cleaner.startCleanup(makeSettings(), {
+      confirmText: 'HAPUS @mocasus',
+      onlyIds: ['2001', '2003'],
+    });
+    const stManual = await cleaner.waitForCompletion();
+    expect(stManual.state).toBe('completed');
+    expect(unposted).toEqual(['2003']);
+    expect(unposted).not.toContain('2001');
+  });
 });

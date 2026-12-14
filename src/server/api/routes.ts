@@ -2324,24 +2324,29 @@ export function createApiRouter(deps: {
     }
   });
 
-  // Dangerous Action: Bulk Delete All X Tweets Except Pinned
+  // Dangerous Action: Bulk Delete All X Tweets Except Pinned (with Advanced Filters & Cherry-Pick)
+  const xCleanerFilterSchema = z.object({
+    includeTweets: z.boolean().optional(),
+    includeReplies: z.boolean().optional(),
+    includeRetweets: z.boolean().optional(),
+    olderThanDays: z.number().int().min(0).max(3650).optional(),
+    minLikesProtect: z.number().int().min(0).max(1_000_000).optional(),
+    excludeKeywords: z.array(z.string().max(80)).max(40).optional(),
+    includeKeywords: z.array(z.string().max(80)).max(40).optional(),
+    mediaFilter: z.enum(['all', 'with-media', 'text-only']).optional(),
+    excludeIds: z.array(z.string().max(40)).max(500).optional(),
+    onlyIds: z.array(z.string().max(40)).max(500).optional(),
+  });
+
   router.get('/settings/x-cleaner/status', (_req, res) => {
     res.json({ status: xCleaner.getStatus() });
   });
 
   router.post('/settings/x-cleaner/preview', async (req, res) => {
     try {
-      const body = z
-        .object({
-          includeReplies: z.boolean().optional(),
-          includeRetweets: z.boolean().optional(),
-        })
-        .parse(req.body ?? {});
+      const body = xCleanerFilterSchema.parse(req.body ?? {});
       const settings = repo.getSettings();
-      const preview = await xCleaner.preview(settings, {
-        includeReplies: body.includeReplies ?? true,
-        includeRetweets: body.includeRetweets ?? true,
-      });
+      const preview = await xCleaner.preview(settings, body);
       res.json({ preview, status: xCleaner.getStatus() });
     } catch (err) {
       res.status(400).json({ error: errorMessage(err) });
@@ -2350,19 +2355,13 @@ export function createApiRouter(deps: {
 
   router.post('/settings/x-cleaner/start', async (req, res) => {
     try {
-      const body = z
-        .object({
+      const body = xCleanerFilterSchema
+        .extend({
           confirmText: z.string().trim().min(1),
-          includeReplies: z.boolean().optional(),
-          includeRetweets: z.boolean().optional(),
         })
         .parse(req.body ?? {});
       const settings = repo.getSettings();
-      const status = await xCleaner.startCleanup(settings, {
-        confirmText: body.confirmText,
-        includeReplies: body.includeReplies ?? true,
-        includeRetweets: body.includeRetweets ?? true,
-      });
+      const status = await xCleaner.startCleanup(settings, body);
       res.status(202).json({ status });
     } catch (err) {
       res.status(400).json({ error: errorMessage(err) });

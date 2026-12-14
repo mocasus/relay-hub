@@ -1,7 +1,9 @@
 import crypto from 'node:crypto';
 import type {
   AppSettings,
+  XTweetCleanupFilterOptions,
   XTweetCleanupLogEntry,
+  XTweetCleanupMediaFilter,
   XTweetCleanupPinnedItem,
   XTweetCleanupPreview,
   XTweetCleanupSample,
@@ -22,7 +24,16 @@ export interface CleanerTweet {
   fullText?: string;
   createdAt?: string;
   replyTo?: string | null;
-  retweetedTweet?: { id?: string; fullText?: string } | null;
+  likeCount?: number;
+  retweetCount?: number;
+  media?: Array<{ type?: string; url?: string }>;
+  retweetedTweet?: {
+    id?: string;
+    fullText?: string;
+    likeCount?: number;
+    retweetCount?: number;
+    media?: Array<{ type?: string; url?: string }>;
+  } | null;
   tweetBy?: { id?: string; userName?: string };
 }
 
@@ -56,9 +67,188 @@ export interface XCleanerDeps {
   delayMs?: number;
   maxPasses?: number;
   maxPagesPerPass?: number;
+  previewMaxPages?: number;
+  now?: () => number;
+}
+
+export interface NormalizedCleanupFilters {
+  includeTweets: boolean;
+  includeReplies: boolean;
+  includeRetweets: boolean;
+  olderThanDays: number;
+  minLikesProtect: number;
+  excludeKeywords: string[];
+  includeKeywords: string[];
+  mediaFilter: XTweetCleanupMediaFilter;
+  excludeIds: Set<string>;
+  onlyIds: Set<string> | null;
 }
 
 const MAX_LOGS = 60;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export function normalizeCleanupFilters(
+  input?: XTweetCleanupFilterOptions
+): NormalizedCleanupFilters {
+  const cleanKeywords = (list?: string[]): string[] =>
+    (list ?? [])
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean)
+      .slice(0, 40);
+
+  const rawOnlyIds = (input?.onlyIds ?? []).map((id) => String(id).trim()).filter(Boolean);
+  const mediaFilter: XTweetCleanupMediaFilter =
+    input?.mediaFilter === 'with-media' || input?.mediaFilter === 'text-only'
+      ? input.mediaFilter
+      : 'all';
+
+  return {
+    includeTweets: input?.includeTweets !== false,
+    includeReplies: input?.includeReplies ?? false,
+    includeRetweets: input?.includeRetweets ?? false,
+    olderThanDays: Math.max(0, Math.min(3650, Math.floor(Number(input?.olderThanDays ?? 0) || 0))),
+    minLikesProtect: Math.max(0, Math.floor(Number(input?.minLikesProtect ?? 0) || 0)),
+    excludeKeywords: cleanKeywords(input?.excludeKeywords),
+    includeKeywords: cleanKeywords(input?.includeKeywords),
+    mediaFilter,
+    excludeIds: new Set((input?.excludeIds ?? []).map((id) => String(id).trim()).filter(Boolean)),
+    onlyIds: rawOnlyIds.length > 0 ? new Set(rawOnlyIds) : null,
+  };
+}
+
+export function evaluateTweetAgainstFilters(
+  tweet: CleanerTweet,
+  user: { id: string; userName: string },
+  pinnedSet: Set<string>,
+  filters: NormalizedCleanupFilters,
+  nowMs: number
+): {
+  kind: 'tweet' | 'reply' | 'retweet';
+  isPinned: boolean;
+  isForeign: boolean;
+  hasMedia: boolean;
+  likeCount: number;
+  retweetCount: number;
+  willDelete: boolean;
+  skipReason: string | null;
+} {
+  const id = String(tweet.id);
+  const rtSourceId = tweet.retweetedTweet?.id ? String(tweet.retweetedTweet.id) : null;
+  const isRetweet = Boolean(tweet.retweetedTweet);
+  const isReply = !isRetweet && Boolean(tweet.replyTo);
+  const kind: 'tweet' | 'reply' | 'retweet' = isRetweet ? 'retweet' : isReply ? 'reply' : 'tweet';
+  const isPinned = pinnedSet.has(id) || Boolean(rtSourceId && pinnedSet.has(rtSourceId));
+  const isForeign = !isRetweet && !isTweetOwnedByUser(tweet, user.id, user.userName);
+
+  const mediaList = isRetweet ? tweet.retweetedTweet?.media ?? tweet.media : tweet.media;
+  const hasMedia = Array.isArray(mediaList) && mediaList.length > 0;
+  const likeCount = Number(
+    (isRetweet ? tweet.retweetedTweet?.likeCount : tweet.likeCount) ?? tweet.likeCount ?? 0
+  ) || 0;
+  const retweetCount = Number(
+    (isRetweet ? tweet.retweetedTweet?.retweetCount : tweet.retweetCount) ?? tweet.retweetCount ?? 0
+  ) || 0;
+  const textLower = (tweet.fullText || tweet.retweetedTweet?.fullText || '').toLowerCase();
+
+  if (isPinned) {
+    return { kind, isPinned, isForeign, hasMedia, likeCount, retweetCount, willDelete: false, skipReason: 'Di-pin (dilindungi)' };
+  }
+  if (isForeign) {
+    return { kind, isPinned, isForeign, hasMedia, likeCount, retweetCount, willDelete: false, skipReason: 'Bukan milik akun ini' };
+  }
+  if (filters.excludeIds.has(id) || (rtSourceId && filters.excludeIds.has(rtSourceId))) {
+    return { kind, isPinned, isForeign, hasMedia, likeCount, retweetCount, willDelete: false, skipReason: 'Ditandai aman' };
+  }
+  if (filters.onlyIds) {
+    if (!filters.onlyIds.has(id)) {
+      return { kind, isPinned, isForeign, hasMedia, likeCount, retweetCount, willDelete: false, skipReason: 'Tidak dipilih' };
+    }
+    return { kind, isPinned, isForeign, hasMedia, likeCount, retweetCount, willDelete: true, skipReason: null };
+  }
+
+  if (kind === 'tweet' && !filters.includeTweets) {
+    return { kind, isPinned, isForeign, hasMedia, likeCount, retweetCount, willDelete: false, skipReason: 'Tweet asli dilindungi' };
+  }
+  if (kind === 'reply' && !filters.includeReplies) {
+    return { kind, isPinned, isForeign, hasMedia, likeCount, retweetCount, willDelete: false, skipReason: 'Reply dilindungi' };
+  }
+  if (kind === 'retweet' && !filters.includeRetweets) {
+    return { kind, isPinned, isForeign, hasMedia, likeCount, retweetCount, willDelete: false, skipReason: 'Repost dilindungi' };
+  }
+
+  if (filters.olderThanDays > 0 && tweet.createdAt) {
+    const createdMs = new Date(tweet.createdAt).getTime();
+    if (!Number.isNaN(createdMs)) {
+      const cutoff = nowMs - filters.olderThanDays * DAY_MS;
+      if (createdMs > cutoff) {
+        return {
+          kind,
+          isPinned,
+          isForeign,
+          hasMedia,
+          likeCount,
+          retweetCount,
+          willDelete: false,
+          skipReason: `Lebih baru dari ${filters.olderThanDays} hari`,
+        };
+      }
+    }
+  }
+
+  if (filters.minLikesProtect > 0 && likeCount >= filters.minLikesProtect) {
+    return {
+      kind,
+      isPinned,
+      isForeign,
+      hasMedia,
+      likeCount,
+      retweetCount,
+      willDelete: false,
+      skipReason: `Likes ≥ ${filters.minLikesProtect}`,
+    };
+  }
+
+  if (filters.mediaFilter === 'with-media' && !hasMedia) {
+    return { kind, isPinned, isForeign, hasMedia, likeCount, retweetCount, willDelete: false, skipReason: 'Hanya teks (dilindungi)' };
+  }
+  if (filters.mediaFilter === 'text-only' && hasMedia) {
+    return { kind, isPinned, isForeign, hasMedia, likeCount, retweetCount, willDelete: false, skipReason: 'Ada media (dilindungi)' };
+  }
+
+  if (filters.excludeKeywords.length > 0) {
+    const matched = filters.excludeKeywords.find((kw) => textLower.includes(kw));
+    if (matched) {
+      return {
+        kind,
+        isPinned,
+        isForeign,
+        hasMedia,
+        likeCount,
+        retweetCount,
+        willDelete: false,
+        skipReason: `Kata dilindungi: "${matched}"`,
+      };
+    }
+  }
+
+  if (filters.includeKeywords.length > 0) {
+    const matched = filters.includeKeywords.some((kw) => textLower.includes(kw));
+    if (!matched) {
+      return {
+        kind,
+        isPinned,
+        isForeign,
+        hasMedia,
+        likeCount,
+        retweetCount,
+        willDelete: false,
+        skipReason: 'Tidak cocok filter kata',
+      };
+    }
+  }
+
+  return { kind, isPinned, isForeign, hasMedia, likeCount, retweetCount, willDelete: true, skipReason: null };
+}
 
 function defaultCreateClient(apiKey: string, proxyUrl?: string): XCleanerClient {
   return {
@@ -88,8 +278,17 @@ function defaultCreateClient(apiKey: string, proxyUrl?: string): XCleanerClient 
         fullText: tweet.fullText,
         createdAt: tweet.createdAt,
         replyTo: tweet.replyTo,
+        likeCount: tweet.likeCount,
+        retweetCount: tweet.retweetCount,
+        media: tweet.media,
         retweetedTweet: tweet.retweetedTweet
-          ? { id: String(tweet.retweetedTweet.id), fullText: tweet.retweetedTweet.fullText }
+          ? {
+              id: String(tweet.retweetedTweet.id),
+              fullText: tweet.retweetedTweet.fullText,
+              likeCount: tweet.retweetedTweet.likeCount,
+              retweetCount: tweet.retweetedTweet.retweetCount,
+              media: tweet.retweetedTweet.media,
+            }
           : null,
         tweetBy: tweet.tweetBy
           ? { id: String(tweet.tweetBy.id), userName: tweet.tweetBy.userName }
@@ -160,7 +359,6 @@ function isTweetOwnedByUser(tweet: CleanerTweet, userId: string, userName: strin
   ) {
     return true;
   }
-  // If tweetBy is absent on timeline items returned directly for the user, only trust non-retweet if id exists
   return !tweet.tweetBy?.id && !tweet.tweetBy?.userName;
 }
 
@@ -177,12 +375,14 @@ export class XTweetCleaner {
     state: 'idle',
     userName: null,
     pinnedTweetIds: [],
-    includeReplies: true,
-    includeRetweets: true,
+    includeTweets: true,
+    includeReplies: false,
+    includeRetweets: false,
     scanned: 0,
     deleted: 0,
     unretweeted: 0,
     skippedPinned: 0,
+    skippedFiltered: 0,
     failed: 0,
     rateLimited: false,
     startedAt: null,
@@ -272,21 +472,38 @@ export class XTweetCleaner {
 
   async preview(
     settings: AppSettings,
-    opts?: { includeReplies?: boolean; includeRetweets?: boolean }
+    opts?: XTweetCleanupFilterOptions
   ): Promise<XTweetCleanupPreview> {
-    const includeReplies = opts?.includeReplies !== false;
-    const includeRetweets = opts?.includeRetweets !== false;
+    const filters = normalizeCleanupFilters(opts);
+    const nowMs = (this.deps.now ?? Date.now)();
+    const maxPages = this.deps.previewMaxPages ?? 3;
 
     const { client, user, pinnedIds } = await this.resolveAuthenticatedAccount(settings);
     const pinnedSet = new Set(pinnedIds);
 
-    const page = includeReplies
-      ? await client.getReplies(user.id, 20)
-      : await client.getTimeline(user.id, 20);
+    // Always scan replies feed in preview so user can inspect Tweets, Replies, and Reposts together
+    const collected: CleanerTweet[] = [];
+    const seenIds = new Set<string>();
+    const seenCursors = new Set<string>();
+    let cursor: string | undefined;
+
+    for (let pageIdx = 0; pageIdx < maxPages; pageIdx += 1) {
+      const page = await client.getReplies(user.id, 20, cursor);
+      if (!page.list || page.list.length === 0) break;
+      for (const t of page.list) {
+        const id = String(t.id);
+        if (!id || seenIds.has(id)) continue;
+        seenIds.add(id);
+        collected.push(t);
+      }
+      if (!page.next || seenCursors.has(page.next)) break;
+      seenCursors.add(page.next);
+      cursor = page.next;
+    }
 
     const pinnedTweets: XTweetCleanupPinnedItem[] = [];
     for (const pinnedId of pinnedIds) {
-      const fromPage = page.list.find((t) => String(t.id) === pinnedId);
+      const fromPage = collected.find((t) => String(t.id) === pinnedId);
       let text = fromPage?.fullText?.trim() ?? '';
       let createdAt = fromPage?.createdAt;
       if (!text) {
@@ -295,7 +512,7 @@ export class XTweetCleaner {
           text = fetched?.fullText?.trim() ?? '';
           createdAt = fetched?.createdAt;
         } catch {
-          // Keep ID-only fallback if tweet details fetch fails
+          // Keep ID-only fallback
         }
       }
       pinnedTweets.push({
@@ -306,69 +523,89 @@ export class XTweetCleaner {
       });
     }
 
-    const targets: XTweetCleanupSample[] = [];
-    let scannedCount = 0;
+    const items: XTweetCleanupSample[] = [];
+    let tweetsCount = 0;
+    let repliesCount = 0;
+    let retweetsCount = 0;
+    let pinnedCount = 0;
+    let protectedCount = 0;
+    let matchingDeleteCount = 0;
 
-    for (const tweet of page.list) {
+    for (const tweet of collected) {
       const id = String(tweet.id);
-      if (!id) continue;
-      if (pinnedSet.has(id) || (tweet.retweetedTweet?.id && pinnedSet.has(String(tweet.retweetedTweet.id)))) {
-        continue;
-      }
-      const isRetweet = Boolean(tweet.retweetedTweet);
-      const isReply = Boolean(tweet.replyTo);
-      if (isRetweet && !includeRetweets) continue;
-      if (!isRetweet && !isTweetOwnedByUser(tweet, user.id, user.userName)) continue;
-      if (!isRetweet && isReply && !includeReplies) continue;
+      const verdict = evaluateTweetAgainstFilters(tweet, user, pinnedSet, filters, nowMs);
+      if (verdict.isForeign) continue;
 
-      scannedCount += 1;
-      if (targets.length < 6) {
-        targets.push({
-          id,
-          text: (tweet.fullText || tweet.retweetedTweet?.fullText || '').trim().slice(0, 160),
-          createdAt: tweet.createdAt,
-          isRetweet,
-          isReply,
-          url: `https://x.com/${user.userName}/status/${id}`,
-        });
-      }
+      if (verdict.kind === 'tweet') tweetsCount += 1;
+      else if (verdict.kind === 'reply') repliesCount += 1;
+      else retweetsCount += 1;
+
+      if (verdict.isPinned) pinnedCount += 1;
+      if (verdict.willDelete) matchingDeleteCount += 1;
+      else protectedCount += 1;
+
+      items.push({
+        id,
+        text: (tweet.fullText || tweet.retweetedTweet?.fullText || '').trim().slice(0, 220),
+        createdAt: tweet.createdAt,
+        kind: verdict.kind,
+        isRetweet: verdict.kind === 'retweet',
+        isReply: verdict.kind === 'reply',
+        isPinned: verdict.isPinned,
+        hasMedia: verdict.hasMedia,
+        likeCount: verdict.likeCount,
+        retweetCount: verdict.retweetCount,
+        willDelete: verdict.willDelete,
+        skipReason: verdict.skipReason,
+        url: `https://x.com/${user.userName}/status/${id}`,
+      });
     }
+
+    const sampleTargets = items.filter((it) => it.willDelete).slice(0, 6);
 
     return {
       user: {
         id: user.id,
         userName: user.userName,
         fullName: user.fullName || user.userName,
-        statusesCount: typeof user.statusesCount === 'number' ? user.statusesCount : scannedCount,
+        statusesCount: typeof user.statusesCount === 'number' ? user.statusesCount : items.length,
         profileImage: user.profileImage,
       },
       pinnedTweetIds: pinnedIds,
       pinnedTweets,
-      scannedCount,
-      deletableCount: Math.max(
-        scannedCount,
-        Math.max(0, (user.statusesCount ?? scannedCount) - pinnedIds.length)
-      ),
-      includeReplies,
-      includeRetweets,
-      sampleTargets: targets,
+      scannedCount: items.length,
+      deletableCount: filters.onlyIds ? matchingDeleteCount : matchingDeleteCount,
+      includeTweets: filters.includeTweets,
+      includeReplies: filters.includeReplies,
+      includeRetweets: filters.includeRetweets,
+      breakdown: {
+        totalScanned: items.length,
+        tweetsCount,
+        repliesCount,
+        retweetsCount,
+        pinnedCount: Math.max(pinnedCount, pinnedIds.length),
+        protectedCount,
+        matchingDeleteCount,
+      },
+      sampleTargets,
+      items,
     };
   }
 
   async startCleanup(
     settings: AppSettings,
-    opts: {
+    opts: XTweetCleanupFilterOptions & {
       confirmText: string;
-      includeReplies?: boolean;
-      includeRetweets?: boolean;
     }
   ): Promise<XTweetCleanupStatus> {
     if (this.status.state === 'running') {
       throw new Error('Proses penghapusan tweet X masih sedang berjalan.');
     }
 
-    const includeReplies = opts.includeReplies !== false;
-    const includeRetweets = opts.includeRetweets !== false;
+    const filters = normalizeCleanupFilters(opts);
+    if (!filters.onlyIds && !filters.includeTweets && !filters.includeReplies && !filters.includeRetweets) {
+      throw new Error('Pilih minimal satu jenis postingan (Tweet Asli, Replies, atau Repost) untuk dihapus.');
+    }
 
     const { client, user, pinnedIds } = await this.resolveAuthenticatedAccount(settings);
 
@@ -382,12 +619,14 @@ export class XTweetCleaner {
       state: 'running',
       userName: user.userName,
       pinnedTweetIds: pinnedIds,
-      includeReplies,
-      includeRetweets,
+      includeTweets: filters.includeTweets,
+      includeReplies: filters.includeReplies,
+      includeRetweets: filters.includeRetweets,
       scanned: 0,
       deleted: 0,
       unretweeted: 0,
       skippedPinned: 0,
+      skippedFiltered: 0,
       failed: 0,
       rateLimited: false,
       startedAt: new Date().toISOString(),
@@ -396,14 +635,23 @@ export class XTweetCleaner {
       recentLogs: [],
     };
 
+    const scopeParts: string[] = [];
+    if (filters.onlyIds) {
+      scopeParts.push(`${filters.onlyIds.size} tweet pilihan manual`);
+    } else {
+      if (filters.includeTweets) scopeParts.push('Tweet Asli');
+      if (filters.includeReplies) scopeParts.push('Replies');
+      if (filters.includeRetweets) scopeParts.push('Repost');
+    }
+
     this.pushLog(
       'info',
       pinnedIds.length > 0
-        ? `Memulai pembersihan @${user.userName}. Tweet yang di-pin (${pinnedIds.join(', ')}) dilindungi.`
-        : `Memulai pembersihan @${user.userName}. Tidak ada tweet yang di-pin.`
+        ? `Memulai pembersihan @${user.userName} [${scopeParts.join(' + ')}]. Tweet di-pin (${pinnedIds.join(', ')}) dilindungi.`
+        : `Memulai pembersihan @${user.userName} [${scopeParts.join(' + ')}].`
     );
 
-    this.activePromise = this.runLoop(client, user, new Set(pinnedIds), includeReplies, includeRetweets);
+    this.activePromise = this.runLoop(client, user, new Set(pinnedIds), filters);
     return this.getStatus();
   }
 
@@ -426,16 +674,17 @@ export class XTweetCleaner {
     client: XCleanerClient,
     user: CleanerUser,
     pinnedSet: Set<string>,
-    includeReplies: boolean,
-    includeRetweets: boolean
+    filters: NormalizedCleanupFilters
   ): Promise<void> {
     const sleepFn = this.deps.sleep ?? defaultSleep;
     const baseDelayMs = this.deps.delayMs ?? 1200;
-    const maxPasses = this.deps.maxPasses ?? 5;
+    const maxPasses = filters.onlyIds ? 1 : this.deps.maxPasses ?? 5;
     const maxPagesPerPass = this.deps.maxPagesPerPass ?? 100;
+    const nowMs = (this.deps.now ?? Date.now)();
 
     const processedIds = new Set<string>();
     const countedPinnedIds = new Set<string>();
+    const needRepliesEndpoint = Boolean(filters.includeReplies || filters.onlyIds);
 
     try {
       for (let pass = 0; pass < maxPasses; pass += 1) {
@@ -447,8 +696,19 @@ export class XTweetCleaner {
 
         for (let pageIndex = 0; pageIndex < maxPagesPerPass; pageIndex += 1) {
           if (this.cancelRequested) break;
+          if (filters.onlyIds && processedIds.size >= filters.onlyIds.size) {
+            // Stop once every selected ID has been handled
+            let allDone = true;
+            for (const targetId of filters.onlyIds) {
+              if (!processedIds.has(targetId) && !countedPinnedIds.has(targetId)) {
+                allDone = false;
+                break;
+              }
+            }
+            if (allDone) break;
+          }
 
-          const page = includeReplies
+          const page = needRepliesEndpoint
             ? await client.getReplies(user.id, 20, cursor)
             : await client.getTimeline(user.id, 20, cursor);
 
@@ -459,9 +719,9 @@ export class XTweetCleaner {
             const id = String(tweet.id);
             if (!id) continue;
 
-            // Absolute protection for pinned tweet(s)
-            const rtSourceId = tweet.retweetedTweet?.id ? String(tweet.retweetedTweet.id) : null;
-            if (pinnedSet.has(id) || (rtSourceId && pinnedSet.has(rtSourceId))) {
+            const verdict = evaluateTweetAgainstFilters(tweet, user, pinnedSet, filters, nowMs);
+
+            if (verdict.isPinned) {
               if (!countedPinnedIds.has(id)) {
                 countedPinnedIds.add(id);
                 this.status.skippedPinned += 1;
@@ -474,15 +734,17 @@ export class XTweetCleaner {
             processedIds.add(id);
             this.status.scanned += 1;
 
-            const isRetweet = Boolean(tweet.retweetedTweet);
-            const isReply = Boolean(tweet.replyTo);
+            if (verdict.isForeign) continue;
 
-            if (isRetweet && !includeRetweets) continue;
-            if (!isRetweet && !isTweetOwnedByUser(tweet, user.id, user.userName)) continue;
-            if (!isRetweet && isReply && !includeReplies) continue;
+            if (!verdict.willDelete) {
+              this.status.skippedFiltered += 1;
+              continue;
+            }
+
+            const rtSourceId = tweet.retweetedTweet?.id ? String(tweet.retweetedTweet.id) : null;
 
             try {
-              if (isRetweet) {
+              if (verdict.kind === 'retweet') {
                 const ok = rtSourceId
                   ? await client.unretweet(rtSourceId)
                   : await client.unpost(id);
@@ -500,7 +762,7 @@ export class XTweetCleaner {
                   this.status.deleted += 1;
                   removedThisPass += 1;
                   const snippet = (tweet.fullText ?? '').replace(/\s+/g, ' ').trim().slice(0, 48);
-                  this.pushLog('info', `Hapus tweet #${id}${snippet ? ` — "${snippet}"` : ''}`);
+                  this.pushLog('info', `Hapus ${verdict.kind} #${id}${snippet ? ` — "${snippet}"` : ''}`);
                 } else {
                   this.status.failed += 1;
                   this.pushLog('warn', `X menolak penghapusan tweet #${id}`);
@@ -509,7 +771,8 @@ export class XTweetCleaner {
             } catch (err) {
               if (isRateLimitError(err)) {
                 this.status.rateLimited = true;
-                const msg = 'Terkena batas rate-limit X (HTTP 429). Proses dihentikan sementara agar akun aman — jalankan lagi nanti untuk melanjutkannya.';
+                const msg =
+                  'Terkena batas rate-limit X (HTTP 429). Proses dihentikan sementara agar akun aman — jalankan lagi nanti untuk melanjutkannya.';
                 this.status.lastError = msg;
                 this.pushLog('error', msg);
                 this.cancelRequested = true;
@@ -541,13 +804,13 @@ export class XTweetCleaner {
         this.status.state = 'cancelled';
         this.pushLog(
           'warn',
-          `Dihentikan oleh pengguna. Total terhapus: ${this.status.deleted} tweet, ${this.status.unretweeted} repost, ${this.status.skippedPinned} pin dilindungi.`
+          `Dihentikan. Terhapus: ${this.status.deleted} tweet, ${this.status.unretweeted} repost, ${this.status.skippedPinned} pin & ${this.status.skippedFiltered} filter aman.`
         );
       } else {
         this.status.state = 'completed';
         this.pushLog(
           'info',
-          `Selesai! Terhapus: ${this.status.deleted} tweet, ${this.status.unretweeted} repost. Tweet di-pin dilindungi: ${this.status.skippedPinned}.`
+          `Selesai! Terhapus: ${this.status.deleted} tweet, ${this.status.unretweeted} repost. Dilindungi: ${this.status.skippedPinned} pin + ${this.status.skippedFiltered} filter.`
         );
       }
     } catch (err) {

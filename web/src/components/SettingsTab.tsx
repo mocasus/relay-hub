@@ -1281,18 +1281,18 @@ export function SettingsTab({
                     </span>
                   </div>
                   <p className="mt-0.5 text-[11px] text-red-200/75">
-                    Hapus massal seluruh tweet, reply, dan repost pada akun Cookie X aktif — tweet
-                    yang di-pin otomatis dilewati dan dilindungi.
+                    Milah & hapus massal postingan X — lindungi tweet di-pin, Replies, Repost, tweet
+                    populer (likes tinggi), kata kunci, atau pilih manual per postingan.
                   </p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setXCleanerModalOpen(true)}
-                className="inline-flex min-h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-red-500/60 bg-red-600/20 px-3 text-xs font-semibold text-red-200 transition-colors hover:bg-red-600 hover:text-white"
+                className="inline-flex min-h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-red-500/60 bg-red-600/20 px-3 text-xs font-semibold text-red-200 transition-colors [@media(hover:hover)_and_(pointer:fine)]:hover:bg-red-600 [@media(hover:hover)_and_(pointer:fine)]:hover:text-white"
               >
                 <Trash2 className="h-3.5 w-3.5" />
-                Hapus Semua Tweet (Kecuali Pin)
+                Milah & Hapus Tweet X
               </button>
             </div>
           </div>
