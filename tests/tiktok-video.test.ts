@@ -6,6 +6,7 @@ import {
   isTikTokVideoUrl,
   isValidMp4Buffer,
   resolveTikTokMedia,
+  resolveTikTokStreamTarget,
 } from '../src/server/engine/tiktok-media.js';
 import { prepareMediaWithWatermark } from '../src/server/engine/watermark.js';
 import { tiktokAdapter } from '../src/server/adapters/sources/tiktok.js';
@@ -89,9 +90,13 @@ describe('TikTok automatic video resolver & delivery pipeline', () => {
     expect(urlsCalled.length).toBe(callCountAfterFirst);
   });
 
-  it('detects TikTok photo slideshows from TikWM API', async () => {
-    const mockFetch: typeof fetch = async () =>
-      new Response(
+  it('detects TikTok photo slideshows from TikWM API when embed has no MP4', async () => {
+    const mockFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.includes('tiktok.com/embed/')) {
+        return new Response('<html>no video</html>', { status: 200 });
+      }
+      return new Response(
         JSON.stringify({
           code: 0,
           data: {
@@ -104,6 +109,7 @@ describe('TikTok automatic video resolver & delivery pipeline', () => {
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } }
       );
+    };
 
     const resolved = await resolveTikTokMedia(
       'https://www.tiktok.com/@demo/video/7717801318034787615',
@@ -116,16 +122,15 @@ describe('TikTok automatic video resolver & delivery pipeline', () => {
     }
   });
 
-  it('falls back to official TikTok embed playAddr with Referer and Cookie when TikWM fails', async () => {
+  it('prefers official TikTok embed playAddr and caches per-author embed lookups across videos', async () => {
     const mp4 = makeFakeMp4(512);
     let capturedHeaders: Record<string, string> = {};
+    let embedFetches = 0;
 
     const mockFetch: typeof fetch = async (input, init) => {
       const url = String(input);
-      if (url.includes('tikwm.com')) {
-        return new Response('rate limited', { status: 429 });
-      }
       if (url === 'https://www.tiktok.com/embed/@demo') {
+        embedFetches += 1;
         const state = {
           source: {
             data: {
@@ -133,7 +138,11 @@ describe('TikTok automatic video resolver & delivery pipeline', () => {
                 videoList: [
                   {
                     id: '7717801318034787615',
-                    playAddr: 'https://v19.tiktokcdn.com/fresh-video.mp4',
+                    playAddr: 'https://v19.tiktokcdn.com/fresh-video-1.mp4',
+                  },
+                  {
+                    id: '7717801318034787616',
+                    playAddr: 'https://v19.tiktokcdn.com/fresh-video-2.mp4',
                   },
                 ],
               },
@@ -147,7 +156,7 @@ describe('TikTok automatic video resolver & delivery pipeline', () => {
           { status: 200, headers }
         );
       }
-      if (url === 'https://v19.tiktokcdn.com/fresh-video.mp4') {
+      if (url.startsWith('https://v19.tiktokcdn.com/fresh-video-')) {
         capturedHeaders = (init?.headers ?? {}) as Record<string, string>;
         return new Response(new Uint8Array(mp4), {
           status: 200,
@@ -159,7 +168,7 @@ describe('TikTok automatic video resolver & delivery pipeline', () => {
 
     const resolved = await resolveTikTokMedia(
       'https://www.tiktok.com/@demo/video/7717801318034787615',
-      { fetchImpl: mockFetch, bypassCache: true }
+      { fetchImpl: mockFetch }
     );
     expect(resolved?.kind).toBe('video');
     if (resolved?.kind === 'video') {
@@ -168,6 +177,14 @@ describe('TikTok automatic video resolver & delivery pipeline', () => {
     }
     expect(capturedHeaders.Referer).toBe('https://www.tiktok.com/');
     expect(capturedHeaders.Cookie).toContain('tt_chain_token=abc123');
+
+    // Second video from same author reuses cached embed map (no extra embed fetch)
+    const stream2 = await resolveTikTokStreamTarget(
+      'https://www.tiktok.com/@demo/video/7717801318034787616',
+      mockFetch
+    );
+    expect(stream2?.url).toBe('https://v19.tiktokcdn.com/fresh-video-2.mp4');
+    expect(embedFetches).toBe(1);
   });
 
   it('rejects oversized videos and falls back to thumbnail in prepareMediaWithWatermark', async () => {

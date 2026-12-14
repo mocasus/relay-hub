@@ -5,6 +5,8 @@ const DEFAULT_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const CACHE_TTL_MS = 3 * 60 * 1000;
 const CACHE_MAX_ENTRIES = 4;
+const EMBED_CACHE_TTL_MS = 3 * 60 * 1000;
+const EMBED_CACHE_MAX_AUTHORS = 16;
 const CONNECT_TIMEOUT_MS = 12_000;
 const STALL_TIMEOUT_MS = 18_000;
 const MAX_TRANSFER_MS = 90_000;
@@ -15,7 +17,7 @@ export type ResolvedTikTokMedia =
       buffer: Buffer;
       mimeType: string;
       filename: string;
-      source: 'tikwm-proxy' | 'tikwm-api' | 'tiktok-embed';
+      source: 'tiktok-embed' | 'tikwm-proxy' | 'tikwm-api';
     }
   | {
       kind: 'images';
@@ -43,10 +45,24 @@ interface CacheEntry {
   value: ResolvedTikTokMedia;
 }
 
+interface EmbedAuthorCacheEntry {
+  expiresAt: number;
+  cookies: string;
+  videos: Map<string, string>;
+}
+
 const resolvedCache = new Map<string, CacheEntry>();
+const embedAuthorCache = new Map<string, EmbedAuthorCacheEntry>();
+const embedInFlight = new Map<string, Promise<EmbedAuthorCacheEntry | null>>();
 
 export function clearTikTokMediaCache(): void {
   resolvedCache.clear();
+  embedAuthorCache.clear();
+  embedInFlight.clear();
+}
+
+export function invalidateTikTokAuthorEmbedCache(author: string): void {
+  embedAuthorCache.delete(author.toLowerCase());
 }
 
 function getCached(key: string): ResolvedTikTokMedia | null {
@@ -170,8 +186,14 @@ async function downloadMp4Candidate(
   fetchImpl: typeof fetch
 ): Promise<Buffer | null> {
   const controller = new AbortController();
-  const connectTimer = setTimeout(() => controller.abort(new Error('connect timeout')), CONNECT_TIMEOUT_MS);
-  const transferTimer = setTimeout(() => controller.abort(new Error('transfer timeout')), MAX_TRANSFER_MS);
+  const connectTimer = setTimeout(
+    () => controller.abort(new Error('connect timeout')),
+    CONNECT_TIMEOUT_MS
+  );
+  const transferTimer = setTimeout(
+    () => controller.abort(new Error('transfer timeout')),
+    MAX_TRANSFER_MS
+  );
 
   try {
     const res = await fetchImpl(url, {
@@ -273,68 +295,122 @@ async function fetchTikWmMetadata(
   }
 }
 
+async function loadAuthorEmbed(
+  author: string,
+  fetchImpl: typeof fetch,
+  bypassCache = false
+): Promise<EmbedAuthorCacheEntry | null> {
+  const key = author.toLowerCase();
+  if (!bypassCache) {
+    const cached = embedAuthorCache.get(key);
+    if (cached) {
+      if (Date.now() <= cached.expiresAt) return cached;
+      embedAuthorCache.delete(key);
+    }
+    const inflight = embedInFlight.get(key);
+    if (inflight) return inflight;
+  }
+
+  const promise = (async (): Promise<EmbedAuthorCacheEntry | null> => {
+    try {
+      const res = await fetchImpl(`https://www.tiktok.com/embed/@${encodeURIComponent(author)}`, {
+        headers: {
+          'User-Agent': DEFAULT_UA,
+          Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          'Accept-Language': 'id-ID,id;q=0.9,en;q=0.8',
+        },
+        signal: AbortSignal.timeout(12_000),
+      });
+      if (!res.ok) return null;
+
+      const getSetCookie = (res.headers as Headers & { getSetCookie?: () => string[] }).getSetCookie;
+      const cookies =
+        typeof getSetCookie === 'function'
+          ? getSetCookie
+              .call(res.headers)
+              .map((c) => c.split(';')[0])
+              .filter(Boolean)
+              .join('; ')
+          : '';
+
+      const html = await res.text();
+      const match = html.match(
+        /<script id="__FRONTITY_CONNECT_STATE__"[^>]*>([\s\S]*?)<\/script>/
+      );
+      if (!match) return null;
+
+      const state = JSON.parse(match[1]) as {
+        source?: {
+          data?: Record<
+            string,
+            {
+              videoList?: Array<{
+                id?: string;
+                playAddr?: string;
+              }>;
+            }
+          >;
+        };
+      };
+
+      const entry = Object.values(state.source?.data ?? {}).find((v) => Array.isArray(v?.videoList));
+      const videos = new Map<string, string>();
+      for (const item of entry?.videoList ?? []) {
+        const id = String(item?.id ?? '').trim();
+        const playAddr = item?.playAddr?.trim();
+        if (id && playAddr && /^https?:\/\//i.test(playAddr)) {
+          videos.set(id, playAddr);
+        }
+      }
+      if (videos.size === 0) return null;
+
+      const record: EmbedAuthorCacheEntry = {
+        expiresAt: Date.now() + EMBED_CACHE_TTL_MS,
+        cookies,
+        videos,
+      };
+      if (!bypassCache) {
+        if (embedAuthorCache.size >= EMBED_CACHE_MAX_AUTHORS) {
+          const oldest = embedAuthorCache.keys().next().value;
+          if (oldest) embedAuthorCache.delete(oldest);
+        }
+        embedAuthorCache.set(key, record);
+      }
+      return record;
+    } catch {
+      return null;
+    }
+  })();
+
+  if (!bypassCache) {
+    embedInFlight.set(key, promise);
+  }
+  try {
+    return await promise;
+  } finally {
+    if (embedInFlight.get(key) === promise) {
+      embedInFlight.delete(key);
+    }
+  }
+}
+
 async function extractEmbedPlayTarget(
   author: string,
   videoId: string,
-  fetchImpl: typeof fetch
+  fetchImpl: typeof fetch,
+  bypassCache = false
 ): Promise<TikTokStreamTarget | null> {
-  try {
-    const res = await fetchImpl(`https://www.tiktok.com/embed/@${encodeURIComponent(author)}`, {
-      headers: {
-        'User-Agent': DEFAULT_UA,
-        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        'Accept-Language': 'id-ID,id;q=0.9,en;q=0.8',
-      },
-      signal: AbortSignal.timeout(12_000),
-    });
-    if (!res.ok) return null;
-
-    const getSetCookie = (res.headers as Headers & { getSetCookie?: () => string[] }).getSetCookie;
-    const cookies =
-      typeof getSetCookie === 'function'
-        ? getSetCookie
-            .call(res.headers)
-            .map((c) => c.split(';')[0])
-            .filter(Boolean)
-            .join('; ')
-        : '';
-
-    const html = await res.text();
-    const match = html.match(
-      /<script id="__FRONTITY_CONNECT_STATE__"[^>]*>([\s\S]*?)<\/script>/
-    );
-    if (!match) return null;
-
-    const state = JSON.parse(match[1]) as {
-      source?: {
-        data?: Record<
-          string,
-          {
-            videoList?: Array<{
-              id?: string;
-              playAddr?: string;
-            }>;
-          }
-        >;
-      };
-    };
-
-    const entry = Object.values(state.source?.data ?? {}).find((v) => Array.isArray(v?.videoList));
-    const found = entry?.videoList?.find((item) => String(item?.id ?? '') === videoId);
-    const playAddr = found?.playAddr?.trim();
-    if (!playAddr || !/^https?:\/\//i.test(playAddr)) return null;
-
-    return {
-      url: playAddr,
-      headers: {
-        'User-Agent': DEFAULT_UA,
-        Referer: 'https://www.tiktok.com/',
-        ...(cookies ? { Cookie: cookies } : {}),
-      },
-    };
-  } catch {
-    return null;
-  }
+  const entry = await loadAuthorEmbed(author, fetchImpl, bypassCache);
+  const playAddr = entry?.videos.get(videoId);
+  if (!playAddr) return null;
+  return {
+    url: playAddr,
+    headers: {
+      'User-Agent': DEFAULT_UA,
+      Referer: 'https://www.tiktok.com/',
+      ...(entry?.cookies ? { Cookie: entry.cookies } : {}),
+    },
+  };
 }
 
 export async function resolveTikTokMedia(
@@ -354,8 +430,28 @@ export async function resolveTikTokMedia(
 
   let videoId = extractTikTokVideoId(tiktokUrl);
   const author = extractTikTokAuthorFromUrl(tiktokUrl);
+  const isExplicitPhoto = /\/photo\/\d{15,22}/i.test(tiktokUrl);
 
-  // Step 1: Query TikWM metadata (fast JSON check for slideshows, short-link IDs, & fallback URLs)
+  // Strategy 1 (fastest, regional CDN): Official TikTok Embed playAddr (clean no-watermark MP4)
+  if (!isExplicitPhoto && author && videoId) {
+    const embedTarget = await extractEmbedPlayTarget(author, videoId, fetchImpl, opts?.bypassCache);
+    if (embedTarget) {
+      const buf = await downloadMp4Candidate(embedTarget.url, embedTarget.headers, maxBytes, fetchImpl);
+      if (buf) {
+        const result: ResolvedTikTokMedia = {
+          kind: 'video',
+          buffer: buf,
+          mimeType: 'video/mp4',
+          filename: `tiktok-${videoId}.mp4`,
+          source: 'tiktok-embed',
+        };
+        if (!opts?.bypassCache) setCached(cacheKey, result);
+        return result;
+      }
+    }
+  }
+
+  // Strategy 2: TikWM metadata (handles photo slideshows, short links, and older videos off embed)
   const meta = await fetchTikWmMetadata(tiktokUrl, fetchImpl);
   if (meta?.images && meta.images.length > 0) {
     const result: ResolvedTikTokMedia = { kind: 'images', items: meta.images, source: 'tikwm-api' };
@@ -366,7 +462,7 @@ export async function resolveTikTokMedia(
     videoId = meta.videoId;
   }
 
-  // Step 2: Try TikWM no-watermark proxy (fast & watermark-free)
+  // Strategy 3: TikWM direct proxy by video ID
   if (videoId && /^\d{15,22}$/.test(videoId) && (!meta?.size || meta.size <= maxBytes)) {
     const buf = await downloadMp4Candidate(
       `https://www.tikwm.com/video/media/play/${videoId}.mp4`,
@@ -387,26 +483,7 @@ export async function resolveTikTokMedia(
     }
   }
 
-  // Step 3: Try TikTok official regional embed playAddr (low-latency local CDN with Referer + Cookie)
-  if (author && videoId) {
-    const embedTarget = await extractEmbedPlayTarget(author, videoId, fetchImpl);
-    if (embedTarget) {
-      const buf = await downloadMp4Candidate(embedTarget.url, embedTarget.headers, maxBytes, fetchImpl);
-      if (buf) {
-        const result: ResolvedTikTokMedia = {
-          kind: 'video',
-          buffer: buf,
-          mimeType: 'video/mp4',
-          filename: `tiktok-${videoId}.mp4`,
-          source: 'tiktok-embed',
-        };
-        if (!opts?.bypassCache) setCached(cacheKey, result);
-        return result;
-      }
-    }
-  }
-
-  // Step 4: Fallback to TikWM API direct CDN URLs (play / hdplay)
+  // Strategy 4: TikWM API direct CDN URLs (play / hdplay)
   if (meta) {
     const fallbacks: Array<{ url: string; size?: number }> = [];
     if (meta.playUrl) fallbacks.push({ url: meta.playUrl, size: meta.size });
@@ -436,34 +513,31 @@ export async function resolveTikTokMedia(
 
 export async function resolveTikTokStreamTarget(
   tiktokUrl: string,
-  fetchImpl: typeof fetch = fetch
+  fetchImpl: typeof fetch = fetch,
+  bypassCache = false
 ): Promise<TikTokStreamTarget | null> {
   if (!isTikTokVideoUrl(tiktokUrl)) return null;
 
   const videoId = extractTikTokVideoId(tiktokUrl);
   const author = extractTikTokAuthorFromUrl(tiktokUrl);
 
-  if (videoId) {
-    return {
-      url: `https://www.tikwm.com/video/media/play/${videoId}.mp4`,
-      headers: { 'User-Agent': DEFAULT_UA },
-    };
-  }
-
+  // Primary: Official regional TikTok embed playAddr (cached per author, ~50-250ms TTFB)
   if (author && videoId) {
-    const embedTarget = await extractEmbedPlayTarget(author, videoId, fetchImpl);
+    const embedTarget = await extractEmbedPlayTarget(author, videoId, fetchImpl, bypassCache);
     if (embedTarget) return embedTarget;
   }
 
+  // Fallback: TikWM metadata / direct proxy
   const meta = await fetchTikWmMetadata(tiktokUrl, fetchImpl);
-  if (meta?.videoId && /^\d{15,22}$/.test(meta.videoId)) {
-    return {
-      url: `https://www.tikwm.com/video/media/play/${meta.videoId}.mp4`,
-      headers: { 'User-Agent': DEFAULT_UA },
-    };
-  }
   if (meta?.playUrl) {
     return { url: meta.playUrl, headers: { 'User-Agent': DEFAULT_UA } };
+  }
+  const fallbackId = meta?.videoId || videoId;
+  if (fallbackId && /^\d{15,22}$/.test(fallbackId)) {
+    return {
+      url: `https://www.tikwm.com/video/media/play/${fallbackId}.mp4`,
+      headers: { 'User-Agent': DEFAULT_UA },
+    };
   }
 
   return null;

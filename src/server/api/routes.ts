@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { Readable } from 'node:stream';
+import type { ReadableStream as NodeWebReadableStream } from 'node:stream/web';
 import express, { type Request, type Response } from 'express';
 import { z } from 'zod';
 import type {
@@ -34,7 +36,12 @@ import { cleanTelegramChannelUsername } from '../adapters/sources/telegram-publi
 import { cleanBlueskyHandle } from '../adapters/sources/bluesky.js';
 import { cleanInstagramUsername } from '../adapters/sources/instagram.js';
 import { cleanTikTokUsername } from '../adapters/sources/tiktok.js';
-import { isTikTokVideoUrl, resolveTikTokStreamTarget } from '../engine/tiktok-media.js';
+import {
+  extractTikTokAuthorFromUrl,
+  invalidateTikTokAuthorEmbedCache,
+  isTikTokVideoUrl,
+  resolveTikTokStreamTarget,
+} from '../engine/tiktok-media.js';
 import { cleanThreadsUsername } from '../adapters/sources/threads.js';
 import { cleanGitHubRepo } from '../adapters/sources/github-releases.js';
 import { getDestinationAdapter, listDestinationAdapters } from '../adapters/destinations/registry.js';
@@ -1868,42 +1875,95 @@ export function createApiRouter(deps: {
         'User-Agent': 'Mozilla/5.0 (compatible; RelayHub/1.3)',
         ...(req.headers.range ? { Range: String(req.headers.range) } : {}),
       };
-      let timeoutMs = 15_000;
+      const isTikTok = isTikTokVideoUrl(targetUrl);
 
-      if (isTikTokVideoUrl(targetUrl)) {
-        const resolved = await resolveTikTokStreamTarget(targetUrl);
-        if (!resolved) return res.status(502).end();
-        targetUrl = resolved.url;
-        fetchHeaders = {
-          ...resolved.headers,
-          ...(req.headers.range ? { Range: String(req.headers.range) } : {}),
-        };
-        timeoutMs = 25_000;
+      const controller = new AbortController();
+      const abortUpstream = () => {
+        if (!controller.signal.aborted) controller.abort();
+      };
+      const onResClose = () => {
+        if (!res.writableEnded) abortUpstream();
+      };
+      res.on('close', onResClose);
+
+      const fetchUpstream = async (url: string, headers: Record<string, string>, connectMs: number) => {
+        const timer = setTimeout(abortUpstream, connectMs);
+        try {
+          return await fetch(url, {
+            headers,
+            redirect: 'follow',
+            signal: controller.signal,
+          });
+        } finally {
+          clearTimeout(timer);
+        }
+      };
+
+      let streaming = false;
+      try {
+        let upstream: globalThis.Response;
+        if (isTikTok) {
+          const resolved = await resolveTikTokStreamTarget(targetUrl);
+          if (!resolved) return res.status(502).end();
+          targetUrl = resolved.url;
+          fetchHeaders = {
+            ...resolved.headers,
+            ...(req.headers.range ? { Range: String(req.headers.range) } : {}),
+          };
+          upstream = await fetchUpstream(targetUrl, fetchHeaders, 15_000);
+          // Retry once with refreshed embed cookie if TikTok CDN rejected stale cached signature
+          if ((upstream.status === 403 || upstream.status === 410) && !controller.signal.aborted) {
+            const author = extractTikTokAuthorFromUrl(parsed.toString());
+            if (author) invalidateTikTokAuthorEmbedCache(author);
+            const refreshed = await resolveTikTokStreamTarget(parsed.toString(), fetch, true);
+            if (refreshed) {
+              upstream = await fetchUpstream(
+                refreshed.url,
+                {
+                  ...refreshed.headers,
+                  ...(req.headers.range ? { Range: String(req.headers.range) } : {}),
+                },
+                15_000
+              );
+            }
+          }
+        } else {
+          upstream = await fetchUpstream(targetUrl, fetchHeaders, 15_000);
+        }
+
+        const ct = upstream.headers.get('content-type') || '';
+        if (!ct.startsWith('image/') && !ct.startsWith('video/') && !ct.startsWith('application/octet-stream')) {
+          return res.status(415).end();
+        }
+
+        res.status(upstream.status);
+        res.setHeader('Content-Type', ct.startsWith('application/octet-stream') && isTikTok ? 'video/mp4' : ct);
+        res.setHeader('Cache-Control', isTikTok ? 'private, max-age=120' : 'public, max-age=600');
+        const cl = upstream.headers.get('content-length');
+        if (cl) res.setHeader('Content-Length', cl);
+        const cr = upstream.headers.get('content-range');
+        if (cr) res.setHeader('Content-Range', cr);
+        const ar = upstream.headers.get('accept-ranges');
+        if (ar) res.setHeader('Accept-Ranges', ar);
+
+        if (upstream.body && (ct.startsWith('video/') || isTikTok)) {
+          streaming = true;
+          const nodeStream = Readable.fromWeb(upstream.body as unknown as NodeWebReadableStream);
+          nodeStream.on('error', () => {
+            res.off('close', onResClose);
+            if (!res.headersSent) res.status(502).end();
+            else res.end();
+          });
+          res.once('finish', () => res.off('close', onResClose));
+          nodeStream.pipe(res);
+          return;
+        }
+
+        const buf = Buffer.from(await upstream.arrayBuffer());
+        res.send(buf);
+      } finally {
+        if (!streaming) res.off('close', onResClose);
       }
-
-      const upstream = await fetch(targetUrl, {
-        headers: fetchHeaders,
-        redirect: 'follow',
-        signal: AbortSignal.timeout(timeoutMs),
-      });
-
-      const ct = upstream.headers.get('content-type') || '';
-      if (!ct.startsWith('image/') && !ct.startsWith('video/')) {
-        return res.status(415).end();
-      }
-
-      res.status(upstream.status);
-      res.setHeader('Content-Type', ct);
-      res.setHeader('Cache-Control', 'public, max-age=600');
-      const cl = upstream.headers.get('content-length');
-      if (cl) res.setHeader('Content-Length', cl);
-      const cr = upstream.headers.get('content-range');
-      if (cr) res.setHeader('Content-Range', cr);
-      const ar = upstream.headers.get('accept-ranges');
-      if (ar) res.setHeader('Accept-Ranges', ar);
-
-      const buf = Buffer.from(await upstream.arrayBuffer());
-      res.send(buf);
     } catch {
       res.status(502).end();
     }

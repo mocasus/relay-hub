@@ -38,7 +38,12 @@ export function createApp(opts?: {
   app.use(
     compression({
       filter: (req, res) =>
-        req.path === '/api/events' || req.path === '/api/events/' ? false : compression.filter(req, res),
+        req.path === '/api/events' ||
+        req.path === '/api/events/' ||
+        req.path === '/api/media-proxy' ||
+        req.path === '/api/media-proxy/'
+          ? false
+          : compression.filter(req, res),
     })
   );
   app.use(

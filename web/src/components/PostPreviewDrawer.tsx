@@ -124,7 +124,7 @@ function MediaGrid({
             poster={vid.thumbnailUrl ? mediaProxyUrl(vid.thumbnailUrl) : undefined}
             controls
             playsInline
-            preload="metadata"
+            preload={vid.thumbnailUrl ? 'none' : 'metadata'}
             className="aspect-video max-h-72 w-full object-contain"
           />
           <div className="flex items-center justify-between border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-1.5 text-[11px] text-[var(--fg-secondary)]">
