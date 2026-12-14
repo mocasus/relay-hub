@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   Activity,
   BellRing,
@@ -87,6 +88,21 @@ const PROXY_PRESETS: Array<{ label: string; value: string; hint: string }> = [
   { label: 'WARP Proxy (:40000)', value: 'socks5://127.0.0.1:40000', hint: 'Cloudflare WARP mode proxy' },
   { label: 'SSH Tunnel (:1080)', value: 'socks5://127.0.0.1:1080', hint: 'Tunnel ssh -N -D 1080 user@vps' },
 ];
+
+type SettingsSectionId = 'x' | 'delivery' | 'appearance' | 'system';
+
+const SETTINGS_SECTIONS: Array<{
+  id: SettingsSectionId;
+  label: string;
+  desc: string;
+}> = [
+  { id: 'x', label: 'Koneksi X', desc: 'Cookie, Proxy & Pemilah Tweet' },
+  { id: 'delivery', label: 'WhatsApp & Kirim', desc: 'Pool WA, Anti-Spam & Watermark' },
+  { id: 'appearance', label: 'Tampilan & Akses', desc: 'Password, Privasi, Tema & Aksen' },
+  { id: 'system', label: 'Sistem & Backup', desc: 'JSON, Diagnostik & CLI' },
+];
+
+const CHOREO_EASE = [0.23, 1, 0.32, 1] as const;
 
 const WaAccountRow = memo(function WaAccountRow({
   acc,
@@ -418,6 +434,8 @@ export function SettingsTab({
   onSaved,
   onNotify,
 }: SettingsTabProps) {
+  const prefersReducedMotion = useReducedMotion();
+  const [[activeSection, sectionDir], setSectionState] = useState<[SettingsSectionId, number]>(['x', 0]);
   const [form, setForm] = useState<AppSettings | null>(null);
   const [newWaLabel, setNewWaLabel] = useState('');
   const [addingWaAcc, setAddingWaAcc] = useState(false);
@@ -480,6 +498,16 @@ export function SettingsTab({
 
   const parsedPaste = useMemo(() => parseXCookieInput(rawCookiePaste), [rawCookiePaste]);
   const hasSavedXCookie = Boolean(form?.xAuthToken.trim() && form?.xCt0.trim());
+  const waConnected = whatsappStatus?.status === 'CONNECTED';
+
+  const selectSection = useCallback((nextId: SettingsSectionId) => {
+    setSectionState(([currId]) => {
+      if (currId === nextId) return [currId, 0];
+      const currIdx = SETTINGS_SECTIONS.findIndex((s) => s.id === currId);
+      const nextIdx = SETTINGS_SECTIONS.findIndex((s) => s.id === nextId);
+      return [nextId, nextIdx >= currIdx ? 1 : -1];
+    });
+  }, []);
 
   async function handleSmartCookieApplyAndTest() {
     if (!parsedPaste.authToken || !parsedPaste.ct0) {
@@ -834,17 +862,107 @@ export function SettingsTab({
     return <TabSkeleton variant="settings" />;
   }
 
+  const sectionVariants = {
+    initial: (dir: number) =>
+      prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: dir * 12 },
+    animate: {
+      opacity: 1,
+      x: 0,
+      transition: { duration: prefersReducedMotion ? 0.12 : 0.18, ease: CHOREO_EASE },
+    },
+    exit: (dir: number) =>
+      prefersReducedMotion
+        ? { opacity: 0, transition: { duration: 0.1 } }
+        : { opacity: 0, x: dir * -12, transition: { duration: 0.12, ease: CHOREO_EASE } },
+  };
+
   return (
-    <div className="space-y-10">
+    <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-semibold tracking-[-0.03em] text-[var(--fg-primary)]">Settings</h1>
         <p className="mt-1 text-sm text-[var(--fg-secondary)]">
-          Cookie & proxy X, driver WhatsApp, kontrol anti-spam & retry, password dashboard, backup JSON, privasi, dan diagnostik.
+          Atur koneksi X &amp; WhatsApp, anti-spam, tampilan, keamanan akses, serta backup sistem dalam panel terpisah.
         </p>
       </div>
 
+      {/* Category Switcher with Gliding Shared-Layout Indicator */}
+      <div
+        role="tablist"
+        aria-label="Kategori pengaturan"
+        className="surface-panel no-scrollbar flex items-center gap-1 overflow-x-auto p-1.5"
+      >
+        {SETTINGS_SECTIONS.map((sec) => {
+          const active = activeSection === sec.id;
+          const dotColor =
+            sec.id === 'x'
+              ? hasSavedXCookie
+                ? 'var(--signal-live)'
+                : 'var(--fg-secondary)'
+              : sec.id === 'delivery'
+                ? waConnected
+                  ? 'var(--signal-live)'
+                  : 'var(--fg-secondary)'
+                : sec.id === 'appearance'
+                  ? authEnabled
+                    ? 'var(--signal-live)'
+                    : null
+                  : null;
+          return (
+            <button
+              key={sec.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => selectSection(sec.id)}
+              className={`relative flex min-h-10 shrink-0 flex-1 items-center justify-center gap-2 rounded-lg px-3.5 py-2 text-xs font-medium transition-colors sm:justify-start ${
+                active
+                  ? 'text-[var(--fg-primary)]'
+                  : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
+              }`}
+            >
+              {active && (
+                <motion.span
+                  layoutId="settings-section-pill"
+                  transition={
+                    prefersReducedMotion
+                      ? { duration: 0 }
+                      : { duration: 0.2, ease: CHOREO_EASE }
+                  }
+                  aria-hidden="true"
+                  className="absolute inset-0 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-xs"
+                />
+              )}
+              <span className="relative z-10 flex min-w-0 items-center gap-2">
+                {dotColor && (
+                  <span
+                    aria-hidden="true"
+                    className="h-1.5 w-1.5 shrink-0 rounded-full"
+                    style={{ backgroundColor: dotColor }}
+                  />
+                )}
+                <span className="truncate">{sec.label}</span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Direction-Aware Choreographed Settings Panel */}
+      <div className="relative">
+        <AnimatePresence mode="popLayout" initial={false} custom={sectionDir}>
+          {activeSection === 'x' && (
+            <motion.div
+              key="settings-sec-x"
+              role="tabpanel"
+              custom={sectionDir}
+              variants={sectionVariants}
+              initial="initial"
+              animate="animate"
+              exit="exit"
+              className="space-y-4"
+            >
       {/* Section 1: 1-Paste X Cookie & Optional Proxy */}
-      <section className="space-y-4 border-t border-[var(--border-hairline)] pt-7">
+      <section className="space-y-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
             <div className="flex items-center gap-2.5">
@@ -1299,15 +1417,23 @@ export function SettingsTab({
           </div>
         )}
 
-        <XDeleteTweetsModal
-          open={xCleanerModalOpen}
-          onClose={() => setXCleanerModalOpen(false)}
-          onNotify={onNotify}
-        />
       </section>
+            </motion.div>
+          )}
 
+          {activeSection === 'delivery' && (
+            <motion.div
+              key="settings-sec-delivery"
+              role="tabpanel"
+              custom={sectionDir}
+              variants={sectionVariants}
+              initial="initial"
+              animate="animate"
+              exit="exit"
+              className="space-y-6"
+            >
       {/* Section 2: WhatsApp, Anti-Spam, Retry & Alert Webhook */}
-      <form onSubmit={handleSave} className="space-y-6 border-t border-[var(--border-hairline)] pt-7">
+      <form onSubmit={handleSave} className="space-y-6">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
             <div className="flex items-center gap-2.5">
@@ -1399,18 +1525,28 @@ export function SettingsTab({
           </div>
 
           <div className="divide-y divide-[var(--border-hairline)] overflow-hidden rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)]">
-            {waAccounts.map((acc, idx) => (
-              <WaAccountRow
-                key={acc.id}
-                acc={acc}
-                isPrimary={idx === 0 || acc.id === 'primary'}
-                busy={busyWaId === acc.id}
-                privacyHidden={privacyHidden}
-                onQr={onOpenQr}
-                onDisconnect={handleDisconnectWaAccount}
-                onDelete={handleDeleteWaAccount}
-              />
-            ))}
+            <AnimatePresence mode="popLayout" initial={false}>
+              {waAccounts.map((acc, idx) => (
+                <motion.div
+                  key={acc.id}
+                  layout={!prefersReducedMotion}
+                  initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.98 }}
+                  transition={{ duration: 0.18, ease: CHOREO_EASE }}
+                >
+                  <WaAccountRow
+                    acc={acc}
+                    isPrimary={idx === 0 || acc.id === 'primary'}
+                    busy={busyWaId === acc.id}
+                    privacyHidden={privacyHidden}
+                    onQr={onOpenQr}
+                    onDisconnect={handleDisconnectWaAccount}
+                    onDelete={handleDeleteWaAccount}
+                  />
+                </motion.div>
+              ))}
+            </AnimatePresence>
           </div>
         </div>
 
@@ -1418,38 +1554,62 @@ export function SettingsTab({
           <div className="sm:col-span-2 lg:col-span-1">
             <p className="mb-1.5 text-xs font-medium text-[var(--fg-secondary)]">Driver WhatsApp</p>
             <div className="segmented-track w-full">
-              <button
-                type="button"
-                data-active={form.waDriver === 'baileys'}
-                onClick={() => setForm({ ...form, waDriver: 'baileys' as WhatsAppDriver })}
-                className="segmented-item flex-1 justify-center !text-xs"
-              >
-                Baileys Lokal
-              </button>
-              <button
-                type="button"
-                data-active={form.waDriver === 'waha'}
-                onClick={() => setForm({ ...form, waDriver: 'waha' as WhatsAppDriver })}
-                className="segmented-item flex-1 justify-center !text-xs"
-              >
-                WAHA HTTP
-              </button>
+              {(['baileys', 'waha'] as const).map((drv) => {
+                const active = form.waDriver === drv;
+                return (
+                  <button
+                    key={drv}
+                    type="button"
+                    onClick={() => setForm({ ...form, waDriver: drv as WhatsAppDriver })}
+                    className={`segmented-item relative flex-1 justify-center !text-xs ${
+                      active ? 'text-[var(--fg-primary)]' : ''
+                    }`}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="settings-wa-driver"
+                        transition={
+                          prefersReducedMotion
+                            ? { duration: 0 }
+                            : { duration: 0.2, ease: CHOREO_EASE }
+                        }
+                        aria-hidden="true"
+                        className="segmented-thumb-motion"
+                      />
+                    )}
+                    <span className="relative z-10">
+                      {drv === 'baileys' ? 'Baileys Lokal' : 'WAHA HTTP'}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
-            {whatsappStatus && form.waDriver !== whatsappStatus.driver && (
-              <div className="mt-2 flex items-center justify-between gap-2 rounded-md border border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)] px-2.5 py-1.5">
-                <span className="text-[11px] text-[var(--signal-warn)]">
-                  Belum disimpan (aktif: {whatsappStatus.driver.toUpperCase()})
-                </span>
-                <button
-                  type="button"
-                  disabled={applyingDriver}
-                  onClick={() => void handleApplyDriverNow()}
-                  className="shrink-0 rounded border border-[var(--signal-warn-border)] bg-[var(--bg-surface)] px-2 py-0.5 font-mono text-[10px] font-medium text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)]"
+            <AnimatePresence initial={false}>
+              {whatsappStatus && form.waDriver !== whatsappStatus.driver && (
+                <motion.div
+                  key="driver-unsaved-banner"
+                  initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, height: 0 }}
+                  animate={prefersReducedMotion ? { opacity: 1 } : { opacity: 1, height: 'auto' }}
+                  exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, height: 0 }}
+                  transition={{ duration: 0.2, ease: CHOREO_EASE }}
+                  className="overflow-hidden"
                 >
-                  {applyingDriver ? 'Menyimpan...' : 'Terapkan'}
-                </button>
-              </div>
-            )}
+                  <div className="mt-2 flex items-center justify-between gap-2 rounded-md border border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)] px-2.5 py-1.5">
+                    <span className="text-[11px] text-[var(--signal-warn)]">
+                      Belum disimpan (aktif: {whatsappStatus.driver.toUpperCase()})
+                    </span>
+                    <button
+                      type="button"
+                      disabled={applyingDriver}
+                      onClick={() => void handleApplyDriverNow()}
+                      className="shrink-0 rounded border border-[var(--signal-warn-border)] bg-[var(--bg-surface)] px-2 py-0.5 font-mono text-[10px] font-medium text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)]"
+                    >
+                      {applyingDriver ? 'Menyimpan...' : 'Terapkan'}
+                    </button>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
 
           <div>
@@ -1560,59 +1720,70 @@ export function SettingsTab({
             />
           </div>
 
-          {form.waDriver === 'waha' && (
-            <>
-              <div>
-                <label htmlFor="set-waha-url" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
-                  WAHA Base URL
-                </label>
-                <input
-                  id="set-waha-url"
-                  type="text"
-                  inputMode="url"
-                  value={form.wahaBaseUrl}
-                  onChange={(e) => setForm({ ...form, wahaBaseUrl: e.target.value })}
-                  placeholder="http://localhost:3000"
-                  className="field-input font-mono text-xs"
-                />
-              </div>
-              <div>
-                <label htmlFor="set-waha-key" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
-                  WAHA API Key
-                </label>
-                <input
-                  id="set-waha-key"
-                  type="password"
-                  value={form.wahaApiKey}
-                  onChange={(e) => setForm({ ...form, wahaApiKey: e.target.value })}
-                  className="field-input font-mono text-xs"
-                />
-              </div>
-              <div className="flex items-end gap-2">
-                <div className="flex-1">
-                  <label htmlFor="set-waha-session" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
-                    WAHA Session
-                  </label>
-                  <input
-                    id="set-waha-session"
-                    type="text"
-                    value={form.wahaSession}
-                    onChange={(e) => setForm({ ...form, wahaSession: e.target.value })}
-                    className="field-input font-mono text-xs"
-                  />
+          <AnimatePresence initial={false}>
+            {form.waDriver === 'waha' && (
+              <motion.div
+                key="waha-config-fields"
+                initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, height: 0 }}
+                animate={prefersReducedMotion ? { opacity: 1 } : { opacity: 1, height: 'auto' }}
+                exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, height: 0 }}
+                transition={{ duration: 0.2, ease: CHOREO_EASE }}
+                className="overflow-hidden sm:col-span-2 lg:col-span-3"
+              >
+                <div className="grid gap-4 border-t border-[var(--border-hairline)] pt-4 sm:grid-cols-2 lg:grid-cols-3">
+                  <div>
+                    <label htmlFor="set-waha-url" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
+                      WAHA Base URL
+                    </label>
+                    <input
+                      id="set-waha-url"
+                      type="text"
+                      inputMode="url"
+                      value={form.wahaBaseUrl}
+                      onChange={(e) => setForm({ ...form, wahaBaseUrl: e.target.value })}
+                      placeholder="http://localhost:3000"
+                      className="field-input font-mono text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="set-waha-key" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
+                      WAHA API Key
+                    </label>
+                    <input
+                      id="set-waha-key"
+                      type="password"
+                      value={form.wahaApiKey}
+                      onChange={(e) => setForm({ ...form, wahaApiKey: e.target.value })}
+                      className="field-input font-mono text-xs"
+                    />
+                  </div>
+                  <div className="flex items-end gap-2">
+                    <div className="flex-1">
+                      <label htmlFor="set-waha-session" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
+                        WAHA Session
+                      </label>
+                      <input
+                        id="set-waha-session"
+                        type="text"
+                        value={form.wahaSession}
+                        onChange={(e) => setForm({ ...form, wahaSession: e.target.value })}
+                        className="field-input font-mono text-xs"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      disabled={testingWaha}
+                      onClick={() => void handleTestWaha()}
+                      className="btn-secondary shrink-0 !text-xs"
+                    >
+                      <PlugZap className="h-3.5 w-3.5" />
+                      {testingWaha ? 'Cek...' : 'Tes'}
+                    </button>
+                  </div>
                 </div>
-                <button
-                  type="button"
-                  disabled={testingWaha}
-                  onClick={() => void handleTestWaha()}
-                  className="btn-secondary shrink-0 !text-xs"
-                >
-                  <PlugZap className="h-3.5 w-3.5" />
-                  {testingWaha ? 'Cek...' : 'Tes'}
-                </button>
-              </div>
-            </>
-          )}
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
 
         {/* Auto Watermark Foto Studio */}
@@ -1664,9 +1835,22 @@ export function SettingsTab({
           </button>
         </div>
       </form>
+            </motion.div>
+          )}
 
+          {activeSection === 'appearance' && (
+            <motion.div
+              key="settings-sec-appearance"
+              role="tabpanel"
+              custom={sectionDir}
+              variants={sectionVariants}
+              initial="initial"
+              animate="animate"
+              exit="exit"
+              className="space-y-4"
+            >
       {/* Section 3: Tampilan, Privasi & Keamanan Akses */}
-      <section className="space-y-4 border-t border-[var(--border-hairline)] pt-7">
+      <section className="space-y-4">
         <div>
           <h2 className="text-base font-semibold text-[var(--fg-primary)]">Tampilan, Privasi & Keamanan</h2>
           <p className="mt-1 text-xs text-[var(--fg-secondary)]">
@@ -1954,28 +2138,42 @@ export function SettingsTab({
                 </div>
               </div>
               <div className="segmented-track shrink-0 self-start sm:self-auto">
-                <button
-                  type="button"
-                  data-active={theme === 'dark'}
-                  onClick={() => {
-                    if (theme !== 'dark') onToggleTheme();
-                  }}
-                  className="segmented-item !min-h-7 !px-3 !text-xs"
-                >
-                  <Moon className="h-3.5 w-3.5" />
-                  Gelap
-                </button>
-                <button
-                  type="button"
-                  data-active={theme === 'light'}
-                  onClick={() => {
-                    if (theme !== 'light') onToggleTheme();
-                  }}
-                  className="segmented-item !min-h-7 !px-3 !text-xs"
-                >
-                  <Sun className="h-3.5 w-3.5" />
-                  Terang
-                </button>
+                {(['dark', 'light'] as const).map((mode) => {
+                  const active = theme === mode;
+                  return (
+                    <button
+                      key={mode}
+                      type="button"
+                      onClick={() => {
+                        if (theme !== mode) onToggleTheme();
+                      }}
+                      className={`segmented-item relative !min-h-7 !px-3 !text-xs ${
+                        active ? 'text-[var(--fg-primary)]' : ''
+                      }`}
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId="settings-theme-pill"
+                          transition={
+                            prefersReducedMotion
+                              ? { duration: 0 }
+                              : { duration: 0.2, ease: CHOREO_EASE }
+                          }
+                          aria-hidden="true"
+                          className="segmented-thumb-motion"
+                        />
+                      )}
+                      <span className="relative z-10 inline-flex items-center gap-1.5">
+                        {mode === 'dark' ? (
+                          <Moon className="h-3.5 w-3.5" />
+                        ) : (
+                          <Sun className="h-3.5 w-3.5" />
+                        )}
+                        {mode === 'dark' ? 'Gelap' : 'Terang'}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
@@ -1992,22 +2190,35 @@ export function SettingsTab({
                 </div>
               </div>
               <div className="segmented-track shrink-0 self-start sm:self-auto">
-                <button
-                  type="button"
-                  data-active={density === 'comfortable'}
-                  onClick={() => onChangeDensity('comfortable')}
-                  className="segmented-item !min-h-7 !px-3 !text-xs"
-                >
-                  Nyaman
-                </button>
-                <button
-                  type="button"
-                  data-active={density === 'compact'}
-                  onClick={() => onChangeDensity('compact')}
-                  className="segmented-item !min-h-7 !px-3 !text-xs"
-                >
-                  Kompak
-                </button>
+                {(['comfortable', 'compact'] as const).map((dMode) => {
+                  const active = density === dMode;
+                  return (
+                    <button
+                      key={dMode}
+                      type="button"
+                      onClick={() => onChangeDensity(dMode)}
+                      className={`segmented-item relative !min-h-7 !px-3 !text-xs ${
+                        active ? 'text-[var(--fg-primary)]' : ''
+                      }`}
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId="settings-density-pill"
+                          transition={
+                            prefersReducedMotion
+                              ? { duration: 0 }
+                              : { duration: 0.2, ease: CHOREO_EASE }
+                          }
+                          aria-hidden="true"
+                          className="segmented-thumb-motion"
+                        />
+                      )}
+                      <span className="relative z-10">
+                        {dMode === 'comfortable' ? 'Nyaman' : 'Kompak'}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
@@ -2019,7 +2230,7 @@ export function SettingsTab({
                 <div className="min-w-0">
                   <p className="text-sm font-medium text-[var(--fg-primary)]">Warna Aksen Dashboard</p>
                   <p className="mt-0.5 text-xs text-[var(--fg-secondary)]">
-                    Sesuaikan warna indikator aktif, tombol switch, dan batang analitik (tetap kontras tinggi di mode gelap & terang).
+                    Sesuaikan warna indikator aktif, tombol switch, dan batang analitik (tetap kontras tinggi di mode gelap &amp; terang).
                   </p>
                 </div>
               </div>
@@ -2033,20 +2244,32 @@ export function SettingsTab({
                       type="button"
                       onClick={() => onChangeAccent(opt.id)}
                       aria-pressed={selected}
-                      className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2.5 text-xs font-medium transition-colors ${
+                      className={`relative flex items-center justify-between gap-2 rounded-lg border px-3 py-2.5 text-xs font-medium transition-colors ${
                         selected
-                          ? 'border-[var(--fg-primary)] bg-[var(--bg-active)] text-[var(--fg-primary)]'
+                          ? 'border-transparent text-[var(--fg-primary)]'
                           : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--fg-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]'
                       }`}
                     >
-                      <span className="inline-flex items-center gap-2">
+                      {selected && (
+                        <motion.span
+                          layoutId="settings-accent-pill"
+                          transition={
+                            prefersReducedMotion
+                              ? { duration: 0 }
+                              : { duration: 0.2, ease: CHOREO_EASE }
+                          }
+                          aria-hidden="true"
+                          className="absolute inset-0 rounded-lg border border-[var(--fg-primary)] bg-[var(--bg-active)]"
+                        />
+                      )}
+                      <span className="relative z-10 inline-flex items-center gap-2">
                         <span
                           className="h-3 w-3 shrink-0 rounded-full ring-1 ring-white/20"
                           style={{ backgroundColor: opt.swatch }}
                         />
                         {opt.label}
                       </span>
-                      {selected && <Check className="h-3.5 w-3.5 shrink-0 text-[var(--fg-primary)]" />}
+                      {selected && <Check className="relative z-10 h-3.5 w-3.5 shrink-0 text-[var(--fg-primary)]" />}
                     </button>
                   );
                 })}
@@ -2055,9 +2278,22 @@ export function SettingsTab({
           </div>
         </div>
       </section>
+            </motion.div>
+          )}
 
+          {activeSection === 'system' && (
+            <motion.div
+              key="settings-sec-system"
+              role="tabpanel"
+              custom={sectionDir}
+              variants={sectionVariants}
+              initial="initial"
+              animate="animate"
+              exit="exit"
+              className="space-y-8"
+            >
       {/* Section 4: Backup & Restore JSON */}
-      <section className="space-y-4 border-t border-[var(--border-hairline)] pt-7">
+      <section className="space-y-4">
         <div>
           <h2 className="text-base font-medium text-[var(--fg-primary)]">Backup & Restore Konfigurasi</h2>
           <p className="mt-1 text-xs text-[var(--fg-secondary)]">
@@ -2125,6 +2361,17 @@ export function SettingsTab({
         </div>
         <TrakteerSupportRow onNotify={(msg) => onNotify(msg)} />
       </section>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+
+      {/* Mounted outside tab AnimatePresence so modal state is never interrupted */}
+      <XDeleteTweetsModal
+        open={xCleanerModalOpen}
+        onClose={() => setXCleanerModalOpen(false)}
+        onNotify={onNotify}
+      />
     </div>
   );
 }

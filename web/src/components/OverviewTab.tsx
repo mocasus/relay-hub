@@ -408,7 +408,7 @@ export function OverviewTab({
       <SpotlightCard
         asSection
         aria-label="Metrik pengiriman"
-        className="stagger-1 grid grid-cols-2 divide-[var(--border-hairline)] overflow-hidden sm:grid-cols-4 sm:divide-x"
+        className="grid grid-cols-2 divide-[var(--border-hairline)] overflow-hidden sm:grid-cols-4 sm:divide-x"
       >
         <button
           type="button"
@@ -496,7 +496,7 @@ export function OverviewTab({
       </SpotlightCard>
 
       {/* One-Click Settings / Persiapan Cepat */}
-      <section aria-label="Persiapan cepat satu klik" className="stagger-2">
+      <section aria-label="Persiapan cepat satu klik">
         <div className="surface-panel overflow-hidden">
           <div className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0 flex-1">
@@ -534,8 +534,9 @@ export function OverviewTab({
                   style={{
                     transform: `scaleX(${completedSteps / 3})`,
                     backgroundColor: allReady ? 'var(--signal-live)' : 'var(--fg-primary)',
+                    transitionTimingFunction: 'var(--ease-out)',
                   }}
-                  className="h-1.5 origin-left transition-transform duration-300"
+                  className="h-1.5 origin-left transition-transform duration-[220ms]"
                 />
               </div>
               <button
@@ -546,7 +547,8 @@ export function OverviewTab({
               >
                 <span>{showSetupBody ? 'Ringkas' : 'Buka Checklist'}</span>
                 <ChevronDown
-                  className={`h-3.5 w-3.5 transition-transform duration-200 ${showSetupBody ? 'rotate-180' : ''}`}
+                  style={{ transitionTimingFunction: 'var(--ease-out)' }}
+                  className={`h-3.5 w-3.5 transition-transform duration-[220ms] ${showSetupBody ? 'rotate-180' : ''}`}
                 />
               </button>
             </div>
@@ -673,11 +675,11 @@ export function OverviewTab({
       </section>
 
       {/* Unified Pipeline Strip with Live Flow Signal */}
-      <section className="stagger-3">
+      <section>
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
             <h2 className="text-sm font-medium text-[var(--fg-primary)]">Alur Relay</h2>
-            <span className="font-mono text-[11px] text-[var(--fg-secondary)]">
+            <span className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-0.5 font-mono text-[10px] text-[var(--fg-secondary)]">
               {relayMode === 'autopilot'
                 ? 'Live Autopilot'
                 : relayMode === 'review'
@@ -706,8 +708,11 @@ export function OverviewTab({
           <div className="grid divide-y divide-[var(--border-hairline)] sm:grid-cols-3 sm:divide-x sm:divide-y-0">
             <div className="flex flex-col p-4">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-[var(--fg-secondary)]">
-                  Sources ({sources.length})
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--fg-secondary)]">
+                  <span>Sources</span>
+                  <span className="rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-[var(--fg-primary)]">
+                    {sources.length}
+                  </span>
                 </span>
                 <button
                   type="button"
@@ -725,13 +730,16 @@ export function OverviewTab({
               ) : (
                 <ul className="mt-3 divide-y divide-[var(--border-hairline)]">
                   {sources.slice(0, 4).map((s) => (
-                    <li key={s.id} className="flex items-center justify-between gap-2 py-2 text-xs">
+                    <li
+                      key={s.id}
+                      className="-mx-2 flex items-center justify-between gap-2 rounded-md px-2 py-2 text-xs transition-colors hover:bg-[var(--bg-hover)]"
+                    >
                       <span className="flex min-w-0 items-center gap-2">
                         <PlatformIcon
-                        platform={s.type}
-                        size={13}
-                        branded={s.type !== 'x'}
-                      />
+                          platform={s.type}
+                          size={13}
+                          branded={s.type !== 'x'}
+                        />
                         <span className="truncate font-medium text-[var(--fg-primary)]">{s.name}</span>
                       </span>
                       <span
@@ -751,8 +759,11 @@ export function OverviewTab({
 
             <div className="flex flex-col p-4">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-[var(--fg-secondary)]">
-                  Routes ({routes.length})
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--fg-secondary)]">
+                  <span>Routes</span>
+                  <span className="rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-[var(--fg-primary)]">
+                    {routes.length}
+                  </span>
                 </span>
                 <button
                   type="button"
@@ -768,7 +779,10 @@ export function OverviewTab({
               ) : (
                 <ul className="mt-3 divide-y divide-[var(--border-hairline)]">
                   {routes.slice(0, 4).map((r) => (
-                    <li key={r.id} className="flex items-center justify-between gap-2 py-2 font-mono text-[11px] text-[var(--fg-primary)]">
+                    <li
+                      key={r.id}
+                      className="-mx-2 flex items-center justify-between gap-2 rounded-md px-2 py-2 font-mono text-[11px] text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)]"
+                    >
                       <span className="truncate">
                         {sourceMap.get(r.sourceId)?.name ?? 'Source'} →{' '}
                         {destMap.get(r.destinationId)?.name ?? 'Dest'}
@@ -786,8 +800,11 @@ export function OverviewTab({
 
             <div className="flex flex-col p-4">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-[var(--fg-secondary)]">
-                  Destinations ({destinations.length})
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--fg-secondary)]">
+                  <span>Destinations</span>
+                  <span className="rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-[var(--fg-primary)]">
+                    {destinations.length}
+                  </span>
                 </span>
                 <button
                   type="button"
@@ -803,7 +820,10 @@ export function OverviewTab({
               ) : (
                 <ul className="mt-3 divide-y divide-[var(--border-hairline)]">
                   {destinations.slice(0, 4).map((d) => (
-                    <li key={d.id} className="flex items-center justify-between gap-2 py-2 text-xs">
+                    <li
+                      key={d.id}
+                      className="-mx-2 flex items-center justify-between gap-2 rounded-md px-2 py-2 text-xs transition-colors hover:bg-[var(--bg-hover)]"
+                    >
                       <span className="flex min-w-0 items-center gap-2">
                         <PlatformIcon platform={d.type} size={13} branded />
                         <span className="truncate font-medium text-[var(--fg-primary)]">{d.name}</span>
@@ -829,7 +849,7 @@ export function OverviewTab({
       </section>
 
       {/* Connections 2-row List with Telegram-Style Privacy Blur */}
-      <section className="stagger-4">
+      <section>
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-medium text-[var(--fg-primary)]">Koneksi</h2>
           <button
@@ -885,24 +905,34 @@ export function OverviewTab({
 
             <div className="flex flex-wrap items-center gap-2">
               <div className="segmented-track" role="group" aria-label="Pilih driver WhatsApp">
-                <button
-                  type="button"
-                  disabled={busyAction}
-                  data-active={wa.driver === 'baileys'}
-                  onClick={() => void handleSwitchDriver('baileys')}
-                  className="segmented-item !min-h-7 !px-2.5 !text-xs"
-                >
-                  Baileys
-                </button>
-                <button
-                  type="button"
-                  disabled={busyAction}
-                  data-active={wa.driver === 'waha'}
-                  onClick={() => void handleSwitchDriver('waha')}
-                  className="segmented-item !min-h-7 !px-2.5 !text-xs"
-                >
-                  WAHA
-                </button>
+                {(['baileys', 'waha'] as const).map((drv) => {
+                  const active = wa.driver === drv;
+                  return (
+                    <button
+                      key={drv}
+                      type="button"
+                      disabled={busyAction}
+                      onClick={() => void handleSwitchDriver(drv)}
+                      className={`segmented-item relative !min-h-7 !px-2.5 !text-xs ${
+                        active ? 'text-[var(--fg-primary)]' : ''
+                      }`}
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId="overview-wa-driver"
+                          transition={
+                            prefersReducedMotion
+                              ? { duration: 0 }
+                              : { duration: 0.2, ease: [0.23, 1, 0.32, 1] }
+                          }
+                          aria-hidden="true"
+                          className="segmented-thumb-motion"
+                        />
+                      )}
+                      <span className="relative z-10">{drv === 'baileys' ? 'Baileys' : 'WAHA'}</span>
+                    </button>
+                  );
+                })}
               </div>
 
               {!isConnected ? (
@@ -1172,17 +1202,33 @@ export function OverviewTab({
           <div>
             <p className="mb-2 text-xs font-medium text-[var(--fg-secondary)]">Preset Format Caption</p>
             <div className="segmented-track w-full">
-              {QUICK_TEMPLATES.map((tpl) => (
-                <button
-                  key={tpl.id}
-                  type="button"
-                  data-active={quickTemplate === tpl.value}
-                  onClick={() => setQuickTemplate(tpl.value)}
-                  className="segmented-item flex-1 justify-center !text-xs"
-                >
-                  {tpl.label}
-                </button>
-              ))}
+              {QUICK_TEMPLATES.map((tpl) => {
+                const active = quickTemplate === tpl.value;
+                return (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    onClick={() => setQuickTemplate(tpl.value)}
+                    className={`segmented-item relative flex-1 justify-center !text-xs ${
+                      active ? 'text-[var(--fg-primary)]' : ''
+                    }`}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="quick-tpl-pill"
+                        transition={
+                          prefersReducedMotion
+                            ? { duration: 0 }
+                            : { duration: 0.2, ease: [0.23, 1, 0.32, 1] }
+                        }
+                        aria-hidden="true"
+                        className="segmented-thumb-motion"
+                      />
+                    )}
+                    <span className="relative z-10">{tpl.label}</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 

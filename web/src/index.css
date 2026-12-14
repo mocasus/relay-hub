@@ -539,6 +539,23 @@ html.light .segmented-track {
     0 1px 2px rgba(0, 0, 0, 0.18);
 }
 
+.segmented-thumb-motion {
+  position: absolute;
+  inset: 0;
+  border-radius: 0.375rem;
+  background-color: var(--bg-thumb);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.09),
+    0 1px 2px rgba(0, 0, 0, 0.22);
+  pointer-events: none;
+}
+
+html.light .segmented-thumb-motion {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 1px 2px rgba(9, 9, 11, 0.1);
+}
+
 /* Vertical Sliding Mode Controller in Sidebar */
 .mode-stack {
   position: relative;
@@ -995,7 +1012,7 @@ html.light .vault-canvas {
 @keyframes view-enter {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translateY(4px);
   }
   to {
     opacity: 1;
@@ -1171,7 +1188,7 @@ html.light .vault-canvas {
 }
 
 .animate-view {
-  animation: view-enter 200ms var(--ease-out) backwards;
+  animation: view-enter 160ms var(--ease-out) backwards;
 }
 
 .animate-backdrop {
