@@ -9,14 +9,15 @@
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
-  --bg-canvas: #09090B;
-  --bg-surface: #0F0F12;
-  --bg-elevated: #18181B;
-  --bg-active: rgba(255, 255, 255, 0.08);
-  --bg-hover: rgba(255, 255, 255, 0.04);
-  --bg-thumb: #27272A;
-  --border-hairline: rgba(255, 255, 255, 0.08);
-  --border-strong: rgba(255, 255, 255, 0.16);
+  --bg-canvas: #08080A;
+  --bg-rail: #0C0C0F;
+  --bg-surface: #111115;
+  --bg-elevated: #1A1A20;
+  --bg-active: rgba(255, 255, 255, 0.085);
+  --bg-hover: rgba(255, 255, 255, 0.045);
+  --bg-thumb: #27272D;
+  --border-hairline: rgba(255, 255, 255, 0.09);
+  --border-strong: rgba(255, 255, 255, 0.17);
   --fg-primary: #FAFAFA;
   --fg-secondary: #A1A1AA;
   --btn-primary-bg: linear-gradient(180deg, #FFFFFF 0%, #E8E8EC 100%);
@@ -36,9 +37,10 @@
 }
 
 html.light {
-  --bg-canvas: #F6F6F9;
+  --bg-canvas: #F5F6F8;
+  --bg-rail: #EFEFF3;
   --bg-surface: #FFFFFF;
-  --bg-elevated: #ECECF1;
+  --bg-elevated: #EAEBF0;
   --bg-active: rgba(9, 9, 11, 0.085);
   --bg-hover: rgba(9, 9, 11, 0.045);
   --bg-thumb: #FFFFFF;
@@ -439,15 +441,51 @@ html.light .dropdown-menu {
   color: var(--fg-primary);
 }
 
+.main-stage {
+  background-image:
+    radial-gradient(ellipse 75% 32% at 50% -8%, rgba(255, 255, 255, 0.05), transparent 72%);
+  background-repeat: no-repeat;
+}
+
+html.light .main-stage {
+  background-image:
+    radial-gradient(ellipse 80% 34% at 50% -10%, rgba(9, 9, 11, 0.03), transparent 72%);
+}
+
 .surface-panel {
   background-color: var(--bg-surface);
   border: 1px solid var(--border-hairline);
-  border-radius: 0.625rem;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.035);
+  border-radius: 0.75rem;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.055),
+    0 1px 2px rgba(0, 0, 0, 0.34),
+    0 10px 26px -16px rgba(0, 0, 0, 0.55);
 }
 
 html.light .surface-panel {
-  box-shadow: 0 1px 2px rgba(9, 9, 11, 0.05);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 1px 2px rgba(9, 9, 11, 0.06),
+    0 8px 20px -14px rgba(9, 9, 11, 0.08);
+}
+
+.kpi-cell::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--signal-live), transparent);
+  opacity: 0;
+  transition: opacity 180ms var(--ease-out);
+  pointer-events: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .kpi-cell:hover::before {
+    opacity: 0.75;
+  }
 }
 
 .hairline-divider > :not(:first-child) {
@@ -830,8 +868,10 @@ html.light .vault-canvas {
   right: 0;
   top: 0;
   height: 36px;
-  border-radius: 0.375rem;
+  border-radius: 0.4375rem;
   background-color: var(--bg-active);
+  border: 1px solid var(--border-hairline);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
   pointer-events: none;
   transition: transform 240ms var(--ease-out);
 }
@@ -839,12 +879,12 @@ html.light .vault-canvas {
 .nav-rail-indicator::before {
   content: '';
   position: absolute;
-  left: 0;
-  top: 8px;
-  bottom: 8px;
-  width: 2px;
+  left: -1px;
+  top: 7px;
+  bottom: 7px;
+  width: 2.5px;
   border-radius: 0 9999px 9999px 0;
-  background-color: var(--fg-primary);
+  background-color: var(--signal-live);
 }
 
 /* Sonner-style Toast Progress Drain */

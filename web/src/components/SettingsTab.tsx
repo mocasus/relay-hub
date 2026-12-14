@@ -1267,32 +1267,33 @@ export function SettingsTab({
         </details>
 
         {hasSavedXCookie && (
-          <div className="surface-panel border-l-2 border-l-[var(--signal-err)] p-4">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex min-w-0 items-start gap-2.5">
-                <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[var(--signal-err)]" />
+          <div className="surface-panel overflow-hidden border-l-2 border-l-[var(--signal-err)]">
+            <div className="flex flex-col gap-3.5 p-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex min-w-0 items-start gap-3">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--signal-err)]">
+                  <ShieldAlert className="h-4 w-4" />
+                </span>
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs font-semibold text-[var(--fg-primary)]">
-                      Zona Bahaya · Bersihkan Postingan Akun X
+                    <span className="text-sm font-medium text-[var(--fg-primary)]">
+                      Bersihkan Postingan Akun X
                     </span>
-                    <span className="rounded border border-[var(--signal-err-border)] bg-[var(--signal-err-bg)] px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-wider text-[var(--signal-err)]">
-                      Permanen
+                    <span className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--fg-secondary)]">
+                      Pin terlindungi
                     </span>
                   </div>
-                  <p className="mt-0.5 text-[11px] text-[var(--fg-secondary)]">
-                    Milah & hapus massal postingan X — lindungi tweet di-pin, Replies, Repost, tweet
-                    populer (likes tinggi), kata kunci, atau pilih manual per postingan.
+                  <p className="mt-1 text-xs leading-relaxed text-[var(--fg-secondary)]">
+                    Buka ruang kurasi dua kolom untuk memilah tweet asli, melindungi Replies/Repost, memfilter umur &amp; likes, atau memilih satu per satu sebelum dihapus permanen.
                   </p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setXCleanerModalOpen(true)}
-                className="btn-danger !min-h-8 shrink-0 !px-3 !text-xs"
+                className="btn-danger !min-h-9 shrink-0 !px-3.5 !text-xs"
               >
                 <Trash2 className="h-3.5 w-3.5" />
-                Milah & Hapus Tweet X
+                Buka Pemilah Tweet X
               </button>
             </div>
           </div>

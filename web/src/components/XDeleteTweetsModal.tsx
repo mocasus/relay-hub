@@ -16,7 +16,6 @@ import {
   CheckCircle2,
   ChevronDown,
   ExternalLink,
-  Filter,
   Heart,
   Image as ImageIcon,
   Loader2,
@@ -55,7 +54,7 @@ type CleanupSelectionMode = 'filter-bulk' | 'manual-pick';
 const PRESETS: Array<{
   id: Exclude<PresetId, 'custom'>;
   label: string;
-  desc: string;
+  hint: string;
   includeTweets: boolean;
   includeReplies: boolean;
   includeRetweets: boolean;
@@ -63,23 +62,23 @@ const PRESETS: Array<{
   {
     id: 'tweets-only',
     label: 'Hanya Tweet Asli',
-    desc: 'Reply & Repost AMAN',
+    hint: 'Reply & repost aman',
     includeTweets: true,
     includeReplies: false,
     includeRetweets: false,
   },
   {
     id: 'tweets-reposts',
-    label: 'Tweet + Repost',
-    desc: 'Reply tetap AMAN',
+    label: 'Tweet & Repost',
+    hint: 'Reply tetap aman',
     includeTweets: true,
     includeReplies: false,
     includeRetweets: true,
   },
   {
     id: 'all-except-pin',
-    label: 'Semua (Kecuali Pin)',
-    desc: 'Tweet, Reply & Repost',
+    label: 'Semua kecuali pin',
+    hint: 'Tweet, reply & repost',
     includeTweets: true,
     includeReplies: true,
     includeRetweets: true,
@@ -88,23 +87,23 @@ const PRESETS: Array<{
 
 const AGE_OPTIONS = [
   { value: 0, label: 'Semua umur' },
-  { value: 7, label: '> 7 hari' },
-  { value: 30, label: '> 30 hari' },
-  { value: 90, label: '> 90 hari' },
-  { value: 365, label: '> 1 tahun' },
+  { value: 7, label: 'Lebih dari 7 hari' },
+  { value: 30, label: 'Lebih dari 30 hari' },
+  { value: 90, label: 'Lebih dari 90 hari' },
+  { value: 365, label: 'Lebih dari 1 tahun' },
 ];
 
 const LIKES_OPTIONS = [
-  { value: 0, label: 'Nonaktif' },
-  { value: 10, label: '≥ 10 likes' },
-  { value: 50, label: '≥ 50 likes' },
-  { value: 100, label: '≥ 100 likes' },
-  { value: 500, label: '≥ 500 likes' },
+  { value: 0, label: 'Tidak dibatasi' },
+  { value: 10, label: 'Minimal 10 likes' },
+  { value: 50, label: 'Minimal 50 likes' },
+  { value: 100, label: 'Minimal 100 likes' },
+  { value: 500, label: 'Minimal 500 likes' },
 ];
 
 const EASE_OUT: [number, number, number, number] = [0.23, 1, 0.32, 1];
-const MODAL_ENTER = { duration: 0.2, ease: EASE_OUT };
-const MODAL_EXIT = { duration: 0.15, ease: EASE_OUT };
+const MODAL_ENTER = { duration: 0.22, ease: EASE_OUT };
+const MODAL_EXIT = { duration: 0.16, ease: EASE_OUT };
 const BACKDROP_TRANSITION = { duration: 0.18, ease: EASE_OUT };
 
 function parseCsvKeywords(raw: string): string[] {
@@ -112,6 +111,17 @@ function parseCsvKeywords(raw: string): string[] {
     .split(/[,;\n]+/)
     .map((s) => s.trim())
     .filter(Boolean);
+}
+
+function formatShortDate(iso?: string): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return new Intl.DateTimeFormat('id-ID', {
+    day: 'numeric',
+    month: 'short',
+    year: d.getFullYear() === new Date().getFullYear() ? undefined : '2-digit',
+  }).format(d);
 }
 
 function evaluateClientItem(
@@ -131,7 +141,7 @@ function evaluateClientItem(
   }
 ): { willDelete: boolean; skipReason: string | null } {
   if (item.isPinned) {
-    return { willDelete: false, skipReason: 'Di-pin (dilindungi)' };
+    return { willDelete: false, skipReason: 'Di-pin' };
   }
   if (opts.selectionMode === 'manual-pick') {
     return opts.manualPickIds.has(item.id)
@@ -142,37 +152,37 @@ function evaluateClientItem(
     return { willDelete: false, skipReason: 'Dipilih aman' };
   }
   if (item.kind === 'tweet' && !opts.includeTweets) {
-    return { willDelete: false, skipReason: 'Tweet asli dilindungi' };
+    return { willDelete: false, skipReason: 'Tweet asli aman' };
   }
   if (item.kind === 'reply' && !opts.includeReplies) {
-    return { willDelete: false, skipReason: 'Reply dilindungi' };
+    return { willDelete: false, skipReason: 'Reply aman' };
   }
   if (item.kind === 'retweet' && !opts.includeRetweets) {
-    return { willDelete: false, skipReason: 'Repost dilindungi' };
+    return { willDelete: false, skipReason: 'Repost aman' };
   }
   if (opts.olderThanDays > 0 && item.createdAt) {
     const ms = new Date(item.createdAt).getTime();
     if (!Number.isNaN(ms) && ms > Date.now() - opts.olderThanDays * 24 * 60 * 60 * 1000) {
-      return { willDelete: false, skipReason: `Lebih baru dari ${opts.olderThanDays} hari` };
+      return { willDelete: false, skipReason: `Umur < ${opts.olderThanDays}h` };
     }
   }
   if (opts.minLikesProtect > 0 && item.likeCount >= opts.minLikesProtect) {
     return { willDelete: false, skipReason: `Likes ≥ ${opts.minLikesProtect}` };
   }
   if (opts.mediaFilter === 'with-media' && !item.hasMedia) {
-    return { willDelete: false, skipReason: 'Hanya teks (dilindungi)' };
+    return { willDelete: false, skipReason: 'Teks saja' };
   }
   if (opts.mediaFilter === 'text-only' && item.hasMedia) {
-    return { willDelete: false, skipReason: 'Ada media (dilindungi)' };
+    return { willDelete: false, skipReason: 'Ada media' };
   }
   const textLower = item.text.toLowerCase();
   if (opts.excludeKeywords.length > 0) {
     const matched = opts.excludeKeywords.find((kw) => textLower.includes(kw.toLowerCase()));
-    if (matched) return { willDelete: false, skipReason: `Kata dilindungi: "${matched}"` };
+    if (matched) return { willDelete: false, skipReason: `Kata "${matched}"` };
   }
   if (opts.includeKeywords.length > 0) {
     const matched = opts.includeKeywords.some((kw) => textLower.includes(kw.toLowerCase()));
-    if (!matched) return { willDelete: false, skipReason: 'Tidak cocok filter kata' };
+    if (!matched) return { willDelete: false, skipReason: 'Tidak cocok kata' };
   }
   return { willDelete: true, skipReason: null };
 }
@@ -182,11 +192,10 @@ function XDeleteTweetsModalInner({ open, onClose, onNotify }: XDeleteTweetsModal
   const disclosureTransition = useTempoTransition(motionTransition.disclosure);
   const selectionSpring = useTempoTransition(spring.selection);
   const pressSpring = useTempoTransition(spring.press);
-  const reflowSpring = useTempoTransition(spring.reflow);
   const swapTransition = useTempoTransition(motionTransition.swap);
   const progressSpring = useTempoTransition(spring.progress);
 
-  // Category toggles — safest default: ONLY original tweets (Replies & Reposts protected)
+  // Safest default: ONLY original tweets (Replies & Reposts stay protected)
   const [includeTweets, setIncludeTweets] = useState(true);
   const [includeReplies, setIncludeReplies] = useState(false);
   const [includeRetweets, setIncludeRetweets] = useState(false);
@@ -280,7 +289,12 @@ function XDeleteTweetsModalInner({ open, onClose, onNotify }: XDeleteTweetsModal
       }
       return;
     }
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     void loadPreviewAndStatus();
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
   }, [open, loadPreviewAndStatus]);
 
   useEffect(() => {
@@ -533,29 +547,29 @@ function XDeleteTweetsModalInner({ open, onClose, onNotify }: XDeleteTweetsModal
 
   const hiddenDialog = {
     opacity: 0,
-    transform: reduce ? 'scale(1) translateY(0px)' : 'scale(0.96) translateY(6px)',
+    transform: reduce ? 'scale(1) translateY(0px)' : 'scale(0.96) translateY(8px)',
   };
 
   return createPortal(
     <AnimatePresence>
       {open && (
         <motion.div
-          key="x-danger-overlay"
+          key="x-cleaner-overlay"
           initial={{ backgroundColor: 'rgb(0 0 0 / 0)', backdropFilter: 'blur(0px)' }}
-          animate={{ backgroundColor: 'rgb(0 0 0 / 0.72)', backdropFilter: 'blur(4px)' }}
+          animate={{ backgroundColor: 'rgb(0 0 0 / 0.72)', backdropFilter: 'blur(6px)' }}
           exit={{ backgroundColor: 'rgb(0 0 0 / 0)', backdropFilter: 'blur(0px)' }}
           transition={BACKDROP_TRANSITION}
-          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-5"
           role="alertdialog"
           aria-modal="true"
-          aria-labelledby="x-danger-delete-title"
-          aria-describedby="x-danger-delete-desc"
+          aria-labelledby="x-cleaner-modal-title"
+          aria-describedby="x-cleaner-modal-desc"
           onClick={() => {
             if (!isRunning) onClose();
           }}
         >
           <motion.div
-            key="x-danger-dialog"
+            key="x-cleaner-dialog"
             initial={hiddenDialog}
             animate={{
               opacity: 1,
@@ -563,162 +577,154 @@ function XDeleteTweetsModalInner({ open, onClose, onNotify }: XDeleteTweetsModal
               transition: MODAL_ENTER,
             }}
             exit={{ ...hiddenDialog, transition: MODAL_EXIT }}
-            className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[var(--border-strong)] border-t-2 border-t-[var(--signal-err)] bg-[var(--bg-surface)] text-[var(--fg-primary)] shadow-2xl"
+            className="flex h-[min(88vh,760px)] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--fg-primary)] shadow-[0_28px_80px_-16px_rgba(0,0,0,0.72)]"
             onClick={(e) => e.stopPropagation()}
           >
-            {/* Calm Neutral Header with Surgical Red Signal */}
-            <div className="flex items-start justify-between gap-3 border-b border-[var(--border-hairline)] px-5 py-4">
-              <div className="flex items-start gap-3">
-                <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--signal-err-border)] bg-[var(--signal-err-bg)] text-[var(--signal-err)]">
-                  <ShieldAlert className="h-4.5 w-4.5" />
+            {/* Architectural Header */}
+            <div className="flex items-center justify-between gap-4 border-b border-[var(--border-hairline)] px-6 py-4">
+              <div className="flex min-w-0 items-center gap-3.5">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--signal-err-border)] bg-[var(--signal-err-bg)] text-[var(--signal-err)]">
+                  <ShieldAlert className="h-5 w-5" strokeWidth={1.8} />
                 </div>
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="rounded border border-[var(--signal-err-border)] bg-[var(--signal-err-bg)] px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--signal-err)]">
-                      Dangerous Action
-                    </span>
-                    <AnimatePresence mode="popLayout">
-                      {isRunning && (
-                        <motion.span
-                          key="running-pill"
-                          initial={{ opacity: 0, filter: blur.icon }}
-                          animate={{ opacity: 1, filter: 'blur(0px)' }}
-                          exit={{ opacity: 0, filter: blur.icon }}
-                          transition={swapTransition}
-                          className="inline-flex items-center gap-1 rounded border border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--signal-warn)]"
-                        >
-                          <Loader2 className="h-2.5 w-2.5 animate-spin" />
-                          BERJALAN
-                        </motion.span>
-                      )}
-                    </AnimatePresence>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <h2
+                      id="x-cleaner-modal-title"
+                      className="text-base font-semibold tracking-tight text-[var(--fg-primary)]"
+                    >
+                      Bersihkan Postingan X
+                    </h2>
+                    {preview && (
+                      <span className="font-mono text-xs text-[var(--fg-secondary)]">
+                        @{preview.user.userName} · {preview.user.statusesCount.toLocaleString('id-ID')} post
+                      </span>
+                    )}
+                    {isRunning && (
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--signal-err-bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--signal-err)]">
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                        Menghapus...
+                      </span>
+                    )}
                   </div>
-                  <h2
-                    id="x-danger-delete-title"
-                    className="mt-1 text-base font-semibold tracking-tight text-[var(--fg-primary)]"
-                  >
-                    Milah & Hapus Postingan X (Kecuali yang Di-Pin)
-                  </h2>
-                  <p id="x-danger-delete-desc" className="mt-0.5 text-xs text-[var(--fg-secondary)]">
-                    Aksi hapus bersifat <strong className="text-[var(--fg-primary)]">permanen</strong>.
-                    Atur filter atau pilih manual agar Reply, Repost, dan tweet penting tetap aman.
+                  <p id="x-cleaner-modal-desc" className="mt-0.5 text-xs text-[var(--fg-secondary)]">
+                    Hapus permanen secara terukur. Tweet yang di-pin selalu dilindungi, dan kamu bisa memilah Reply, Repost, atau tiap postingan.
                   </p>
                 </div>
               </div>
 
-              <motion.button
-                type="button"
-                disabled={isRunning}
-                whileTap={reduce || isRunning ? undefined : { transform: `scale(${scale.press})` }}
-                transition={pressSpring}
-                onClick={onClose}
-                className="btn-ghost !min-h-8 !px-2 disabled:cursor-not-allowed disabled:opacity-40"
-                aria-label="Tutup dialog"
-              >
-                <X className="h-4 w-4" />
-              </motion.button>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {preview && !isRunning && (
+                  <button
+                    type="button"
+                    disabled={loadingPreview}
+                    onClick={() => void loadPreviewAndStatus()}
+                    className="btn-ghost !min-h-8 !px-2.5 !text-xs"
+                    title="Pindai ulang timeline X"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${loadingPreview ? 'animate-spin' : ''}`} />
+                    <span className="hidden sm:inline">Pindai ulang</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={isRunning}
+                  onClick={onClose}
+                  className="btn-ghost !min-h-8 !px-2 disabled:cursor-not-allowed disabled:opacity-40"
+                  aria-label="Tutup dialog"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
             </div>
 
-            {/* Scrollable Body */}
-            <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
-              {loadingPreview && !preview ? (
-                <div className="flex flex-col items-center justify-center gap-2.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] py-12 text-center">
-                  <Loader2 className="h-5 w-5 animate-spin text-[var(--fg-secondary)]" />
-                  <p className="text-xs text-[var(--fg-secondary)]">
-                    Memindai profil X, tweet di-pin, replies & repost terbaru...
+            {/* Body: Loading / Error / Split-Pane Curation Workspace */}
+            {loadingPreview && !preview ? (
+              <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
+                <Loader2 className="h-6 w-6 animate-spin text-[var(--fg-secondary)]" />
+                <div>
+                  <p className="text-sm font-medium text-[var(--fg-primary)]">Memindai timeline akun X</p>
+                  <p className="mt-1 text-xs text-[var(--fg-secondary)]">
+                    Membaca profil, tweet yang di-pin, balasan, dan repost terbaru...
                   </p>
                 </div>
-              ) : previewError ? (
-                <div className="rounded-xl border border-[var(--signal-err-border)] bg-[var(--signal-err-bg)] p-4 text-xs">
-                  <div className="flex items-start gap-2.5">
-                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--signal-err)]" />
-                    <div className="space-y-2">
-                      <p className="font-semibold text-[var(--fg-primary)]">Gagal memindai akun X</p>
-                      <p className="text-[var(--fg-secondary)]">{previewError}</p>
-                      <button
-                        type="button"
-                        onClick={() => void loadPreviewAndStatus()}
-                        className="btn-secondary !min-h-8 !px-3 !text-xs"
-                      >
-                        <RefreshCw className="h-3.5 w-3.5" />
-                        Coba Pindai Ulang
-                      </button>
-                    </div>
+              </div>
+            ) : previewError ? (
+              <div className="flex flex-1 items-center justify-center p-6">
+                <div className="max-w-md space-y-3 rounded-xl border border-[var(--signal-err-border)] bg-[var(--signal-err-bg)] p-5 text-center">
+                  <AlertTriangle className="mx-auto h-6 w-6 text-[var(--signal-err)]" />
+                  <div>
+                    <p className="text-sm font-semibold text-[var(--fg-primary)]">Gagal memindai akun X</p>
+                    <p className="mt-1 text-xs text-[var(--fg-secondary)]">{previewError}</p>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => void loadPreviewAndStatus()}
+                    className="btn-secondary !min-h-9 !px-4 !text-xs"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    Coba Pindai Ulang
+                  </button>
                 </div>
-              ) : preview ? (
-                <>
-                  {/* Account Summary + Pinned Protection Compact Strip */}
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-4 py-3">
-                      <div className="min-w-0">
-                        <div className="font-mono text-[10px] uppercase tracking-wider text-[var(--fg-secondary)]">
-                          Akun Target
-                        </div>
-                        <div className="mt-0.5 truncate text-sm font-semibold text-[var(--fg-primary)]">
-                          {preview.user.fullName}
-                        </div>
-                        <div className="font-mono text-xs text-[var(--fg-secondary)]">
-                          @{preview.user.userName}
-                        </div>
-                      </div>
-                      <div className="shrink-0 text-right font-mono">
-                        <div className="text-[10px] uppercase text-[var(--fg-secondary)]">Total Profil</div>
-                        <div className="text-base font-bold tabular-nums text-[var(--fg-primary)]">
-                          {preview.user.statusesCount.toLocaleString('id-ID')}
-                        </div>
-                      </div>
+              </div>
+            ) : preview ? (
+              <div className="grid min-h-0 flex-1 grid-cols-1 divide-y divide-[var(--border-hairline)] overflow-y-auto lg:grid-cols-[330px_minmax(0,1fr)] lg:divide-x lg:divide-y-0 lg:overflow-hidden">
+                {/* LEFT RAIL: Pin Protection + Filter Controls */}
+                <aside className="flex flex-col gap-5 bg-[var(--bg-canvas)]/55 p-5 lg:overflow-y-auto">
+                  {/* Pinned Tweet Protection Anchor */}
+                  <div>
+                    <div className="mb-2 flex items-center justify-between">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--fg-primary)]">
+                        <Pin className="h-3.5 w-3.5 text-[var(--signal-live)]" />
+                        Perlindungan Pin
+                      </span>
+                      {preview.pinnedTweets.length > 0 && (
+                        <a
+                          href={preview.pinnedTweets[0].url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 text-[11px] text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]"
+                        >
+                          Lihat di X
+                          <ExternalLink className="h-3 w-3" />
+                        </a>
+                      )}
                     </div>
 
                     {preview.pinnedTweets.length > 0 ? (
                       <div className="rounded-xl border border-[var(--signal-live-border)] bg-[var(--signal-live-bg)] px-3.5 py-3">
-                        <div className="flex items-center justify-between gap-2 text-xs font-semibold text-[var(--signal-live)]">
-                          <span className="inline-flex items-center gap-1.5">
-                            <Pin className="h-3.5 w-3.5 shrink-0" />
-                            Pin Dilindungi ({preview.pinnedTweets.length})
-                          </span>
-                          <a
-                            href={preview.pinnedTweets[0].url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-0.5 font-mono text-[10px] hover:underline"
-                          >
-                            Buka
-                            <ExternalLink className="h-2.5 w-2.5" />
-                          </a>
+                        <div className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--signal-live)]">
+                          <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                          <span>Dipertahankan otomatis ({preview.pinnedTweets.length} tweet)</span>
                         </div>
-                        <p className="mt-1 line-clamp-2 text-xs text-[var(--fg-primary)]">
+                        <p className="mt-1.5 line-clamp-3 text-xs leading-relaxed text-[var(--fg-primary)]">
                           {preview.pinnedTweets[0].text}
                         </p>
                       </div>
                     ) : (
                       <div className="rounded-xl border border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)] px-3.5 py-3 text-xs">
-                        <div className="flex items-center gap-1.5 font-semibold text-[var(--signal-warn)]">
+                        <div className="flex items-center gap-1.5 font-medium text-[var(--signal-warn)]">
                           <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                           Belum ada tweet di-pin
                         </div>
-                        <p className="mt-1 text-[11px] text-[var(--fg-secondary)]">
-                          Pin satu tweet di X dulu jika ingin menyisakannya, atau tandai aman di bawah.
+                        <p className="mt-1 text-[11px] leading-relaxed text-[var(--fg-secondary)]">
+                          Pin satu tweet di X dulu jika ingin menyisakannya, atau tandai aman di daftar sebelah.
                         </p>
                       </div>
                     )}
                   </div>
 
-                  {/* Mode Switcher + Quick Presets */}
+                  {/* Mode Switcher */}
                   {!isRunning && (
-                    <div className="space-y-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--fg-primary)]">
-                          <Filter className="h-3.5 w-3.5 text-[var(--fg-secondary)]" />
-                          <span>Atur Pemilahan Hapus</span>
-                        </div>
-
-                        {/* Mode Pill Switch */}
-                        <div className="inline-flex rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-0.5 text-[11px]">
+                    <div className="space-y-4">
+                      <div>
+                        <span className="mb-2 block text-xs font-medium text-[var(--fg-primary)]">
+                          Cara kerja
+                        </span>
+                        <div className="grid grid-cols-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-0.5 text-xs">
                           {(
                             [
-                              { id: 'filter-bulk', label: 'Hapus Massal + Filter' },
-                              { id: 'manual-pick', label: `Pilih Manual (${manualPickIds.size})` },
+                              { id: 'filter-bulk', label: 'Filter massal' },
+                              { id: 'manual-pick', label: `Pilih manual (${manualPickIds.size})` },
                             ] as const
                           ).map((mode) => {
                             const active = selectionMode === mode.id;
@@ -727,7 +733,7 @@ function XDeleteTweetsModalInner({ open, onClose, onNotify }: XDeleteTweetsModal
                                 key={mode.id}
                                 type="button"
                                 onClick={() => setSelectionMode(mode.id)}
-                                className={`relative rounded-md px-2.5 py-1 font-medium transition-colors ${
+                                className={`relative rounded-md px-2.5 py-1.5 font-medium transition-colors ${
                                   active
                                     ? 'text-[var(--fg-primary)]'
                                     : 'text-[var(--fg-secondary)] [@media(hover:hover)_and_(pointer:fine)]:hover:text-[var(--fg-primary)]'
@@ -749,123 +755,142 @@ function XDeleteTweetsModalInner({ open, onClose, onNotify }: XDeleteTweetsModal
 
                       {selectionMode === 'filter-bulk' ? (
                         <>
-                          {/* 1-Click Preset Bar */}
-                          <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-1">
-                            {PRESETS.map((preset) => {
-                              const isSelected = activePreset === preset.id;
-                              return (
-                                <button
-                                  key={preset.id}
-                                  type="button"
-                                  onClick={() => applyPreset(preset)}
-                                  className={`relative rounded-lg px-2.5 py-2 text-left transition-colors ${
-                                    isSelected
-                                      ? 'text-[var(--fg-primary)]'
-                                      : 'text-[var(--fg-secondary)] [@media(hover:hover)_and_(pointer:fine)]:hover:text-[var(--fg-primary)]'
-                                  }`}
-                                >
-                                  {isSelected && (
-                                    <motion.span
-                                      layoutId="x-cleaner-preset-pill"
-                                      transition={selectionSpring}
-                                      className="absolute inset-0 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-xs"
-                                    />
-                                  )}
-                                  <div className="relative z-10 text-xs font-semibold leading-tight">
-                                    {preset.label}
-                                  </div>
-                                  <div className="relative z-10 mt-0.5 font-mono text-[10px] text-[var(--fg-secondary)]">
-                                    {preset.desc}
-                                  </div>
-                                </button>
-                              );
-                            })}
+                          {/* Preset Selector */}
+                          <div>
+                            <span className="mb-2 block text-xs font-medium text-[var(--fg-primary)]">
+                              Preset cepat
+                            </span>
+                            <div className="space-y-1">
+                              {PRESETS.map((preset) => {
+                                const isSelected = activePreset === preset.id;
+                                return (
+                                  <button
+                                    key={preset.id}
+                                    type="button"
+                                    onClick={() => applyPreset(preset)}
+                                    className={`relative flex w-full items-center justify-between rounded-lg px-3 py-2 text-left transition-colors ${
+                                      isSelected
+                                        ? 'text-[var(--fg-primary)]'
+                                        : 'text-[var(--fg-secondary)] [@media(hover:hover)_and_(pointer:fine)]:hover:bg-[var(--bg-hover)] [@media(hover:hover)_and_(pointer:fine)]:hover:text-[var(--fg-primary)]'
+                                    }`}
+                                  >
+                                    {isSelected && (
+                                      <motion.span
+                                        layoutId="x-cleaner-preset-pill"
+                                        transition={selectionSpring}
+                                        className="absolute inset-0 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)]"
+                                      />
+                                    )}
+                                    <span className="relative z-10 text-xs font-medium">{preset.label}</span>
+                                    <span className="relative z-10 text-[11px] text-[var(--fg-secondary)]">
+                                      {preset.hint}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
                           </div>
 
-                          {/* 3 Granular Category Chips (Tweet Asli / Replies / Repost) */}
-                          <div className="grid gap-2 sm:grid-cols-3">
-                            {(
-                              [
-                                {
-                                  key: 'tweets',
-                                  label: 'Tweet Asli',
-                                  count: liveCounts.tweets,
-                                  active: includeTweets,
-                                  toggle: () => setIncludeTweets((v) => !v),
-                                  icon: Trash2,
-                                },
-                                {
-                                  key: 'replies',
-                                  label: 'Replies / Balasan',
-                                  count: liveCounts.replies,
-                                  active: includeReplies,
-                                  toggle: () => setIncludeReplies((v) => !v),
-                                  icon: MessageCircle,
-                                },
-                                {
-                                  key: 'retweets',
-                                  label: 'Repost / RT',
-                                  count: liveCounts.retweets,
-                                  active: includeRetweets,
-                                  toggle: () => setIncludeRetweets((v) => !v),
-                                  icon: Repeat2,
-                                },
-                              ] as const
-                            ).map((chip) => {
-                              const Icon = chip.icon;
-                              return (
-                                <motion.button
-                                  key={chip.key}
-                                  type="button"
-                                  whileTap={reduce ? undefined : { transform: `scale(${scale.press})` }}
-                                  transition={pressSpring}
-                                  onClick={chip.toggle}
-                                  aria-pressed={chip.active}
-                                  className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left transition-colors ${
-                                    chip.active
-                                      ? 'border-[var(--signal-err-border)] bg-[var(--signal-err-bg)] text-[var(--fg-primary)]'
-                                      : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--fg-primary)]'
-                                  }`}
-                                >
-                                  <div className="min-w-0">
-                                    <div className="flex items-center gap-1.5 text-xs font-semibold">
+                          {/* Granular Category Switches */}
+                          <div className="border-t border-[var(--border-hairline)] pt-4">
+                            <span className="mb-2.5 block text-xs font-medium text-[var(--fg-primary)]">
+                              Jenis postingan
+                            </span>
+                            <div className="divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+                              {(
+                                [
+                                  {
+                                    key: 'tweets',
+                                    label: 'Tweet asli',
+                                    count: liveCounts.tweets,
+                                    active: includeTweets,
+                                    toggle: () => setIncludeTweets((v) => !v),
+                                    icon: Trash2,
+                                  },
+                                  {
+                                    key: 'replies',
+                                    label: 'Balasan (Replies)',
+                                    count: liveCounts.replies,
+                                    active: includeReplies,
+                                    toggle: () => setIncludeReplies((v) => !v),
+                                    icon: MessageCircle,
+                                  },
+                                  {
+                                    key: 'retweets',
+                                    label: 'Repost / RT',
+                                    count: liveCounts.retweets,
+                                    active: includeRetweets,
+                                    toggle: () => setIncludeRetweets((v) => !v),
+                                    icon: Repeat2,
+                                  },
+                                ] as const
+                              ).map((row) => {
+                                const Icon = row.icon;
+                                return (
+                                  <button
+                                    key={row.key}
+                                    type="button"
+                                    onClick={row.toggle}
+                                    aria-pressed={row.active}
+                                    className="flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors [@media(hover:hover)_and_(pointer:fine)]:hover:bg-[var(--bg-hover)]"
+                                  >
+                                    <div className="flex min-w-0 items-center gap-2.5">
                                       <Icon
                                         className={`h-3.5 w-3.5 shrink-0 ${
-                                          chip.active ? 'text-[var(--signal-err)]' : 'text-[var(--fg-secondary)]'
+                                          row.active
+                                            ? 'text-[var(--signal-err)]'
+                                            : 'text-[var(--fg-secondary)]'
                                         }`}
                                       />
-                                      <span className="truncate">{chip.label}</span>
+                                      <div className="min-w-0">
+                                        <div className="text-xs font-medium text-[var(--fg-primary)]">
+                                          {row.label}
+                                        </div>
+                                        <div
+                                          className={`text-[11px] ${
+                                            row.active
+                                              ? 'text-[var(--signal-err)]'
+                                              : 'text-[var(--signal-live)]'
+                                          }`}
+                                        >
+                                          {row.active ? 'Ikut dihapus' : 'Dilindungi'}
+                                        </div>
+                                      </div>
                                     </div>
-                                    <div className="mt-0.5 font-mono text-[10px]">
-                                      {chip.active ? (
-                                        <span className="text-[var(--signal-err)]">AKAN DIHAPUS</span>
-                                      ) : (
-                                        <span className="text-[var(--signal-live)]">AMAN (TIDAK DIHAPUS)</span>
-                                      )}
+                                    <div className="flex shrink-0 items-center gap-2.5">
+                                      <span className="font-mono text-[11px] tabular-nums text-[var(--fg-secondary)]">
+                                        {row.count}
+                                      </span>
+                                      <span
+                                        className={`flex h-4 w-4 items-center justify-center rounded border transition-colors ${
+                                          row.active
+                                            ? 'border-[var(--signal-err)] bg-[var(--signal-err)] text-white'
+                                            : 'border-[var(--border-strong)] bg-transparent'
+                                        }`}
+                                      >
+                                        {row.active && <Check className="h-3 w-3" strokeWidth={2.5} />}
+                                      </span>
                                     </div>
-                                  </div>
-                                  <span className="shrink-0 rounded-md bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-[11px] tabular-nums text-[var(--fg-secondary)]">
-                                    {chip.count}
-                                  </span>
-                                </motion.button>
-                              );
-                            })}
+                                  </button>
+                                );
+                              })}
+                            </div>
                           </div>
 
-                          {/* Animated Disclosure: Filter Lanjutan */}
-                          <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+                          {/* Collapsible Advanced Filters */}
+                          <div className="border-t border-[var(--border-hairline)] pt-3">
                             <button
                               type="button"
                               onClick={() => setAdvancedOpen((v) => !v)}
                               aria-expanded={advancedOpen}
-                              className="flex w-full items-center justify-between px-3.5 py-2.5 text-xs font-medium text-[var(--fg-secondary)] transition-colors [@media(hover:hover)_and_(pointer:fine)]:hover:text-[var(--fg-primary)]"
+                              className="flex w-full items-center justify-between py-1 text-xs font-medium text-[var(--fg-secondary)] transition-colors [@media(hover:hover)_and_(pointer:fine)]:hover:text-[var(--fg-primary)]"
                             >
                               <span className="inline-flex items-center gap-2">
                                 <SlidersHorizontal className="h-3.5 w-3.5" />
-                                <span>Filter Lanjutan (Umur, Likes, Kata Kunci, Media)</span>
+                                <span>Filter lanjutan</span>
                                 {activeAdvancedCount > 0 && (
-                                  <span className="rounded-full bg-[var(--bg-active)] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--fg-primary)]">
-                                    {activeAdvancedCount} aktif
+                                  <span className="rounded-full bg-[var(--bg-active)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--fg-primary)]">
+                                    {activeAdvancedCount}
                                   </span>
                                 )}
                               </span>
@@ -891,105 +916,102 @@ function XDeleteTweetsModalInner({ open, onClose, onNotify }: XDeleteTweetsModal
                                   transition={disclosureTransition}
                                   style={{ overflow: 'hidden' }}
                                 >
-                                  <div className="space-y-3 border-t border-[var(--border-hairline)] px-3.5 py-3 text-xs">
-                                    <div className="grid gap-3 sm:grid-cols-3">
-                                      <div>
-                                        <label
-                                          htmlFor="x-clean-age"
-                                          className="mb-1 block font-mono text-[10px] uppercase text-[var(--fg-secondary)]"
-                                        >
-                                          Hapus Jika Lebih Lama Dari
-                                        </label>
-                                        <select
-                                          id="x-clean-age"
-                                          value={olderThanDays}
-                                          onChange={(e) => setOlderThanDays(Number(e.target.value))}
-                                          className="field-input !min-h-8 !py-1 !text-xs"
-                                        >
-                                          {AGE_OPTIONS.map((o) => (
-                                            <option key={o.value} value={o.value}>
-                                              {o.label}
-                                            </option>
-                                          ))}
-                                        </select>
-                                      </div>
-
-                                      <div>
-                                        <label
-                                          htmlFor="x-clean-likes"
-                                          className="mb-1 block font-mono text-[10px] uppercase text-[var(--fg-secondary)]"
-                                        >
-                                          Lindungi Tweet Populer
-                                        </label>
-                                        <select
-                                          id="x-clean-likes"
-                                          value={minLikesProtect}
-                                          onChange={(e) => setMinLikesProtect(Number(e.target.value))}
-                                          className="field-input !min-h-8 !py-1 !text-xs"
-                                        >
-                                          {LIKES_OPTIONS.map((o) => (
-                                            <option key={o.value} value={o.value}>
-                                              {o.label}
-                                            </option>
-                                          ))}
-                                        </select>
-                                      </div>
-
-                                      <div>
-                                        <label
-                                          htmlFor="x-clean-media"
-                                          className="mb-1 block font-mono text-[10px] uppercase text-[var(--fg-secondary)]"
-                                        >
-                                          Filter Media
-                                        </label>
-                                        <select
-                                          id="x-clean-media"
-                                          value={mediaFilter}
-                                          onChange={(e) =>
-                                            setMediaFilter(e.target.value as XTweetCleanupMediaFilter)
-                                          }
-                                          className="field-input !min-h-8 !py-1 !text-xs"
-                                        >
-                                          <option value="all">Semua (Teks & Media)</option>
-                                          <option value="with-media">Hanya yang Ada Foto/Video</option>
-                                          <option value="text-only">Hanya Teks (Media Aman)</option>
-                                        </select>
-                                      </div>
+                                  <div className="space-y-3 pt-3 text-xs">
+                                    <div>
+                                      <label
+                                        htmlFor="x-clean-age"
+                                        className="mb-1 block text-[11px] text-[var(--fg-secondary)]"
+                                      >
+                                        Hapus hanya yang lebih lama dari
+                                      </label>
+                                      <select
+                                        id="x-clean-age"
+                                        value={olderThanDays}
+                                        onChange={(e) => setOlderThanDays(Number(e.target.value))}
+                                        className="field-input !min-h-8 !py-1 !text-xs"
+                                      >
+                                        {AGE_OPTIONS.map((o) => (
+                                          <option key={o.value} value={o.value}>
+                                            {o.label}
+                                          </option>
+                                        ))}
+                                      </select>
                                     </div>
 
-                                    <div className="grid gap-3 sm:grid-cols-2">
-                                      <div>
-                                        <label
-                                          htmlFor="x-clean-exclude-kw"
-                                          className="mb-1 block font-mono text-[10px] uppercase text-[var(--fg-secondary)]"
-                                        >
-                                          Lindungi Kata Kunci (pisah koma)
-                                        </label>
-                                        <input
-                                          id="x-clean-exclude-kw"
-                                          type="text"
-                                          value={excludeKeywordsRaw}
-                                          onChange={(e) => setExcludeKeywordsRaw(e.target.value)}
-                                          placeholder="Mis. #penting, promo, giveaway"
-                                          className="field-input !min-h-8 !py-1 font-mono !text-xs"
-                                        />
-                                      </div>
-                                      <div>
-                                        <label
-                                          htmlFor="x-clean-include-kw"
-                                          className="mb-1 block font-mono text-[10px] uppercase text-[var(--fg-secondary)]"
-                                        >
-                                          Hanya Hapus Jika Ada Kata (opsional)
-                                        </label>
-                                        <input
-                                          id="x-clean-include-kw"
-                                          type="text"
-                                          value={includeKeywordsRaw}
-                                          onChange={(e) => setIncludeKeywordsRaw(e.target.value)}
-                                          placeholder="Kosongkan untuk semua tweet"
-                                          className="field-input !min-h-8 !py-1 font-mono !text-xs"
-                                        />
-                                      </div>
+                                    <div>
+                                      <label
+                                        htmlFor="x-clean-likes"
+                                        className="mb-1 block text-[11px] text-[var(--fg-secondary)]"
+                                      >
+                                        Lindungi tweet populer
+                                      </label>
+                                      <select
+                                        id="x-clean-likes"
+                                        value={minLikesProtect}
+                                        onChange={(e) => setMinLikesProtect(Number(e.target.value))}
+                                        className="field-input !min-h-8 !py-1 !text-xs"
+                                      >
+                                        {LIKES_OPTIONS.map((o) => (
+                                          <option key={o.value} value={o.value}>
+                                            {o.label}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    </div>
+
+                                    <div>
+                                      <label
+                                        htmlFor="x-clean-media"
+                                        className="mb-1 block text-[11px] text-[var(--fg-secondary)]"
+                                      >
+                                        Filter media
+                                      </label>
+                                      <select
+                                        id="x-clean-media"
+                                        value={mediaFilter}
+                                        onChange={(e) =>
+                                          setMediaFilter(e.target.value as XTweetCleanupMediaFilter)
+                                        }
+                                        className="field-input !min-h-8 !py-1 !text-xs"
+                                      >
+                                        <option value="all">Semua (teks & media)</option>
+                                        <option value="with-media">Hanya foto atau video</option>
+                                        <option value="text-only">Hanya teks (media aman)</option>
+                                      </select>
+                                    </div>
+
+                                    <div>
+                                      <label
+                                        htmlFor="x-clean-exclude-kw"
+                                        className="mb-1 block text-[11px] text-[var(--fg-secondary)]"
+                                      >
+                                        Lindungi kata kunci (pisah koma)
+                                      </label>
+                                      <input
+                                        id="x-clean-exclude-kw"
+                                        type="text"
+                                        value={excludeKeywordsRaw}
+                                        onChange={(e) => setExcludeKeywordsRaw(e.target.value)}
+                                        placeholder="#penting, promo, giveaway"
+                                        className="field-input !min-h-8 !py-1 !text-xs"
+                                      />
+                                    </div>
+
+                                    <div>
+                                      <label
+                                        htmlFor="x-clean-include-kw"
+                                        className="mb-1 block text-[11px] text-[var(--fg-secondary)]"
+                                      >
+                                        Hanya hapus jika mengandung kata
+                                      </label>
+                                      <input
+                                        id="x-clean-include-kw"
+                                        type="text"
+                                        value={includeKeywordsRaw}
+                                        onChange={(e) => setIncludeKeywordsRaw(e.target.value)}
+                                        placeholder="Opsional, kosongkan untuk semua"
+                                        className="field-input !min-h-8 !py-1 !text-xs"
+                                      />
                                     </div>
                                   </div>
                                 </motion.div>
@@ -998,50 +1020,125 @@ function XDeleteTweetsModalInner({ open, onClose, onNotify }: XDeleteTweetsModal
                           </div>
                         </>
                       ) : (
-                        <p className="rounded-lg border border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)] px-3 py-2 text-xs text-[var(--fg-primary)]">
-                          <strong>Mode Pilih Manual aktif:</strong> Hanya tweet yang kamu klik &
-                          pilih di daftar bawah yang akan dihapus. Semua tweet lain di akunmu tetap aman.
-                        </p>
+                        <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3.5 text-xs leading-relaxed text-[var(--fg-secondary)]">
+                          Klik tombol <strong className="text-[var(--fg-primary)]">Pilih hapus</strong> pada
+                          postingan di sebelah kanan. Hanya tweet yang kamu tandai yang akan dihapus;
+                          sisanya tetap utuh.
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </aside>
+
+                {/* RIGHT PANE: Spacious Curation List OR Live Progress */}
+                <section className="flex min-h-0 flex-col bg-[var(--bg-surface)]">
+                  {showProgressPanel && status && (
+                    <div className="border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)]/70 px-5 py-4">
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-2 text-xs font-semibold text-[var(--fg-primary)]">
+                          {status.state === 'running' ? (
+                            <Loader2 className="h-4 w-4 animate-spin text-[var(--signal-err)]" />
+                          ) : status.state === 'completed' ? (
+                            <CheckCircle2 className="h-4 w-4 text-[var(--signal-live)]" />
+                          ) : (
+                            <AlertTriangle className="h-4 w-4 text-[var(--signal-warn)]" />
+                          )}
+                          <span>
+                            {status.state === 'running'
+                              ? 'Menghapus postingan X...'
+                              : status.state === 'completed'
+                                ? 'Pembersihan selesai'
+                                : status.state === 'cancelled'
+                                  ? 'Pembersihan dihentikan'
+                                  : 'Pembersihan terhenti'}
+                          </span>
+                        </div>
+                        <span className="font-mono text-xs tabular-nums text-[var(--fg-secondary)]">
+                          {progressPct}% · {status.scanned} dipindai
+                        </span>
+                      </div>
+
+                      <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-elevated)]">
+                        <motion.div
+                          className="h-full w-full rounded-full bg-[var(--signal-err)]"
+                          initial={{ transform: 'translateX(-100%)' }}
+                          animate={{
+                            transform: `translateX(${reduce ? 0 : -(100 - Math.max(4, progressPct))}%)`,
+                          }}
+                          transition={progressSpring}
+                        />
+                      </div>
+
+                      <div className="mt-3 grid grid-cols-5 gap-2 text-center font-mono text-xs">
+                        <div>
+                          <div className="text-[10px] text-[var(--fg-secondary)]">Terhapus</div>
+                          <div className="font-semibold tabular-nums text-[var(--signal-err)]">
+                            {status.deleted}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] text-[var(--fg-secondary)]">Unretweet</div>
+                          <div className="font-semibold tabular-nums text-[var(--signal-err)]">
+                            {status.unretweeted}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] text-[var(--fg-secondary)]">Pin aman</div>
+                          <div className="font-semibold tabular-nums text-[var(--signal-live)]">
+                            {status.skippedPinned}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] text-[var(--fg-secondary)]">Filter aman</div>
+                          <div className="font-semibold tabular-nums text-[var(--signal-live)]">
+                            {status.skippedFiltered}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] text-[var(--fg-secondary)]">Gagal</div>
+                          <div className="font-semibold tabular-nums text-[var(--signal-warn)]">
+                            {status.failed}
+                          </div>
+                        </div>
+                      </div>
+
+                      {status.lastError && (
+                        <p className="mt-2.5 text-xs text-[var(--signal-err)]">{status.lastError}</p>
+                      )}
+
+                      {status.recentLogs.length > 0 && (
+                        <div className="mt-2.5 max-h-24 overflow-y-auto rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 font-mono text-[11px] leading-relaxed">
+                          {status.recentLogs.slice(-8).map((log, i) => (
+                            <div
+                              key={`${log.time}-${i}`}
+                              className={
+                                log.level === 'error'
+                                  ? 'text-[var(--signal-err)]'
+                                  : log.level === 'warn'
+                                    ? 'text-[var(--signal-warn)]'
+                                    : 'text-[var(--fg-secondary)]'
+                              }
+                            >
+                              {log.message}
+                            </div>
+                          ))}
+                        </div>
                       )}
                     </div>
                   )}
 
-                  {/* Interactive Pemilah Postingan List */}
-                  {!isRunning && (
-                    <div className="space-y-2.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 text-xs font-semibold text-[var(--fg-primary)]">
-                          <span>Pemilah Postingan ({liveCounts.total} dipindai)</span>
-                          <span className="rounded bg-[var(--signal-err-bg)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--signal-err)]">
-                            {liveCounts.deleteCount} hapus
-                          </span>
-                          <span className="rounded bg-[var(--signal-live-bg)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--signal-live)]">
-                            {liveCounts.protectedCount} aman
-                          </span>
-                        </div>
-                        <motion.button
-                          type="button"
-                          disabled={loadingPreview}
-                          whileTap={reduce ? undefined : { transform: `scale(${scale.press})` }}
-                          transition={pressSpring}
-                          onClick={() => void loadPreviewAndStatus()}
-                          className="inline-flex items-center gap-1 font-mono text-[10px] text-[var(--fg-secondary)] transition-colors [@media(hover:hover)_and_(pointer:fine)]:hover:text-[var(--fg-primary)]"
-                        >
-                          <RefreshCw className={`h-3 w-3 ${loadingPreview ? 'animate-spin' : ''}`} />
-                          Pindai ulang
-                        </motion.button>
-                      </div>
-
-                      {/* Filter Tabs */}
-                      <div className="flex flex-wrap items-center gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-0.5 text-[11px]">
+                  {/* Right Pane Toolbar: Summary Tabs + Search + Sort */}
+                  <div className="space-y-3 border-b border-[var(--border-hairline)] px-5 py-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1 text-xs">
                         {(
                           [
-                            { id: 'all', label: `Semua (${liveCounts.total})` },
-                            { id: 'delete', label: `Hapus (${liveCounts.deleteCount})` },
-                            { id: 'protected', label: `Aman (${liveCounts.protectedCount})` },
-                            { id: 'tweet', label: `Tweet (${liveCounts.tweets})` },
-                            { id: 'reply', label: `Reply (${liveCounts.replies})` },
-                            { id: 'retweet', label: `Repost (${liveCounts.retweets})` },
+                            { id: 'all', label: 'Semua', count: liveCounts.total },
+                            { id: 'delete', label: 'Akan dihapus', count: liveCounts.deleteCount },
+                            { id: 'protected', label: 'Aman', count: liveCounts.protectedCount },
+                            { id: 'tweet', label: 'Tweet', count: liveCounts.tweets },
+                            { id: 'reply', label: 'Reply', count: liveCounts.replies },
+                            { id: 'retweet', label: 'Repost', count: liveCounts.retweets },
                           ] as const
                         ).map((tab) => {
                           const active = listTab === tab.id;
@@ -1050,7 +1147,7 @@ function XDeleteTweetsModalInner({ open, onClose, onNotify }: XDeleteTweetsModal
                               key={tab.id}
                               type="button"
                               onClick={() => setListTab(tab.id)}
-                              className={`relative rounded-md px-2 py-1 font-mono text-[10px] transition-colors ${
+                              className={`relative rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
                                 active
                                   ? 'text-[var(--fg-primary)]'
                                   : 'text-[var(--fg-secondary)] [@media(hover:hover)_and_(pointer:fine)]:hover:text-[var(--fg-primary)]'
@@ -1060,303 +1157,153 @@ function XDeleteTweetsModalInner({ open, onClose, onNotify }: XDeleteTweetsModal
                                 <motion.span
                                   layoutId="x-cleaner-list-tab"
                                   transition={selectionSpring}
-                                  className="absolute inset-0 rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)]"
+                                  className="absolute inset-0 rounded-md bg-[var(--bg-active)]"
                                 />
                               )}
-                              <span className="relative z-10">{tab.label}</span>
+                              <span className="relative z-10">
+                                {tab.label}{' '}
+                                <span className="font-mono text-[10px] opacity-75 tabular-nums">
+                                  {tab.count}
+                                </span>
+                              </span>
                             </button>
                           );
                         })}
                       </div>
-
-                      <div className="flex flex-wrap items-center gap-2">
-                        <div className="relative min-w-0 flex-1">
-                          <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--fg-secondary)]" />
-                          <input
-                            type="text"
-                            value={searchQuery}
-                            onChange={(e) => setSearchQuery(e.target.value)}
-                            placeholder="Cari isi tweet atau ID..."
-                            className="field-input !min-h-8 !py-1 !pl-8 !text-xs"
-                          />
-                        </div>
-                        <select
-                          aria-label="Urutkan postingan"
-                          value={sortOrder}
-                          onChange={(e) => setSortOrder(e.target.value as SortOrder)}
-                          className="field-input !min-h-8 !w-auto !py-1 !text-xs"
-                        >
-                          <option value="newest">Terbaru</option>
-                          <option value="oldest">Terlama</option>
-                          <option value="likes">Likes Terbanyak</option>
-                          <option value="kind">Berdasarkan Tipe</option>
-                        </select>
-                      </div>
-
-                      {/* Tweet Rows */}
-                      <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
-                        {visibleItems.length === 0 ? (
-                          <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] py-6 text-center text-xs text-[var(--fg-secondary)]">
-                            Tidak ada postingan pada filter ini.
-                          </div>
-                        ) : (
-                          <AnimatePresence mode="popLayout" initial={false}>
-                            {visibleItems.map((item) => {
-                              const willDel = item.willDelete;
-                              return (
-                                <motion.div
-                                  key={item.id}
-                                  layout="position"
-                                  initial={{ opacity: 0, filter: blur.icon }}
-                                  animate={{ opacity: 1, filter: 'blur(0px)' }}
-                                  exit={{ opacity: 0, filter: blur.icon }}
-                                  transition={reflowSpring}
-                                  className={`flex items-start justify-between gap-2.5 rounded-lg border px-3 py-2 text-xs transition-colors ${
-                                    item.isPinned
-                                      ? 'border-[var(--signal-live-border)] bg-[var(--signal-live-bg)]'
-                                      : willDel
-                                        ? 'border-[var(--border-hairline)] border-l-2 border-l-[var(--signal-err)] bg-[var(--bg-surface)]'
-                                        : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] opacity-85'
-                                  }`}
-                                >
-                                  <div className="min-w-0 flex-1">
-                                    <div className="flex flex-wrap items-center gap-1.5">
-                                      <span className="rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase text-[var(--fg-secondary)]">
-                                        {item.kind === 'retweet'
-                                          ? 'Repost'
-                                          : item.kind === 'reply'
-                                            ? 'Reply'
-                                            : 'Tweet'}
-                                      </span>
-                                      {item.isPinned && (
-                                        <span className="inline-flex items-center gap-0.5 rounded bg-[var(--signal-live-bg)] px-1.5 py-0.5 font-mono text-[9px] font-semibold text-[var(--signal-live)]">
-                                          <Pin className="h-2.5 w-2.5" />
-                                          PINNED
-                                        </span>
-                                      )}
-                                      {item.hasMedia && (
-                                        <span
-                                          className="inline-flex items-center gap-0.5 font-mono text-[10px] text-[var(--fg-secondary)]"
-                                          title="Memiliki media"
-                                        >
-                                          <ImageIcon className="h-3 w-3" />
-                                        </span>
-                                      )}
-                                      {item.likeCount > 0 && (
-                                        <span className="inline-flex items-center gap-0.5 font-mono text-[10px] text-[var(--fg-secondary)] tabular-nums">
-                                          <Heart className="h-2.5 w-2.5" />
-                                          {item.likeCount}
-                                        </span>
-                                      )}
-                                      {willDel ? (
-                                        <span className="rounded bg-[var(--signal-err-bg)] px-1.5 py-0.5 font-mono text-[9px] font-medium text-[var(--signal-err)]">
-                                          Akan dihapus
-                                        </span>
-                                      ) : (
-                                        item.skipReason && (
-                                          <span className="inline-flex items-center gap-1 rounded bg-[var(--signal-live-bg)] px-1.5 py-0.5 font-mono text-[9px] text-[var(--signal-live)]">
-                                            <ShieldCheck className="h-2.5 w-2.5" />
-                                            {item.skipReason}
-                                          </span>
-                                        )
-                                      )}
-                                    </div>
-                                    <p className="mt-1 line-clamp-2 break-words text-[var(--fg-primary)]">
-                                      {item.text || `(Tweet #${item.id})`}
-                                    </p>
-                                  </div>
-
-                                  {!item.isPinned && (
-                                    <motion.button
-                                      type="button"
-                                      whileTap={
-                                        reduce ? undefined : { transform: `scale(${scale.choice})` }
-                                      }
-                                      transition={pressSpring}
-                                      onClick={() => toggleItemProtection(item)}
-                                      className={`shrink-0 inline-flex items-center gap-1 rounded-md border px-2 py-1 font-mono text-[10px] font-medium transition-colors ${
-                                        willDel
-                                          ? 'border-[var(--border-strong)] bg-[var(--bg-elevated)] text-[var(--fg-primary)] [@media(hover:hover)_and_(pointer:fine)]:hover:border-[var(--signal-live-border)] [@media(hover:hover)_and_(pointer:fine)]:hover:text-[var(--signal-live)]'
-                                          : 'border-[var(--signal-err-border)] bg-[var(--signal-err-bg)] text-[var(--signal-err)] [@media(hover:hover)_and_(pointer:fine)]:hover:opacity-85'
-                                      }`}
-                                    >
-                                      {selectionMode === 'manual-pick' ? (
-                                        willDel ? (
-                                          <>
-                                            <Check className="h-3 w-3" />
-                                            Dipilih
-                                          </>
-                                        ) : (
-                                          'Pilih Hapus'
-                                        )
-                                      ) : willDel ? (
-                                        <>
-                                          <ShieldCheck className="h-3 w-3" />
-                                          Lindungi
-                                        </>
-                                      ) : (
-                                        'Hapus'
-                                      )}
-                                    </motion.button>
-                                  )}
-                                </motion.div>
-                              );
-                            })}
-                          </AnimatePresence>
-                        )}
-                      </div>
                     </div>
-                  )}
 
-                  {/* Live Progress & Logs */}
-                  <AnimatePresence>
-                    {showProgressPanel && status && (
-                      <motion.div
-                        key="progress-panel"
-                        initial={{ opacity: 0, filter: blur.surface }}
-                        animate={{ opacity: 1, filter: 'blur(0px)' }}
-                        exit={{ opacity: 0, filter: blur.surface }}
-                        transition={swapTransition}
-                        className="space-y-2.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] p-3.5"
+                    <div className="flex items-center gap-2">
+                      <div className="relative min-w-0 flex-1">
+                        <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[var(--fg-secondary)]" />
+                        <input
+                          type="text"
+                          value={searchQuery}
+                          onChange={(e) => setSearchQuery(e.target.value)}
+                          placeholder="Cari isi tweet atau ID..."
+                          className="field-input !min-h-8 !py-1 !pl-8 !text-xs"
+                        />
+                      </div>
+                      <select
+                        aria-label="Urutkan postingan"
+                        value={sortOrder}
+                        onChange={(e) => setSortOrder(e.target.value as SortOrder)}
+                        className="field-input !min-h-8 !w-auto !py-1 !text-xs"
                       >
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-2 text-xs font-semibold text-[var(--fg-primary)]">
-                            {status.state === 'running' ? (
-                              <Loader2 className="h-4 w-4 animate-spin text-[var(--signal-err)]" />
-                            ) : status.state === 'completed' ? (
-                              <CheckCircle2 className="h-4 w-4 text-[var(--signal-live)]" />
-                            ) : (
-                              <AlertTriangle className="h-4 w-4 text-[var(--signal-warn)]" />
-                            )}
-                            <AnimatePresence mode="popLayout">
-                              <motion.span
-                                key={status.state}
-                                initial={{ opacity: 0, filter: blur.icon }}
-                                animate={{ opacity: 1, filter: 'blur(0px)' }}
-                                exit={{ opacity: 0, filter: blur.icon }}
-                                transition={swapTransition}
-                              >
-                                {status.state === 'running'
-                                  ? 'Sedang menghapus postingan X...'
-                                  : status.state === 'completed'
-                                    ? 'Pembersihan Selesai'
-                                    : status.state === 'cancelled'
-                                      ? 'Pembersihan Dihentikan'
-                                      : 'Pembersihan Terhenti'}
-                              </motion.span>
-                            </AnimatePresence>
-                          </div>
-                          <span className="font-mono text-[10px] uppercase text-[var(--fg-secondary)] tabular-nums">
-                            Dipindai: {status.scanned} ({progressPct}%)
-                          </span>
-                        </div>
+                        <option value="newest">Terbaru</option>
+                        <option value="oldest">Terlama</option>
+                        <option value="likes">Likes terbanyak</option>
+                        <option value="kind">Tipe</option>
+                      </select>
+                    </div>
+                  </div>
 
-                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-elevated)]">
-                          <motion.div
-                            className="h-full w-full rounded-full bg-[var(--signal-err)]"
-                            initial={{ transform: 'translateX(-100%)' }}
-                            animate={{
-                              transform: `translateX(${reduce ? 0 : -(100 - Math.max(4, progressPct))}%)`,
-                            }}
-                            transition={progressSpring}
-                          />
-                        </div>
-
-                        <div className="grid grid-cols-5 gap-1.5 text-center font-mono">
-                          <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-1.5">
-                            <div className="text-[9px] text-[var(--fg-secondary)]">Terhapus</div>
-                            <div className="text-sm font-bold tabular-nums text-[var(--signal-err)]">
-                              {status.deleted}
-                            </div>
-                          </div>
-                          <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-1.5">
-                            <div className="text-[9px] text-[var(--fg-secondary)]">Unretweet</div>
-                            <div className="text-sm font-bold tabular-nums text-[var(--signal-err)]">
-                              {status.unretweeted}
-                            </div>
-                          </div>
-                          <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-1.5">
-                            <div className="text-[9px] text-[var(--fg-secondary)]">Pin Aman</div>
-                            <div className="text-sm font-bold tabular-nums text-[var(--signal-live)]">
-                              {status.skippedPinned}
-                            </div>
-                          </div>
-                          <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-1.5">
-                            <div className="text-[9px] text-[var(--fg-secondary)]">Filter Aman</div>
-                            <div className="text-sm font-bold tabular-nums text-[var(--signal-live)]">
-                              {status.skippedFiltered}
-                            </div>
-                          </div>
-                          <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-1.5">
-                            <div className="text-[9px] text-[var(--fg-secondary)]">Gagal</div>
-                            <div className="text-sm font-bold tabular-nums text-[var(--signal-warn)]">
-                              {status.failed}
-                            </div>
-                          </div>
-                        </div>
-
-                        {status.lastError && (
-                          <p className="rounded-lg border border-[var(--signal-err-border)] bg-[var(--signal-err-bg)] px-2.5 py-1.5 text-xs text-[var(--signal-err)]">
-                            {status.lastError}
-                          </p>
-                        )}
-
-                        {status.recentLogs.length > 0 && (
-                          <div className="max-h-32 overflow-y-auto rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-2 font-mono text-[11px] leading-relaxed">
-                            {status.recentLogs.slice(-12).map((log, i) => (
-                              <div
-                                key={`${log.time}-${i}`}
-                                className={
-                                  log.level === 'error'
-                                    ? 'text-[var(--signal-err)]'
-                                    : log.level === 'warn'
-                                      ? 'text-[var(--signal-warn)]'
-                                      : 'text-[var(--fg-secondary)]'
-                                }
-                              >
-                                {log.message}
+                  {/* Clean Hairline-Divided Tweet List (No Box-in-Box!) */}
+                  <div className="min-h-0 flex-1 overflow-y-auto divide-y divide-[var(--border-hairline)]">
+                    {visibleItems.length === 0 ? (
+                      <div className="flex h-full min-h-[200px] flex-col items-center justify-center px-6 text-center">
+                        <p className="text-sm font-medium text-[var(--fg-primary)]">
+                          Tidak ada postingan pada filter ini
+                        </p>
+                        <p className="mt-1 text-xs text-[var(--fg-secondary)]">
+                          Ubah tab atau kata pencarian untuk melihat postingan lain.
+                        </p>
+                      </div>
+                    ) : (
+                      visibleItems.map((item) => {
+                        const willDel = item.willDelete;
+                        const shortDate = formatShortDate(item.createdAt);
+                        return (
+                          <div
+                            key={item.id}
+                            className={`group flex items-start justify-between gap-4 px-5 py-3.5 transition-colors [@media(hover:hover)_and_(pointer:fine)]:hover:bg-[var(--bg-hover)] ${
+                              willDel
+                                ? 'border-l-2 border-l-[var(--signal-err)]'
+                                : 'border-l-2 border-l-transparent'
+                            }`}
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--fg-secondary)]">
+                                <span className="font-medium text-[var(--fg-primary)]">
+                                  {item.kind === 'retweet'
+                                    ? 'Repost'
+                                    : item.kind === 'reply'
+                                      ? 'Reply'
+                                      : 'Tweet'}
+                                </span>
+                                {shortDate && <span>{shortDate}</span>}
+                                {item.likeCount > 0 && (
+                                  <span className="inline-flex items-center gap-1 tabular-nums">
+                                    <Heart className="h-3 w-3" />
+                                    {item.likeCount}
+                                  </span>
+                                )}
+                                {item.hasMedia && (
+                                  <span title="Ada lampiran media">
+                                    <ImageIcon className="h-3 w-3" />
+                                  </span>
+                                )}
+                                {item.isPinned ? (
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-[var(--signal-live-bg)] px-2 py-0.5 text-[10px] font-medium text-[var(--signal-live)]">
+                                    <Pin className="h-2.5 w-2.5" />
+                                    Di-pin (aman)
+                                  </span>
+                                ) : willDel ? (
+                                  <span className="rounded-full bg-[var(--signal-err-bg)] px-2 py-0.5 text-[10px] font-medium text-[var(--signal-err)]">
+                                    Akan dihapus
+                                  </span>
+                                ) : (
+                                  item.skipReason && (
+                                    <span className="rounded-full bg-[var(--signal-live-bg)] px-2 py-0.5 text-[10px] font-medium text-[var(--signal-live)]">
+                                      {item.skipReason}
+                                    </span>
+                                  )
+                                )}
                               </div>
-                            ))}
+                              <p
+                                className={`mt-1.5 line-clamp-2 text-[13px] leading-relaxed break-words ${
+                                  willDel ? 'text-[var(--fg-primary)]' : 'text-[var(--fg-secondary)]'
+                                }`}
+                              >
+                                {item.text || `(Postingan #${item.id})`}
+                              </p>
+                            </div>
+
+                            {!item.isPinned && !isRunning && (
+                              <motion.button
+                                type="button"
+                                whileTap={reduce ? undefined : { transform: `scale(${scale.press})` }}
+                                transition={pressSpring}
+                                onClick={() => toggleItemProtection(item)}
+                                className={`mt-0.5 shrink-0 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                                  willDel
+                                    ? 'border-[var(--border-strong)] bg-[var(--bg-canvas)] text-[var(--fg-primary)] [@media(hover:hover)_and_(pointer:fine)]:hover:border-[var(--signal-live-border)] [@media(hover:hover)_and_(pointer:fine)]:hover:text-[var(--signal-live)]'
+                                    : 'border-[var(--border-hairline)] bg-transparent text-[var(--fg-secondary)] [@media(hover:hover)_and_(pointer:fine)]:hover:border-[var(--signal-err-border)] [@media(hover:hover)_and_(pointer:fine)]:hover:text-[var(--signal-err)]'
+                                }`}
+                              >
+                                {selectionMode === 'manual-pick'
+                                  ? willDel
+                                    ? 'Batal pilih'
+                                    : 'Pilih hapus'
+                                  : willDel
+                                    ? 'Lindungi'
+                                    : 'Ikut hapus'}
+                              </motion.button>
+                            )}
                           </div>
-                        )}
-                      </motion.div>
+                        );
+                      })
                     )}
-                  </AnimatePresence>
+                  </div>
+                </section>
+              </div>
+            ) : null}
 
-                  {/* Mandatory Typed Confirmation Guard */}
-                  {!isRunning && (
-                    <div className="rounded-xl border border-[var(--signal-err-border)] bg-[var(--signal-err-bg)] p-3.5">
-                      <label
-                        htmlFor="x-delete-confirm-input"
-                        className="block text-xs font-medium text-[var(--fg-primary)]"
-                      >
-                        Konfirmasi penghapusan permanen — ketik persis:{' '}
-                        <code className="rounded bg-[var(--bg-surface)] px-1.5 py-0.5 font-mono font-semibold text-[var(--signal-err)] select-all">
-                          {expectedPhrase}
-                        </code>
-                      </label>
-                      <input
-                        id="x-delete-confirm-input"
-                        type="text"
-                        autoComplete="off"
-                        spellCheck={false}
-                        value={confirmText}
-                        onChange={(e) => setConfirmText(e.target.value)}
-                        placeholder={expectedPhrase}
-                        className="field-input mt-2 font-mono !text-xs"
-                      />
-                    </div>
-                  )}
-                </>
-              ) : null}
-            </div>
-
-            {/* Footer Actions */}
-            <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-[var(--border-hairline)] bg-[var(--bg-canvas)]/60 px-5 py-3.5">
+            {/* Docked Bottom Action Bar */}
+            <div className="flex flex-col gap-3 border-t border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-6 py-3.5 sm:flex-row sm:items-center sm:justify-between">
               {isRunning ? (
                 <>
-                  <span className="font-mono text-[11px] text-[var(--fg-secondary)]">
-                    Jeda aman ~1.2 detik/tweet aktif untuk menjaga keamanan akun X.
+                  <span className="text-xs text-[var(--fg-secondary)]">
+                    Jeda aman ~1.2 detik per postingan aktif untuk mencegah rate-limit X.
                   </span>
                   <motion.button
                     type="button"
@@ -1364,50 +1311,84 @@ function XDeleteTweetsModalInner({ open, onClose, onNotify }: XDeleteTweetsModal
                     whileTap={reduce ? undefined : { transform: `scale(${scale.press})` }}
                     transition={pressSpring}
                     onClick={() => void handleCancel()}
-                    className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-red-600 px-4 text-xs font-semibold text-white transition-colors [@media(hover:hover)_and_(pointer:fine)]:hover:bg-red-500 disabled:opacity-50"
+                    className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg bg-red-600 px-4 text-xs font-semibold text-white transition-colors [@media(hover:hover)_and_(pointer:fine)]:hover:bg-red-500 disabled:opacity-50"
                   >
                     <Square className="h-3.5 w-3.5 fill-current" />
-                    {cancelling ? 'Menghentikan...' : 'Hentikan Sekarang'}
+                    {cancelling ? 'Menghentikan...' : 'Hentikan sekarang'}
                   </motion.button>
                 </>
               ) : (
                 <>
-                  <button
-                    type="button"
-                    onClick={onClose}
-                    className="btn-secondary !min-h-9 !px-3.5 !text-xs"
-                  >
-                    Batal
-                  </button>
-                  <motion.button
-                    type="button"
-                    disabled={!canStart}
-                    whileTap={reduce || !canStart ? undefined : { transform: `scale(${scale.press})` }}
-                    transition={pressSpring}
-                    onClick={() => void handleStartDelete()}
-                    className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-red-600 px-4 text-xs font-semibold text-white transition-colors [@media(hover:hover)_and_(pointer:fine)]:hover:bg-red-500 disabled:cursor-not-allowed disabled:opacity-35"
-                  >
-                    {starting ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Trash2 className="h-3.5 w-3.5" />
+                  <div className="flex min-w-0 flex-1 flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
+                    {preview && (
+                      <>
+                        <label
+                          htmlFor="x-delete-confirm-input"
+                          className="shrink-0 text-xs text-[var(--fg-secondary)]"
+                        >
+                          Ketik{' '}
+                          <code className="rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--fg-primary)] select-all">
+                            {expectedPhrase}
+                          </code>
+                        </label>
+                        <input
+                          id="x-delete-confirm-input"
+                          type="text"
+                          autoComplete="off"
+                          spellCheck={false}
+                          value={confirmText}
+                          onChange={(e) => setConfirmText(e.target.value)}
+                          placeholder={expectedPhrase}
+                          className="field-input !min-h-9 max-w-xs !py-1.5 font-mono !text-xs"
+                        />
+                      </>
                     )}
-                    <AnimatePresence mode="popLayout">
-                      <motion.span
-                        key={selectionMode === 'manual-pick' ? `pick-${manualPickIds.size}` : activePreset}
-                        initial={{ opacity: 0, filter: blur.icon }}
-                        animate={{ opacity: 1, filter: 'blur(0px)' }}
-                        exit={{ opacity: 0, filter: blur.icon }}
-                        transition={swapTransition}
-                      >
-                        {starting
-                          ? 'Memulai...'
-                          : selectionMode === 'manual-pick'
-                            ? `Hapus ${manualPickIds.size} Tweet Terpilih`
-                            : 'Hapus Permanen Sesuai Filter'}
-                      </motion.span>
-                    </AnimatePresence>
-                  </motion.button>
+                  </div>
+
+                  <div className="flex shrink-0 items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={onClose}
+                      className="btn-secondary !min-h-9 !px-3.5 !text-xs"
+                    >
+                      Batal
+                    </button>
+                    <motion.button
+                      type="button"
+                      disabled={!canStart}
+                      whileTap={
+                        reduce || !canStart ? undefined : { transform: `scale(${scale.press})` }
+                      }
+                      transition={pressSpring}
+                      onClick={() => void handleStartDelete()}
+                      className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-red-600 px-4 text-xs font-semibold text-white transition-colors [@media(hover:hover)_and_(pointer:fine)]:hover:bg-red-500 disabled:cursor-not-allowed disabled:opacity-35"
+                    >
+                      {starting ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Trash2 className="h-3.5 w-3.5" />
+                      )}
+                      <AnimatePresence mode="popLayout">
+                        <motion.span
+                          key={
+                            selectionMode === 'manual-pick'
+                              ? `pick-${manualPickIds.size}`
+                              : `${activePreset}-${liveCounts.deleteCount}`
+                          }
+                          initial={{ opacity: 0, filter: blur.icon }}
+                          animate={{ opacity: 1, filter: 'blur(0px)' }}
+                          exit={{ opacity: 0, filter: blur.icon }}
+                          transition={swapTransition}
+                        >
+                          {starting
+                            ? 'Memulai...'
+                            : selectionMode === 'manual-pick'
+                              ? `Hapus ${manualPickIds.size} terpilih`
+                              : 'Hapus permanen'}
+                        </motion.span>
+                      </AnimatePresence>
+                    </motion.button>
+                  </div>
                 </>
               )}
             </div>

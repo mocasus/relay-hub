@@ -1,4 +1,5 @@
 import { useMemo, useState, type FormEvent } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -137,6 +138,7 @@ export function OverviewTab({
   onNavigate,
   onNotify,
 }: OverviewTabProps) {
+  const prefersReducedMotion = useReducedMotion();
   const [busyAction, setBusyAction] = useState(false);
   const [setupExpanded, setSetupExpanded] = useState<boolean | null>(null);
   const [cookieDrawerOpen, setCookieDrawerOpen] = useState(false);
@@ -411,58 +413,70 @@ export function OverviewTab({
         <button
           type="button"
           onClick={() => onNavigate('queue')}
-          className="group px-5 py-4 text-left transition-colors hover:bg-[var(--bg-hover)]"
+          className="kpi-cell group relative px-5 py-5 text-left transition-colors hover:bg-[var(--bg-hover)]"
         >
           <span className="flex items-center justify-between text-xs text-[var(--fg-secondary)]">
-            <span>Terkirim 24 jam</span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-1.5 w-1.5 rounded-full bg-[var(--signal-live)]" />
+              Terkirim 24 jam
+            </span>
             <ArrowUpRight className="h-3.5 w-3.5 opacity-0 transition-[transform,opacity] duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:opacity-100" />
           </span>
-          <span className="mt-2 block font-mono text-3xl font-semibold tracking-tight tabular-nums text-[var(--fg-primary)]">
+          <span className="mt-2.5 block font-mono text-[2rem] leading-none font-semibold tracking-[-0.03em] tabular-nums text-[var(--fg-primary)]">
             <AnimatedNumber value={overview.counts.delivered24h} />
+          </span>
+          <span className="mt-2 block text-[11px] text-[var(--fg-secondary)]">
+            pengiriman berhasil
           </span>
         </button>
 
         <button
           type="button"
           onClick={() => onNavigate('sources')}
-          className="group border-l border-[var(--border-hairline)] px-5 py-4 text-left transition-colors hover:bg-[var(--bg-hover)] sm:border-l-0"
+          className="kpi-cell group relative border-l border-[var(--border-hairline)] px-5 py-5 text-left transition-colors hover:bg-[var(--bg-hover)] sm:border-l-0"
         >
           <span className="flex items-center justify-between text-xs text-[var(--fg-secondary)]">
             <span>Sources aktif</span>
             <ArrowUpRight className="h-3.5 w-3.5 opacity-0 transition-[transform,opacity] duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:opacity-100" />
           </span>
-          <span className="mt-2 block font-mono text-3xl font-semibold tracking-tight tabular-nums text-[var(--fg-primary)]">
+          <span className="mt-2.5 block font-mono text-[2rem] leading-none font-semibold tracking-[-0.03em] tabular-nums text-[var(--fg-primary)]">
             <AnimatedNumber value={overview.counts.activeSources} />
             <span className="text-base font-normal text-[var(--fg-secondary)]">
               /{overview.counts.sources}
             </span>
+          </span>
+          <span className="mt-2 block text-[11px] text-[var(--fg-secondary)]">
+            akun dipantau otomatis
           </span>
         </button>
 
         <button
           type="button"
           onClick={() => onNavigate('routes')}
-          className="group border-t border-[var(--border-hairline)] px-5 py-4 text-left transition-colors hover:bg-[var(--bg-hover)] sm:border-t-0"
+          className="kpi-cell group relative border-t border-[var(--border-hairline)] px-5 py-5 text-left transition-colors hover:bg-[var(--bg-hover)] sm:border-t-0"
         >
           <span className="flex items-center justify-between text-xs text-[var(--fg-secondary)]">
             <span>Routes aktif</span>
             <ArrowUpRight className="h-3.5 w-3.5 opacity-0 transition-[transform,opacity] duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:opacity-100" />
           </span>
-          <span className="mt-2 block font-mono text-3xl font-semibold tracking-tight tabular-nums text-[var(--fg-primary)]">
+          <span className="mt-2.5 block font-mono text-[2rem] leading-none font-semibold tracking-[-0.03em] tabular-nums text-[var(--fg-primary)]">
             <AnimatedNumber value={overview.counts.routes} />
+          </span>
+          <span className="mt-2 block text-[11px] text-[var(--fg-secondary)]">
+            jalur distribusi tersambung
           </span>
         </button>
 
         <button
           type="button"
           onClick={() => onNavigate('queue')}
-          className="group border-t border-l border-[var(--border-hairline)] px-5 py-4 text-left transition-colors hover:bg-[var(--bg-hover)] sm:border-t-0 sm:border-l-0"
+          className="kpi-cell group relative border-t border-l border-[var(--border-hairline)] px-5 py-5 text-left transition-colors hover:bg-[var(--bg-hover)] sm:border-t-0 sm:border-l-0"
         >
           <span className="flex items-center justify-between text-xs text-[var(--fg-secondary)]">
             <span>Antrean / Gagal</span>
             <ArrowUpRight className="h-3.5 w-3.5 opacity-0 transition-[transform,opacity] duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:opacity-100" />
           </span>
-          <span className="mt-2 block font-mono text-3xl font-semibold tracking-tight tabular-nums text-[var(--fg-primary)]">
+          <span className="mt-2.5 block font-mono text-[2rem] leading-none font-semibold tracking-[-0.03em] tabular-nums text-[var(--fg-primary)]">
             <AnimatedNumber value={overview.counts.pending + overview.counts.drafts} />
             <span className="mx-1.5 text-base font-normal text-[var(--fg-secondary)]">/</span>
             <span
@@ -474,6 +488,9 @@ export function OverviewTab({
             >
               <AnimatedNumber value={overview.counts.failed} />
             </span>
+          </span>
+          <span className="mt-2 block text-[11px] text-[var(--fg-secondary)]">
+            {overview.counts.failed > 0 ? 'perlu dicek di antrean' : 'antrean berjalan bersih'}
           </span>
         </button>
       </SpotlightCard>
@@ -535,112 +552,123 @@ export function OverviewTab({
             </div>
           </div>
 
-          {showSetupBody && (
-            <div className="grid divide-y divide-[var(--border-hairline)] border-t border-[var(--border-hairline)] md:grid-cols-3 md:divide-x md:divide-y-0">
-              {/* Step 1: WhatsApp */}
-              <div className="flex flex-col justify-between gap-3 p-4">
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-2 text-xs font-medium text-[var(--fg-primary)]">
-                      <span className="font-mono text-[11px] text-[var(--fg-secondary)]">01</span>
-                      <PlatformIcon platform="whatsapp-channel" size={14} branded />
-                      WhatsApp
-                    </span>
-                    {isConnected ? (
-                      <CheckCircle2 className="h-4 w-4 text-[var(--signal-live)]" />
+          <AnimatePresence initial={false}>
+            {showSetupBody && (
+              <motion.div
+                key="setup-checklist-body"
+                initial={prefersReducedMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                animate={prefersReducedMotion ? { opacity: 1 } : { height: 'auto', opacity: 1 }}
+                exit={prefersReducedMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                transition={{ duration: 0.22, ease: [0.23, 1, 0.32, 1] }}
+                className="overflow-hidden"
+              >
+                <div className="grid divide-y divide-[var(--border-hairline)] border-t border-[var(--border-hairline)] md:grid-cols-3 md:divide-x md:divide-y-0">
+                  {/* Step 1: WhatsApp */}
+                  <div className="flex flex-col justify-between gap-3 p-4">
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-2 text-xs font-medium text-[var(--fg-primary)]">
+                          <span className="font-mono text-[11px] text-[var(--fg-secondary)]">01</span>
+                          <PlatformIcon platform="whatsapp-channel" size={14} branded />
+                          WhatsApp
+                        </span>
+                        {isConnected ? (
+                          <CheckCircle2 className="h-4 w-4 text-[var(--signal-live)]" />
+                        ) : (
+                          <span className="font-mono text-[10px] text-[var(--fg-secondary)]">Belum</span>
+                        )}
+                      </div>
+                      <p className="text-xs leading-relaxed text-[var(--fg-secondary)]">
+                        {isConnected
+                          ? 'WhatsApp terhubung. Kamu bisa impor semua saluran Owner/Admin sekaligus.'
+                          : 'Scan QR dari HP agar RelayHub bisa mengirim ke Saluran WhatsApp kamu.'}
+                      </p>
+                    </div>
+
+                    {!isConnected ? (
+                      <button type="button" onClick={onOpenQr} className="btn-primary !min-h-8 w-full !text-xs">
+                        <QrCode className="h-3.5 w-3.5" />
+                        Hubungkan via QR
+                      </button>
                     ) : (
-                      <span className="font-mono text-[10px] text-[var(--fg-secondary)]">Belum</span>
+                      <button
+                        type="button"
+                        disabled={busyAction}
+                        onClick={() => void handleOneClickImportChannels()}
+                        className="btn-secondary !min-h-8 w-full !text-xs"
+                      >
+                        <RefreshCw className={`h-3.5 w-3.5 ${busyAction ? 'spin-refresh' : ''}`} />
+                        Auto-Impor Saluran WA
+                      </button>
                     )}
                   </div>
-                  <p className="text-xs leading-relaxed text-[var(--fg-secondary)]">
-                    {isConnected
-                      ? 'WhatsApp terhubung. Kamu bisa impor semua saluran Owner/Admin sekaligus.'
-                      : 'Scan QR dari HP agar RelayHub bisa mengirim ke Saluran WhatsApp kamu.'}
-                  </p>
-                </div>
 
-                {!isConnected ? (
-                  <button type="button" onClick={onOpenQr} className="btn-primary !min-h-8 w-full !text-xs">
-                    <QrCode className="h-3.5 w-3.5" />
-                    Hubungkan via QR
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    disabled={busyAction}
-                    onClick={() => void handleOneClickImportChannels()}
-                    className="btn-secondary !min-h-8 w-full !text-xs"
-                  >
-                    <RefreshCw className={`h-3.5 w-3.5 ${busyAction ? 'spin-refresh' : ''}`} />
-                    Auto-Impor Saluran WA
-                  </button>
-                )}
-              </div>
+                  {/* Step 2: Cookie X */}
+                  <div className="flex flex-col justify-between gap-3 p-4">
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-2 text-xs font-medium text-[var(--fg-primary)]">
+                          <span className="font-mono text-[11px] text-[var(--fg-secondary)]">02</span>
+                          <PlatformIcon platform="x" size={13} />
+                          Cookie X
+                        </span>
+                        {xConfigured ? (
+                          <CheckCircle2 className="h-4 w-4 text-[var(--signal-live)]" />
+                        ) : (
+                          <span className="font-mono text-[10px] text-[var(--fg-secondary)]">Guest</span>
+                        )}
+                      </div>
+                      <p className="text-xs leading-relaxed text-[var(--fg-secondary)]">
+                        {xConfigured
+                          ? 'Sesi Cookie X aktif. Timeline, foto, dan video MP4 siap diambil stabil.'
+                          : 'Tempel Export JSON Cookie-Editor atau Copy as cURL sekali saja agar stabil.'}
+                      </p>
+                    </div>
 
-              {/* Step 2: Cookie X */}
-              <div className="flex flex-col justify-between gap-3 p-4">
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-2 text-xs font-medium text-[var(--fg-primary)]">
-                      <span className="font-mono text-[11px] text-[var(--fg-secondary)]">02</span>
-                      <PlatformIcon platform="x" size={13} />
-                      Cookie X
-                    </span>
-                    {xConfigured ? (
-                      <CheckCircle2 className="h-4 w-4 text-[var(--signal-live)]" />
-                    ) : (
-                      <span className="font-mono text-[10px] text-[var(--fg-secondary)]">Guest</span>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => setCookieDrawerOpen(true)}
+                      className={`!min-h-8 w-full !text-xs ${xConfigured ? 'btn-secondary' : 'btn-primary'}`}
+                    >
+                      <ClipboardPaste className="h-3.5 w-3.5" />
+                      {xConfigured ? 'Ganti Cookie X' : 'Tempel Cookie X (1-Klik)'}
+                    </button>
                   </div>
-                  <p className="text-xs leading-relaxed text-[var(--fg-secondary)]">
-                    {xConfigured
-                      ? 'Sesi Cookie X aktif. Timeline, foto, dan video MP4 siap diambil stabil.'
-                      : 'Tempel Export JSON Cookie-Editor atau Copy as cURL sekali saja agar stabil.'}
-                  </p>
-                </div>
 
-                <button
-                  type="button"
-                  onClick={() => setCookieDrawerOpen(true)}
-                  className={`!min-h-8 w-full !text-xs ${xConfigured ? 'btn-secondary' : 'btn-primary'}`}
-                >
-                  <ClipboardPaste className="h-3.5 w-3.5" />
-                  {xConfigured ? 'Ganti Cookie X' : 'Tempel Cookie X (1-Klik)'}
-                </button>
-              </div>
+                  {/* Step 3: Pipeline */}
+                  <div className="flex flex-col justify-between gap-3 p-4">
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-2 text-xs font-medium text-[var(--fg-primary)]">
+                          <span className="font-mono text-[11px] text-[var(--fg-secondary)]">03</span>
+                          Jalur Auto-Post
+                        </span>
+                        {pipelineReady ? (
+                          <CheckCircle2 className="h-4 w-4 text-[var(--signal-live)]" />
+                        ) : (
+                          <span className="font-mono text-[10px] text-[var(--fg-secondary)]">Perlu</span>
+                        )}
+                      </div>
+                      <p className="text-xs leading-relaxed text-[var(--fg-secondary)]">
+                        {pipelineReady
+                          ? `${routes.length} route aktif menghubungkan ${sources.length} sumber ke ${destinations.length} tujuan.`
+                          : 'Isi username X + pilih Saluran WA — otomatis buat Source, Tujuan, dan Route sekaligus.'}
+                      </p>
+                    </div>
 
-              {/* Step 3: Pipeline */}
-              <div className="flex flex-col justify-between gap-3 p-4">
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-2 text-xs font-medium text-[var(--fg-primary)]">
-                      <span className="font-mono text-[11px] text-[var(--fg-secondary)]">03</span>
-                      Jalur Auto-Post
-                    </span>
-                    {pipelineReady ? (
-                      <CheckCircle2 className="h-4 w-4 text-[var(--signal-live)]" />
-                    ) : (
-                      <span className="font-mono text-[10px] text-[var(--fg-secondary)]">Perlu</span>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => void openQuickPipelineDrawer()}
+                      className={`!min-h-8 w-full !text-xs ${pipelineReady ? 'btn-secondary' : 'btn-primary'}`}
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      {pipelineReady ? 'Tambah Jalur Cepat' : 'Buat Jalur 1-Klik'}
+                    </button>
                   </div>
-                  <p className="text-xs leading-relaxed text-[var(--fg-secondary)]">
-                    {pipelineReady
-                      ? `${routes.length} route aktif menghubungkan ${sources.length} sumber ke ${destinations.length} tujuan.`
-                      : 'Isi username X + pilih Saluran WA — otomatis buat Source, Tujuan, dan Route sekaligus.'}
-                  </p>
                 </div>
-
-                <button
-                  type="button"
-                  onClick={() => void openQuickPipelineDrawer()}
-                  className={`!min-h-8 w-full !text-xs ${pipelineReady ? 'btn-secondary' : 'btn-primary'}`}
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  {pipelineReady ? 'Tambah Jalur Cepat' : 'Buat Jalur 1-Klik'}
-                </button>
-              </div>
-            </div>
-          )}
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
       </section>
 

@@ -1,5 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   Activity,
   AlertTriangle,
@@ -139,6 +140,7 @@ const ENGINE_MODES: Array<{
 ];
 
 export function App() {
+  const prefersReducedMotion = useReducedMotion();
   const [tab, setTab] = useState<TabKey>('overview');
   const [theme, setTheme] = useState<ThemeMode>(() => {
     if (typeof window === 'undefined') return 'dark';
@@ -590,9 +592,12 @@ export function App() {
   return (
     <div className="min-h-dvh bg-[var(--bg-canvas)] text-[var(--fg-primary)]">
       {/* Fixed Left Navigation Rail with Integrated Engine Mode */}
-      <aside className="hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-40 lg:flex lg:w-56 lg:flex-col lg:border-r lg:border-[var(--border-hairline)] lg:bg-[var(--bg-canvas)]">
-        <div className="flex h-14 items-center border-b border-[var(--border-hairline)] px-5">
+      <aside className="hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-40 lg:flex lg:w-60 lg:flex-col lg:border-r lg:border-[var(--border-hairline)] lg:bg-[var(--bg-rail)]">
+        <div className="flex h-14 items-center justify-between border-b border-[var(--border-hairline)] px-4">
           <RelayHubLogo size={22} mode={relayMode} />
+          <span className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--fg-secondary)]">
+            v2.2
+          </span>
         </div>
 
         {/* Multi-Workspace Switcher + Linear-Style Sidebar Command Trigger */}
@@ -813,9 +818,9 @@ export function App() {
       </aside>
 
       {/* Main Column */}
-      <div className="flex min-h-dvh min-w-0 flex-1 flex-col lg:pl-56">
-        {/* Clean Simplified Top Bar */}
-        <header className="sticky top-0 z-30 border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)]/90 backdrop-blur-xs">
+      <div className="main-stage flex min-h-dvh min-w-0 flex-1 flex-col lg:pl-60">
+        {/* Frosted Architectural Top Bar */}
+        <header className="sticky top-0 z-30 border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)]/78 backdrop-blur-md">
           <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-2 px-4 sm:gap-3 sm:px-8">
             <div className="flex min-w-0 items-center gap-3">
               <span className="shrink-0 sm:hidden">
@@ -824,9 +829,19 @@ export function App() {
               <span className="hidden shrink-0 sm:inline lg:hidden">
                 <RelayHubLogo size={20} mode={relayMode} />
               </span>
-              <span className="hidden truncate text-sm font-medium text-[var(--fg-primary)] lg:inline">
-                {activeNav.label}
-              </span>
+              <div className="hidden min-w-0 items-center gap-2.5 lg:flex">
+                <span className="truncate text-[14px] font-semibold tracking-[-0.015em] text-[var(--fg-primary)]">
+                  {activeNav.label}
+                </span>
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-0.5 font-mono text-[10px] text-[var(--fg-secondary)]">
+                  <span
+                    aria-hidden="true"
+                    className={`h-1.5 w-1.5 rounded-full ${relayMode === 'autopilot' ? 'live-dot' : ''}`}
+                    style={{ backgroundColor: activeModeMeta.dotColor }}
+                  />
+                  {activeModeMeta.label}
+                </span>
+              </div>
             </div>
 
             {/* Minimal Status & Action Cluster */}
@@ -1023,14 +1038,26 @@ export function App() {
                   type="button"
                   onClick={() => setTab(key)}
                   aria-current={active ? 'page' : undefined}
-                  className={`inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-md px-3 text-xs font-medium transition-colors ${
+                  className={`relative inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-md px-3 text-xs font-medium transition-colors ${
                     active
-                      ? 'bg-[var(--bg-active)] text-[var(--fg-primary)]'
+                      ? 'text-[var(--fg-primary)]'
                       : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
                   }`}
                 >
-                  <Icon className="h-3.5 w-3.5" strokeWidth={1.7} />
-                  <span>{label}</span>
+                  {active && (
+                    <motion.span
+                      layoutId="mobile-nav-pill"
+                      transition={
+                        prefersReducedMotion
+                          ? { duration: 0 }
+                          : { duration: 0.22, ease: [0.23, 1, 0.32, 1] }
+                      }
+                      aria-hidden="true"
+                      className="absolute inset-0 rounded-md border border-[var(--border-strong)] bg-[var(--bg-active)]"
+                    />
+                  )}
+                  <Icon className="relative z-10 h-3.5 w-3.5" strokeWidth={1.7} />
+                  <span className="relative z-10">{label}</span>
                 </button>
               );
             })}
@@ -1164,49 +1191,56 @@ export function App() {
         </main>
       </div>
 
-      {/* Sonner-style Floating Toast with Pause-on-Hover Progress Bar */}
-      {notice &&
-        createPortal(
-          <div
-            key={notice.id}
-            role="status"
-            style={{
-              borderColor: notice.isError ? 'var(--signal-err-border)' : 'var(--signal-live-border)',
-              backgroundColor: 'var(--bg-surface)',
-              color: 'var(--fg-primary)',
-            }}
-            className="toast-shell animate-toast fixed right-4 bottom-4 left-4 z-50 overflow-hidden rounded-xl border px-4 py-3 text-sm shadow-2xl sm:left-auto sm:w-full sm:max-w-md"
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                {notice.isError ? (
-                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--signal-err)]" />
-                ) : (
-                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[var(--signal-live)]" />
-                )}
-                <p className="min-w-0 flex-1 break-words text-xs leading-relaxed text-[var(--fg-primary)]">
-                  {notice.text}
-                </p>
+      {/* Sonner-style Floating Toast with Motion Enter/Exit & Pause-on-Hover Progress Bar */}
+      {createPortal(
+        <AnimatePresence>
+          {notice && (
+            <motion.div
+              key={notice.id}
+              role="status"
+              initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 16, scale: 0.97 }}
+              animate={prefersReducedMotion ? { opacity: 1 } : { opacity: 1, y: 0, scale: 1 }}
+              exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 10, scale: 0.97 }}
+              transition={{ duration: 0.22, ease: [0.23, 1, 0.32, 1] }}
+              style={{
+                borderColor: notice.isError ? 'var(--signal-err-border)' : 'var(--signal-live-border)',
+                backgroundColor: 'var(--bg-surface)',
+                color: 'var(--fg-primary)',
+              }}
+              className="toast-shell fixed right-4 bottom-4 left-4 z-50 overflow-hidden rounded-xl border px-4 py-3 text-sm shadow-2xl backdrop-blur-md sm:left-auto sm:w-full sm:max-w-md"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                  {notice.isError ? (
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--signal-err)]" />
+                  ) : (
+                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[var(--signal-live)]" />
+                  )}
+                  <p className="min-w-0 flex-1 break-words text-xs leading-relaxed text-[var(--fg-primary)]">
+                    {notice.text}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setNotice(null)}
+                  className="shrink-0 rounded p-1 text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-active)] hover:text-[var(--fg-primary)]"
+                  aria-label="Tutup notifikasi"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setNotice(null)}
-                className="shrink-0 rounded p-1 text-[var(--fg-secondary)] hover:bg-[var(--bg-active)] hover:text-[var(--fg-primary)]"
-                aria-label="Tutup notifikasi"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-            {!notice.isError && (
-              <div
-                aria-hidden="true"
-                className="toast-progress"
-                style={{ backgroundColor: 'var(--signal-live)' }}
-              />
-            )}
-          </div>,
-          document.body
-        )}
+              {!notice.isError && (
+                <div
+                  aria-hidden="true"
+                  className="toast-progress"
+                  style={{ backgroundColor: 'var(--signal-live)' }}
+                />
+              )}
+            </motion.div>
+          )}
+        </AnimatePresence>,
+        document.body
+      )}
 
       {cmdOpen && (
         <Suspense fallback={null}>
