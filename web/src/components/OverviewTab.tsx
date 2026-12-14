@@ -155,6 +155,8 @@ export function OverviewTab({
   const [runningQuickSetup, setRunningQuickSetup] = useState(false);
 
   const parsedCookie = useMemo(() => parseXCookieInput(rawCookiePaste), [rawCookiePaste]);
+  const sourceMap = useMemo(() => new Map(sources.map((s) => [s.id, s])), [sources]);
+  const destMap = useMemo(() => new Map(destinations.map((d) => [d.id, d])), [destinations]);
 
   if (!overview) {
     if (loading) return <TabSkeleton variant="overview" />;
@@ -174,8 +176,6 @@ export function OverviewTab({
   const showSetupBody = setupExpanded ?? !allReady;
 
   const activeModeInfo = RELAY_MODES.find((m) => m.key === relayMode) ?? RELAY_MODES[0];
-  const sourceMap = new Map(sources.map((s) => [s.id, s]));
-  const destMap = new Map(destinations.map((d) => [d.id, d]));
 
   async function handleSwitchDriver(driver: WhatsAppDriver) {
     if (driver === wa.driver) return;

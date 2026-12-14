@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { computeContentFingerprint } from '../engine/dedup.js';
 
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS settings (
@@ -60,6 +61,8 @@ CREATE TABLE IF NOT EXISTS destinations (
   config_json TEXT NOT NULL,
   watermark_mode TEXT NOT NULL DEFAULT 'inherit',
   watermark_json TEXT,
+  hashtag_mode TEXT NOT NULL DEFAULT 'inherit',
+  hashtag_allowlist_json TEXT NOT NULL DEFAULT '[]',
   enabled INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -103,6 +106,9 @@ CREATE TABLE IF NOT EXISTS deliveries (
   external_message_id TEXT,
   rendered_text TEXT,
   last_error TEXT,
+  content_hash TEXT,
+  title_hash TEXT,
+  canonical_url TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now')),
   UNIQUE(route_id, item_id)
@@ -113,6 +119,7 @@ CREATE INDEX IF NOT EXISTS idx_deliveries_queue
 
 CREATE INDEX IF NOT EXISTS idx_items_source_published
   ON items(source_id, published_at DESC);
+
 
 CREATE TABLE IF NOT EXISTS scheduled_posts (
   id TEXT PRIMARY KEY,
@@ -146,8 +153,13 @@ function runV2Migrations(db: DatabaseSync): void {
   ensureColumn(db, 'destinations', 'wa_account_id', "TEXT NOT NULL DEFAULT 'primary'");
   ensureColumn(db, 'destinations', 'watermark_mode', "TEXT NOT NULL DEFAULT 'inherit'");
   ensureColumn(db, 'destinations', 'watermark_json', 'TEXT');
+  ensureColumn(db, 'destinations', 'hashtag_mode', "TEXT NOT NULL DEFAULT 'inherit'");
+  ensureColumn(db, 'destinations', 'hashtag_allowlist_json', "TEXT NOT NULL DEFAULT '[]'");
   ensureColumn(db, 'routes', 'workspace_id', "TEXT NOT NULL DEFAULT 'default'");
   ensureColumn(db, 'scheduled_posts', 'workspace_id', "TEXT NOT NULL DEFAULT 'default'");
+  ensureColumn(db, 'deliveries', 'content_hash', 'TEXT');
+  ensureColumn(db, 'deliveries', 'title_hash', 'TEXT');
+  ensureColumn(db, 'deliveries', 'canonical_url', 'TEXT');
 
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_wa_accounts_workspace ON wa_accounts(workspace_id);
@@ -155,7 +167,44 @@ function runV2Migrations(db: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS idx_destinations_workspace ON destinations(workspace_id);
     CREATE INDEX IF NOT EXISTS idx_routes_workspace ON routes(workspace_id);
     CREATE INDEX IF NOT EXISTS idx_uploads_workspace ON media_uploads(workspace_id, kind);
+    CREATE INDEX IF NOT EXISTS idx_deliveries_dest_content_hash ON deliveries(destination_id, content_hash);
+    CREATE INDEX IF NOT EXISTS idx_deliveries_dest_canonical_url ON deliveries(destination_id, canonical_url);
+    CREATE INDEX IF NOT EXISTS idx_deliveries_dest_title_hash ON deliveries(destination_id, title_hash);
+    CREATE INDEX IF NOT EXISTS idx_deliveries_dest_created_at ON deliveries(destination_id, created_at DESC);
   `);
+
+  // Backfill smart-dedup fingerprints for legacy deliveries (bounded, idempotent)
+  const legacyRows = db
+    .prepare(
+      `SELECT d.id AS id, i.text AS item_text, i.url AS item_url, i.media_json AS item_media_json
+       FROM deliveries d
+       JOIN items i ON i.id = d.item_id
+       WHERE d.content_hash IS NULL
+       LIMIT 1000`
+    )
+    .all() as Array<{ id: string; item_text: string | null; item_url: string | null; item_media_json: string | null }>;
+  if (legacyRows.length) {
+    const updateFp = db.prepare(
+      'UPDATE deliveries SET content_hash = ?, title_hash = ?, canonical_url = ? WHERE id = ?'
+    );
+    for (const row of legacyRows) {
+      let media: Array<{ url: string }> = [];
+      try {
+        const parsed = row.item_media_json ? JSON.parse(row.item_media_json) : [];
+        if (Array.isArray(parsed)) {
+          media = parsed.filter((m) => m && typeof m.url === 'string');
+        }
+      } catch {
+        media = [];
+      }
+      const fp = computeContentFingerprint({
+        text: row.item_text || '',
+        url: row.item_url || undefined,
+        media,
+      });
+      updateFp.run(fp.textHash, fp.titleHash, fp.canonicalUrl, row.id);
+    }
+  }
 
   // Auto-seed Default Workspace inheriting legacy global relayMode & watermark
   const existingDefaultWs = db

@@ -287,4 +287,44 @@ describe('Poller baseline seeding, deduplication, and worker delivery', () => {
 
     db.close();
   });
+
+  it('stores a Jam tenang reason on quiet-hours delayed deliveries', async () => {
+    const db = createDatabase(':memory:');
+    const repo = new RelayRepository(db);
+
+    const source = repo.createSource({ type: 'x', name: '@quiet_demo', config: { username: 'quiet_demo' } });
+    repo.updateSource(source.id, { seeded: true });
+    const dest = repo.createDestination({
+      type: 'whatsapp-channel',
+      name: 'Saluran Quiet',
+      config: { channelJid: '120363000098@newsletter' },
+    });
+
+    repo.createRoute({
+      sourceId: source.id,
+      destinationId: dest.id,
+      autoPublish: true,
+      filters: {
+        quietHoursStart: '00:00',
+        quietHoursEnd: '23:59',
+      },
+    });
+
+    const mockAdapter: SourceAdapter = {
+      type: 'x',
+      label: 'Mock X',
+      validateConfig: () => {},
+      fetchLatest: async () => [makePost('501', 'Quiet hours poller post')],
+    };
+
+    const poller = new SourcePoller(repo, () => mockAdapter);
+    const result = await poller.pollSource(source.id);
+    expect(result.enqueuedCount).toBe(1);
+
+    const [delivery] = repo.listDeliveries();
+    expect(delivery.status).toBe('PENDING');
+    expect(delivery.lastError).toContain('Jam tenang: pengiriman ditunda');
+
+    db.close();
+  });
 });

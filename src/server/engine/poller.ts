@@ -2,12 +2,14 @@ import type { NormalizedPost, SourceType } from '../../shared/types.js';
 import type { RelayRepository } from '../db/repositories.js';
 import { getSourceAdapter } from '../adapters/sources/registry.js';
 import type { SourceAdapter } from '../adapters/sources/types.js';
+import { resolveEffectiveHashtagFilters } from '../../shared/types.js';
 import { computeQuietHoursDelaySec, passesRouteFilters, renderTemplate } from './template.js';
 import { combineSelfThreads } from './thread-combiner.js';
 import { hubEvents } from './events.js';
 import { isXAuthFailure, sendSystemAlert } from './alerts.js';
 import { recordXPollFailure, recordXPollSuccess } from './x-health.js';
 import { logger } from '../logger.js';
+import { computeContentFingerprint } from './dedup.js';
 
 export function computeSourceBackoffSec(baseIntervalSec: number, consecutiveFailures: number): number {
   if (consecutiveFailures < 2) return baseIntervalSec;
@@ -21,6 +23,13 @@ export interface PollResult {
   newItemsCount: number;
   enqueuedCount: number;
   seededNow: boolean;
+}
+
+function quietHoursReason(delaySec: number): string | null {
+  if (delaySec <= 0) return null;
+  const humanize =
+    delaySec >= 60 ? `${Math.round(delaySec / 60)} menit` : `${delaySec} detik`;
+  return `Jam tenang: pengiriman ditunda ${humanize}`;
 }
 
 export class SourcePoller {
@@ -119,7 +128,7 @@ export class SourcePoller {
         if (!dest || !dest.enabled) continue;
 
         const verdict = passesRouteFilters(post, route.filters);
-        const renderedText = renderTemplate(route.template, post, route.filters);
+        const renderedText = renderTemplate(route.template, post, resolveEffectiveHashtagFilters(route.filters, dest));
 
         if (!verdict.allowed) {
           this.repo.enqueueDelivery({
@@ -133,10 +142,16 @@ export class SourcePoller {
           continue;
         }
 
+        const postFingerprint = computeContentFingerprint({
+          text: post.text,
+          url: post.url,
+          media: post.media,
+        });
+
         if (settings.dedupEnabled && route.filters.deduplicate !== false) {
           const dup = this.repo.hasRecentDuplicateForDestination(
             dest.id,
-            { text: post.text, url: post.url, excludeItemId: item.id },
+            { text: post.text, url: post.url, media: post.media, excludeItemId: item.id },
             settings.dedupWindowHours
           );
           if (dup.isDuplicate) {
@@ -146,7 +161,10 @@ export class SourcePoller {
               destinationId: dest.id,
               status: 'SKIPPED',
               renderedText,
-              lastError: `Auto-Dedup: ${dup.matchedReason} (${settings.dedupWindowHours}j terakhir)`,
+              lastError: `Auto-Dedup: duplikat dari ${dup.matchedSourceName ?? 'sumber lain'} — ${dup.matchedReason ?? 'teks sama'} (${settings.dedupWindowHours}j terakhir)`,
+              contentHash: postFingerprint.textHash,
+              titleHash: postFingerprint.titleHash,
+              canonicalUrl: postFingerprint.canonicalUrl,
             });
             continue;
           }
@@ -165,7 +183,11 @@ export class SourcePoller {
           destinationId: dest.id,
           status: shouldAutoPublish ? 'PENDING' : 'DRAFT',
           renderedText,
+          lastError: quietHoursReason(quietDelaySec),
           delaySec: quietDelaySec,
+          contentHash: postFingerprint.textHash,
+          titleHash: postFingerprint.titleHash,
+          canonicalUrl: postFingerprint.canonicalUrl,
         });
 
         if (created) {
@@ -285,7 +307,7 @@ export class SourcePoller {
 
         for (const { item, post } of routeEntries) {
           const verdict = passesRouteFilters(post, route.filters);
-          const renderedText = renderTemplate(route.template, post, route.filters);
+          const renderedText = renderTemplate(route.template, post, resolveEffectiveHashtagFilters(route.filters, dest));
 
           if (!verdict.allowed && !options?.forceEnqueueLatest) {
             this.repo.enqueueDelivery({
@@ -299,10 +321,16 @@ export class SourcePoller {
             continue;
           }
 
+          const postFingerprint = computeContentFingerprint({
+            text: post.text,
+            url: post.url,
+            media: post.media,
+          });
+
           if (!options?.forceEnqueueLatest && settings.dedupEnabled && route.filters.deduplicate !== false) {
             const dup = this.repo.hasRecentDuplicateForDestination(
               dest.id,
-              { text: post.text, url: post.url, excludeItemId: item.id },
+              { text: post.text, url: post.url, media: post.media, excludeItemId: item.id },
               settings.dedupWindowHours
             );
             if (dup.isDuplicate) {
@@ -312,7 +340,10 @@ export class SourcePoller {
                 destinationId: dest.id,
                 status: 'SKIPPED',
                 renderedText,
-                lastError: `Auto-Dedup: ${dup.matchedReason} (${settings.dedupWindowHours}j terakhir)`,
+                lastError: `Auto-Dedup: duplikat dari ${dup.matchedSourceName ?? 'sumber lain'} — ${dup.matchedReason ?? 'teks sama'} (${settings.dedupWindowHours}j terakhir)`,
+                contentHash: postFingerprint.textHash,
+                titleHash: postFingerprint.titleHash,
+                canonicalUrl: postFingerprint.canonicalUrl,
               });
               continue;
             }
@@ -330,8 +361,12 @@ export class SourcePoller {
             destinationId: dest.id,
             status: shouldAutoPublish ? 'PENDING' : 'DRAFT',
             renderedText,
+            lastError: quietHoursReason(quietDelaySec),
             forceReset: Boolean(options?.forceEnqueueLatest),
             delaySec: quietDelaySec,
+            contentHash: postFingerprint.textHash,
+            titleHash: postFingerprint.titleHash,
+            canonicalUrl: postFingerprint.canonicalUrl,
           });
 
           if (created) {

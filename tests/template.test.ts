@@ -1,9 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
+  applyHashtagMode,
   computeQuietHoursDelaySec,
   passesRouteFilters,
   renderTemplate,
 } from '../src/server/engine/template.js';
+import {
+  resolveEffectiveHashtagFilters,
+  resolveHashtagMode,
+} from '../src/shared/types.js';
 import { normalizeRettiwtTweet } from '../src/server/adapters/sources/x-rettiwt.js';
 import { DEFAULT_FILTERS } from '../src/server/db/repositories.js';
 
@@ -172,5 +177,146 @@ describe('Route filters and template engine', () => {
       publishedAt: '2026-12-08T00:00:00.000Z',
     });
     expect(rendered).toBe('Info & Promo: Promo A & B > hemat < 100k \'ok\'');
+  });
+});
+
+describe('stripHashtags transform', () => {
+  const postWith = (text: string) => ({
+    text,
+    authorName: 'Kuliner Semarang',
+    authorHandle: 'kulinersemarang',
+    url: 'https://x.com/kulinersemarang/status/1',
+    publishedAt: '2026-12-06T09:00:00.000Z',
+  });
+
+  it('removes #tag tokens and collapses leftover spaces', () => {
+    expect(
+      renderTemplate('{{text}}', postWith('Ayam bakar enak #Kuliner #Semarang banget'), {
+        ...DEFAULT_FILTERS,
+        stripHashtags: true,
+      })
+    ).toBe('Ayam bakar enak banget');
+
+    expect(
+      renderTemplate('{{text}}', postWith('#promo diskon besar'), {
+        ...DEFAULT_FILTERS,
+        stripHashtags: true,
+      })
+    ).toBe('diskon besar');
+  });
+
+  it('preserves hashtags by default and when unset', () => {
+    expect(renderTemplate('{{text}}', postWith('Ayam bakar #Kuliner enak'), DEFAULT_FILTERS)).toBe(
+      'Ayam bakar #Kuliner enak'
+    );
+    expect(renderTemplate('{{text}}', postWith('Ayam bakar #Kuliner enak'))).toBe(
+      'Ayam bakar #Kuliner enak'
+    );
+  });
+
+  it('never drops a post: filters run on raw text even if rendered text is empty', () => {
+    const filters = { ...DEFAULT_FILTERS, stripHashtags: true, minTextLength: 3 };
+    expect(passesRouteFilters({ text: '#promo', media: [], metadata: {} }, filters).allowed).toBe(true);
+    expect(renderTemplate('{{text}}', postWith('#promo'), filters)).toBe('');
+  });
+
+  it('includeKeywords match raw hashtags while outgoing text is stripped', () => {
+    const filters = { ...DEFAULT_FILTERS, stripHashtags: true, includeKeywords: ['#kuliner'] };
+    expect(
+      passesRouteFilters({ text: 'Ayam bakar #Kuliner enak', media: [], metadata: {} }, filters).allowed
+    ).toBe(true);
+    expect(renderTemplate('{{text}}', postWith('Ayam bakar #Kuliner enak'), filters)).toBe('Ayam bakar enak');
+  });
+
+  it('leaves mid-word hashes such as C# untouched', () => {
+    expect(
+      renderTemplate('{{text}}', postWith('belajar C#'), { ...DEFAULT_FILTERS, stripHashtags: true })
+    ).toBe('belajar C#');
+  });
+
+  it('preserves URL fragments while stripping standalone hashtags', () => {
+    expect(
+      renderTemplate('{{text}}', postWith('cek https://x.com/#frag #tag'), {
+        ...DEFAULT_FILTERS,
+        stripHashtags: true,
+      })
+    ).toBe('cek https://x.com/#frag');
+  });
+
+  it('removes unicode hashtags', () => {
+    expect(
+      renderTemplate('{{text}}', postWith('Makan #日本語タグ enak'), {
+        ...DEFAULT_FILTERS,
+        stripHashtags: true,
+      })
+    ).toBe('Makan enak');
+  });
+});
+
+describe('hashtagMode upgrade (keep/remove/unhash + allowlist)', () => {
+  const postWith = (text: string) => ({
+    text,
+    authorName: 'Kuliner Semarang',
+    authorHandle: 'kulinersemarang',
+    url: 'https://x.com/kulinersemarang/status/1',
+    publishedAt: '2026-12-06T09:00:00.000Z',
+  });
+
+  it('unhash removes # but keeps the word', () => {
+    expect(
+      renderTemplate('{{text}}', postWith('Ayam bakar enak #Kuliner #Semarang banget'), {
+        ...DEFAULT_FILTERS,
+        hashtagMode: 'unhash',
+      })
+    ).toBe('Ayam bakar enak Kuliner Semarang banget');
+    expect(applyHashtagMode('#promo diskon', 'unhash')).toBe('promo diskon');
+    expect(applyHashtagMode('belajar C# sekarang', 'unhash')).toBe('belajar C# sekarang');
+  });
+
+  it('allowlist is preserved in remove mode (case-insensitive, # entry normalized)', () => {
+    expect(
+      renderTemplate('{{text}}', postWith('Ayam bakar #Kuliner #Semarang enak'), {
+        ...DEFAULT_FILTERS,
+        hashtagMode: 'remove',
+        hashtagAllowlist: ['#KULINER'],
+      })
+    ).toBe('Ayam bakar #Kuliner enak');
+  });
+
+  it('allowlist is preserved with # in unhash mode', () => {
+    expect(
+      renderTemplate('{{text}}', postWith('Ayam bakar #Kuliner #Semarang enak'), {
+        ...DEFAULT_FILTERS,
+        hashtagMode: 'unhash',
+        hashtagAllowlist: ['kuliner'],
+      })
+    ).toBe('Ayam bakar #Kuliner Semarang enak');
+  });
+
+  it('resolveHashtagMode precedence: mode wins, legacy maps, unset keeps', () => {
+    expect(resolveHashtagMode({ hashtagMode: 'unhash', stripHashtags: true })).toBe('unhash');
+    expect(resolveHashtagMode({ hashtagMode: 'keep', stripHashtags: true })).toBe('keep');
+    expect(resolveHashtagMode({ stripHashtags: true })).toBe('remove');
+    expect(resolveHashtagMode({})).toBe('keep');
+    expect(resolveHashtagMode(undefined)).toBe('keep');
+    expect(resolveHashtagMode(null)).toBe('keep');
+  });
+
+  it('resolveEffectiveHashtagFilters: dest override wins, inherit leaves route unchanged', () => {
+    const routeRemove = { ...DEFAULT_FILTERS, hashtagMode: 'remove' as const, stripHashtags: true };
+    const overridden = resolveEffectiveHashtagFilters(routeRemove, {
+      hashtagMode: 'unhash',
+      hashtagAllowlist: ['Kuliner'],
+    });
+    expect(overridden.hashtagMode).toBe('unhash');
+    expect(overridden.hashtagAllowlist).toEqual(['Kuliner']);
+    expect(renderTemplate('{{text}}', postWith('Makan #Semarang enak #Kuliner'), overridden)).toBe(
+      'Makan Semarang enak #Kuliner'
+    );
+
+    const inherit = resolveEffectiveHashtagFilters(routeRemove, { hashtagMode: 'inherit', hashtagAllowlist: [] });
+    expect(inherit).toBe(routeRemove);
+    expect(inherit.hashtagMode).toBe('remove');
+    expect(resolveEffectiveHashtagFilters(routeRemove, null)).toBe(routeRemove);
   });
 });

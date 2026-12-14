@@ -19,13 +19,25 @@ async function getFreePort(): Promise<number> {
   });
 }
 
+async function removeDirWithRetry(dir: string): Promise<void> {
+  for (let attempt = 0; attempt < 10; attempt++) {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+      return;
+    } catch {
+      if (attempt === 9) return;
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+  }
+}
+
 describe('Background Daemon Manager', () => {
   const dirs: string[] = [];
 
   afterEach(async () => {
     for (const dir of dirs) {
       await stopDaemon({ dataDir: dir }).catch(() => {});
-      fs.rmSync(dir, { recursive: true, force: true });
+      await removeDirWithRetry(dir);
     }
     dirs.length = 0;
   });

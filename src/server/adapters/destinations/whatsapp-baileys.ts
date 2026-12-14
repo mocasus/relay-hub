@@ -51,6 +51,10 @@ function mapRawNewsletter(raw: RawMexNewsletter): WhatsAppChannelInfo | null {
   };
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error(message)), ms);
@@ -401,7 +405,11 @@ export class BaileysSessionManager {
       .sort((a, b) => a.name.localeCompare(b.name, 'id'));
   }
 
-  async publish(targetRef: string, payload: PublishPayload): Promise<{ externalMessageId: string }> {
+  async publish(
+    targetRef: string,
+    payload: PublishPayload,
+    opts?: { interMediaDelayMs?: number }
+  ): Promise<{ externalMessageId: string }> {
     if (!this.sock || this.status !== 'CONNECTED') {
       throw new Error(
         `Akun WhatsApp "${this.accountId}" belum terhubung. Klik "Hubungkan / Scan QR" di Dashboard.`
@@ -414,36 +422,57 @@ export class BaileysSessionManager {
       jid = resolved.id;
     }
 
-    const videos = payload.media.filter((m) => m.type === 'video' || m.type === 'gif');
-    const images = payload.media.filter((m) => m.type === 'image');
+    const mediaItems = payload.media.filter(
+      (m) => m.type === 'video' || m.type === 'gif' || m.type === 'image'
+    );
+    const gapMs = opts?.interMediaDelayMs ?? 1200;
 
-    try {
-      if (videos.length > 0) {
-        const primary = videos[0];
-        const res = await this.sock.sendMessage(jid, {
-          video: primary.buffer ? primary.buffer : { url: primary.url },
-          caption: payload.text,
-          mimetype: primary.mimeType || 'video/mp4',
+    if (mediaItems.length > 0) {
+      const sendOneMedia = async (item: (typeof mediaItems)[number], caption: string) => {
+        if (item.type === 'video' || item.type === 'gif') {
+          return this.sock!.sendMessage(jid, {
+            video: item.buffer ? item.buffer : { url: item.url },
+            caption,
+            mimetype: item.mimeType || 'video/mp4',
+            gifPlayback: item.type === 'gif',
+          });
+        }
+        return this.sock!.sendMessage(jid, {
+          image: item.buffer ? item.buffer : { url: item.url },
+          caption,
+          mimetype: item.mimeType || 'image/jpeg',
         });
-        return { externalMessageId: res?.key?.id || `baileys-${Date.now()}` };
+      };
+
+      let firstMessageId = '';
+      try {
+        const firstRes = await sendOneMedia(mediaItems[0], payload.text);
+        firstMessageId = firstRes?.key?.id || `baileys-${Date.now()}`;
+      } catch (mediaErr) {
+        logger.warn(
+          { err: mediaErr, jid, accountId: this.accountId },
+          'Baileys primary media upload failed, falling back to text post'
+        );
+        const fallbackText = payload.sourceUrl
+          ? `${payload.text}\n\n${payload.sourceUrl}`.trim()
+          : payload.text;
+        const res = await this.sock.sendMessage(jid, { text: fallbackText });
+        return { externalMessageId: res?.key?.id || `baileys-fallback-${Date.now()}` };
       }
 
-      if (images.length > 0) {
-        const primary = images[0];
-        const res = await this.sock.sendMessage(jid, {
-          image: primary.buffer ? primary.buffer : { url: primary.url },
-          caption: payload.text,
-          mimetype: primary.mimeType || 'image/jpeg',
-        });
-        return { externalMessageId: res?.key?.id || `baileys-${Date.now()}` };
+      for (let i = 1; i < mediaItems.length; i += 1) {
+        if (gapMs > 0) await sleep(gapMs);
+        try {
+          await sendOneMedia(mediaItems[i], '');
+        } catch (extraErr) {
+          logger.warn(
+            { err: extraErr, jid, accountId: this.accountId, index: i },
+            'Baileys additional media item failed, continuing remaining attachments'
+          );
+        }
       }
-    } catch (mediaErr) {
-      logger.warn({ err: mediaErr, jid, accountId: this.accountId }, 'Baileys media upload failed, falling back to text post');
-      const fallbackText = payload.sourceUrl
-        ? `${payload.text}\n\n${payload.sourceUrl}`.trim()
-        : payload.text;
-      const res = await this.sock.sendMessage(jid, { text: fallbackText });
-      return { externalMessageId: res?.key?.id || `baileys-fallback-${Date.now()}` };
+
+      return { externalMessageId: firstMessageId };
     }
 
     const res = await this.sock.sendMessage(jid, { text: payload.text });

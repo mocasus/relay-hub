@@ -17,6 +17,7 @@ import type {
 import type { RelayHubClient } from '../client.js';
 import type { CellBuffer } from './core/buffer.js';
 import type { KeyEvent } from './core/input.js';
+import type { CatalogRecommendation, TopicCluster } from '../../shared/catalog.js';
 
 export type TuiTabKey =
   | 'overview'
@@ -89,6 +90,16 @@ export type OverlayState =
   | null
   | { type: 'help' }
   | { type: 'command'; query: string; selectedIndex: number }
+  | {
+      type: 'catalog';
+      query: string;
+      phase: 'input' | 'loading' | 'results';
+      results: CatalogRecommendation[];
+      selectedIndex: number;
+      error: string | null;
+      topics: TopicCluster[];
+      topicLabel: string | null;
+    }
   | { type: 'workspace'; selectedIndex: number }
   | { type: 'mode'; selectedIndex: number }
   | { type: 'password'; value: string; error: string | null; submitting: boolean }
@@ -272,6 +283,7 @@ export interface TuiActions {
     items: PickerItem[];
     onSelect: (item: PickerItem) => Promise<void>;
   }) => void;
+  openCatalogSearch: () => void;
   openInlineEditor: (opts: {
     title: string;
     subtitle?: string;

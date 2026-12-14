@@ -713,4 +713,100 @@ describe('HTTP API smoke tests', () => {
       fresh.db.close();
     }
   });
+
+  it('supports catalog search and creating a source from catalog', async () => {
+    const searchRes = await fetch(`${baseUrl}/api/catalog/search?q=MLBB`);
+    expect(searchRes.status).toBe(200);
+    const searchData = (await searchRes.json()) as {
+      topic: { id: string } | null;
+      recommendations: Array<{ platform: string; catalogId: string }>;
+    };
+    expect(searchData.topic?.id).toBe('mlbb');
+    expect(searchData.recommendations.length).toBeGreaterThanOrEqual(5);
+    expect(searchData.recommendations.some((rec) => rec.platform === 'x')).toBe(true);
+
+    const emptyRes = await fetch(`${baseUrl}/api/catalog/search`);
+    expect(emptyRes.status).toBe(200);
+    const emptyData = (await emptyRes.json()) as {
+      recommendations: unknown[];
+      topics?: Array<{ id: string }>;
+    };
+    expect(emptyData.recommendations).toEqual([]);
+    expect((emptyData.topics ?? []).some((topic) => topic.id === 'mlbb')).toBe(true);
+
+    const topicsRes = await fetch(`${baseUrl}/api/catalog/topics`);
+    expect(topicsRes.status).toBe(200);
+    const topicsData = (await topicsRes.json()) as { topics: Array<{ id: string }> };
+    expect(topicsData.topics.some((topic) => topic.id === 'mlbb')).toBe(true);
+
+    const badRes = await fetch(`${baseUrl}/api/sources/from-catalog`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ catalogId: 'tidak-ada' }),
+    });
+    expect(badRes.status).toBe(404);
+    const badData = (await badRes.json()) as { error?: string };
+    expect(badData.error).toBeTruthy();
+
+    const createRes = await fetch(`${baseUrl}/api/sources/from-catalog`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ catalogId: 'mlbb-x-esports' }),
+    });
+    expect(createRes.status).toBe(201);
+    const createData = (await createRes.json()) as {
+      source: {
+        id: string;
+        type: string;
+        name: string;
+        pollIntervalSec: number;
+        config: { username?: string };
+      };
+    };
+    expect(createData.source.type).toBe('x');
+    expect(createData.source.name).toBe('MLBB Esports');
+    expect(createData.source.config.username).toBe('MLBB_esports');
+    expect(createData.source.pollIntervalSec).toBe(120);
+
+    const smartDestRes = await fetch(`${baseUrl}/api/destinations`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: 'telegram',
+        name: 'Smart Add TG',
+        config: { botToken: '12345:TEST', chatId: '@smartadd' },
+      }),
+    });
+    expect(smartDestRes.status).toBe(201);
+    const { destination: smartDest } = (await smartDestRes.json()) as { destination: { id: string } };
+
+    const smartBatchRes = await fetch(`${baseUrl}/api/routes/batch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sourceIds: [createData.source.id], destinationIds: [smartDest.id] }),
+    });
+    expect(smartBatchRes.status).toBe(201);
+    const smartBatch = (await smartBatchRes.json()) as {
+      created: Array<{ sourceId: string; destinationId: string }>;
+      skippedExisting: number;
+    };
+    expect(smartBatch.created).toHaveLength(1);
+    expect(smartBatch.skippedExisting).toBe(0);
+
+    const routesRes = await fetch(`${baseUrl}/api/routes`);
+    const routesData = (await routesRes.json()) as {
+      routes: Array<{ sourceId: string; destinationId: string }>;
+    };
+    expect(
+      routesData.routes.some(
+        (route) => route.sourceId === createData.source.id && route.destinationId === smartDest.id
+      )
+    ).toBe(true);
+
+    const xRes = await fetch(`${baseUrl}/api/discover/x?q=MLBB`);
+    expect(xRes.status).toBe(200);
+    const xData = (await xRes.json()) as { results: unknown[]; unavailable?: string };
+    expect(xData.results).toEqual([]);
+    expect(xData.unavailable).toBe('no_x_cookie');
+  });
 });

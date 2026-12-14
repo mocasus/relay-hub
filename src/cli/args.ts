@@ -28,6 +28,7 @@ const BOOLEAN_FLAGS = new Set([
   'prereleases',
   'draft',
   'auto-publish',
+  'no-route',
 ]);
 
 export function parseCliArgs(argv: string[]): ParsedArgs {

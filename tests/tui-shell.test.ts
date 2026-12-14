@@ -7,6 +7,7 @@ import {
 } from '../src/cli/tui/state.js';
 import { filterLiveEvents, renderShellFrame } from '../src/cli/tui/app.js';
 import { handleOverlayKey, handleOverlayPaste } from '../src/cli/tui/overlays.js';
+import { sourcesView } from '../src/cli/tui/views/sources.js';
 
 const stubView: ViewDefinition = {
   title: 'STUB',
@@ -200,4 +201,178 @@ describe('Split Ops Console Shell & Global Overlays', () => {
     expect(saved).toEqual(['Baris 1\nBaris 2\nBaris 3Baris 4']);
     expect(state.overlay).toBeNull();
   });
+
+  it('catalog overlay: type query, Enter -> results, navigate, Esc -> input, Enter adds source', async () => {
+    const state = createInitialState({
+      runtimeMode: 'embedded',
+      serverUrl: 'http://127.0.0.1:3001',
+      workspaceId: 'default',
+    });
+    const rec1 = { catalogId: 'cat_1', platform: 'youtube' as const, handle: 'mlbbindo', displayName: 'MLBB Indo', description: 'Turnamen & highlight', tags: ['mlbb'], verified: true, configPreview: {} };
+    const rec2 = { catalogId: 'cat_2', platform: 'x' as const, handle: 'ainews', displayName: 'AI News ID', description: 'Berita AI harian', tags: ['ai'], verified: false, configPreview: {} };
+    const searchCatalog = vi.fn().mockResolvedValue({
+      topic: { id: 'mlbb', label: 'Mobile Legends', matched: true },
+      recommendations: [rec1, rec2],
+      topics: [],
+    });
+    const createSourceFromCatalog = vi.fn().mockResolvedValue({ source: { id: 'src_new' } });
+    const notify = vi.fn();
+    const refreshAll = vi.fn().mockResolvedValue(undefined);
+    const actions = {
+      client: {
+        searchCatalog,
+        createSourceFromCatalog,
+        getCatalogTopics: vi.fn().mockResolvedValue({ topics: [] }),
+      },
+      notify,
+      refreshAll,
+      requestRender: vi.fn(),
+    } as unknown as TuiActions;
+    const key = (name: string) => ({ type: 'key' as const, name, raw: name, ctrl: false, alt: false, shift: false });
+    const flush = async () => {
+      await new Promise((r) => setTimeout(r, 0));
+      await new Promise((r) => setTimeout(r, 0));
+    };
+
+    state.overlay = {
+      type: 'catalog',
+      query: '',
+      phase: 'input',
+      results: [],
+      selectedIndex: 0,
+      error: null,
+      topics: [
+        { id: 'mlbb', label: 'Mobile Legends', aliases: [], platforms: ['youtube'], popular: true },
+        { id: 'ai', label: 'Artificial Intelligence', aliases: [], platforms: ['x'], popular: true },
+      ],
+      topicLabel: null,
+    };
+
+    const inputFrame = renderShellFrame(state, 110, 32, stubViews).buffer.toPlainText();
+    expect(inputFrame).toContain('KATALOG SUMBER');
+    expect(inputFrame).toContain('Populer: mlbb');
+
+    for (const ch of 'mlbb') {
+      await handleOverlayKey(key(ch), state, actions);
+    }
+    expect(state.overlay?.type === 'catalog' && state.overlay.query).toBe('mlbb');
+
+    await handleOverlayKey(key('enter'), state, actions);
+    expect(searchCatalog).toHaveBeenCalledWith('mlbb', undefined, 20);
+
+    await flush();
+    expect(state.overlay?.type === 'catalog' && state.overlay.phase).toBe('results');
+    expect(state.overlay?.type === 'catalog' && state.overlay.results).toHaveLength(2);
+    expect(state.overlay?.type === 'catalog' && state.overlay.topicLabel).toBe('Mobile Legends');
+
+    const resultsFrame = renderShellFrame(state, 110, 32, stubViews).buffer.toPlainText();
+    expect(resultsFrame).toContain('Topik cocok: Mobile Legends');
+    expect(resultsFrame).toContain('MLBB Indo');
+    expect(resultsFrame).toContain('youtube');
+
+    await handleOverlayKey(key('j'), state, actions);
+    expect(state.overlay?.type === 'catalog' && state.overlay.selectedIndex).toBe(1);
+
+    await handleOverlayKey(key('escape'), state, actions);
+    expect(state.overlay?.type === 'catalog' && state.overlay.phase).toBe('input');
+    expect(state.overlay?.type === 'catalog' && state.overlay.query).toBe('mlbb');
+
+    await handleOverlayKey(key('enter'), state, actions);
+    await flush();
+    expect(state.overlay?.type === 'catalog' && state.overlay.phase).toBe('results');
+    expect(state.overlay?.type === 'catalog' && state.overlay.selectedIndex).toBe(0);
+
+    await handleOverlayKey(key('enter'), state, actions);
+    expect(createSourceFromCatalog).toHaveBeenCalledWith({ catalogId: 'cat_1' });
+    expect(notify).toHaveBeenCalledWith('Sumber "MLBB Indo" ditambahkan dari katalog.', 'live');
+    expect(state.overlay).toBeNull();
+    expect(refreshAll).toHaveBeenCalledWith(true);
+  });
+
+  it('catalog overlay: empty Enter warns, paste appends, search error returns to input', async () => {
+    const state = createInitialState({
+      runtimeMode: 'embedded',
+      serverUrl: 'http://127.0.0.1:3001',
+      workspaceId: 'default',
+    });
+    const searchCatalog = vi.fn().mockRejectedValue(new Error('jaringan putus'));
+    const notify = vi.fn();
+    const actions = {
+      client: { searchCatalog },
+      notify,
+      refreshAll: vi.fn().mockResolvedValue(undefined),
+      requestRender: vi.fn(),
+    } as unknown as TuiActions;
+    const key = (name: string) => ({ type: 'key' as const, name, raw: name, ctrl: false, alt: false, shift: false });
+
+    state.overlay = { type: 'catalog', query: '', phase: 'input', results: [], selectedIndex: 0, error: null, topics: [], topicLabel: null };
+
+    await handleOverlayKey(key('enter'), state, actions);
+    expect(notify).toHaveBeenCalledWith('Ketik topik dulu', 'warn');
+    expect(searchCatalog).not.toHaveBeenCalled();
+
+    handleOverlayPaste('mlbb\ngaming', state, actions);
+    expect(state.overlay?.type === 'catalog' && state.overlay.query).toBe('mlbb gaming');
+
+    await handleOverlayKey(key('enter'), state, actions);
+    await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(state.overlay?.type === 'catalog' && state.overlay.phase).toBe('input');
+    expect(state.overlay?.type === 'catalog' && state.overlay.error).toBe('jaringan putus');
+    expect(notify).toHaveBeenCalledWith('jaringan putus', 'err');
+  });
+
+  it('catalog overlay: Esc during loading closes and late search does not reopen', async () => {
+    const state = createInitialState({
+      runtimeMode: 'embedded',
+      serverUrl: 'http://127.0.0.1:3001',
+      workspaceId: 'default',
+    });
+    let resolveSearch: ((v: unknown) => void) | null = null;
+    const searchCatalog = vi.fn().mockImplementation(
+      () =>
+        new Promise((res) => {
+          resolveSearch = res as (v: unknown) => void;
+        })
+    );
+    const actions = {
+      client: { searchCatalog },
+      notify: vi.fn(),
+      refreshAll: vi.fn().mockResolvedValue(undefined),
+      requestRender: vi.fn(),
+    } as unknown as TuiActions;
+    const key = (name: string) => ({ type: 'key' as const, name, raw: name, ctrl: false, alt: false, shift: false });
+
+    state.overlay = { type: 'catalog', query: 'mlbb', phase: 'input', results: [], selectedIndex: 0, error: null, topics: [], topicLabel: null };
+    await handleOverlayKey(key('enter'), state, actions);
+    expect(state.overlay?.type === 'catalog' && state.overlay.phase).toBe('loading');
+
+    await handleOverlayKey(key('escape'), state, actions);
+    expect(state.overlay).toBeNull();
+
+    resolveSearch?.({ topic: null, recommendations: [], topics: [] });
+    await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(state.overlay).toBeNull();
+  });
+
+  it('sources view: c opens catalog search even with no sources, footer advertises it', async () => {
+    const state = createInitialState({
+      runtimeMode: 'embedded',
+      serverUrl: 'http://127.0.0.1:3001',
+      workspaceId: 'default',
+    });
+    state.activeTab = 'sources';
+    const openCatalogSearch = vi.fn();
+    const actions = { openCatalogSearch } as unknown as TuiActions;
+    const handled = await sourcesView.handleKey(
+      { type: 'key', name: 'c', raw: 'c', ctrl: false, alt: false, shift: false },
+      state,
+      actions
+    );
+    expect(handled).toBe(true);
+    expect(openCatalogSearch).toHaveBeenCalledTimes(1);
+    expect(sourcesView.footerHints).toContain('[c] Katalog');
+  });
+
 });

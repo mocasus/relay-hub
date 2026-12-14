@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   Check,
   ChevronDown,
@@ -10,6 +10,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  SearchX,
   Send,
   Trash2,
   X,
@@ -20,9 +21,20 @@ import type {
   SourceRecord,
   SourceType,
 } from '../../../src/shared/types';
-import { api, formatRelativeTime, formatTime } from '../api';
+import {
+  api,
+  formatRelativeTime,
+  formatTime,
+  normalizeTopicQuery,
+  type CatalogSearchResponse,
+  type DiscoverResult,
+} from '../api';
+import type { TopicCluster } from '../../../src/shared/catalog';
 import { Drawer } from './Drawer';
+import { ErrorBoundary } from './ErrorBoundary';
 import { PlatformIcon } from './PlatformIcon';
+import { SourceRecommendationCard, type SourceRecommendationEntry } from './SourceRecommendationCard';
+import { SmartAddModal } from './SmartAddModal';
 import { PostPreviewDrawer } from './PostPreviewDrawer';
 import { PrivacyValue } from './PrivacyValue';
 
@@ -133,6 +145,41 @@ const SOURCE_PLATFORM_MAP: Record<SourceType, SourcePlatformMeta> = Object.fromE
   SOURCE_PLATFORMS.map((p) => [p.id, p])
 ) as Record<SourceType, SourcePlatformMeta>;
 
+function normalizeIdentityValue(value: unknown): string {
+  return String(value ?? '').trim().toLowerCase().replace(/^@/, '');
+}
+
+function sourceIdentityKey(source: SourceRecord): string | null {
+  const config = source.config as Record<string, unknown>;
+  const pick = (value: unknown): string | null =>
+    typeof value === 'string' && value.trim()
+      ? `${source.type}:${normalizeIdentityValue(value)}`
+      : null;
+  switch (source.type) {
+    case 'x':
+    case 'instagram':
+    case 'tiktok':
+    case 'threads':
+      return pick(config.username);
+    case 'bluesky':
+      return pick(config.handle);
+    case 'telegram-public':
+      return pick(config.channelUsername);
+    case 'youtube':
+      return pick(config.channelInput ?? config.channelId);
+    case 'rss':
+      return pick(config.feedUrl);
+    case 'github-releases':
+      return pick(config.repo);
+    default:
+      return null;
+  }
+}
+
+function recommendationIdentityKey(platform: SourceType, handle: string): string {
+  return `${platform}:${normalizeIdentityValue(handle)}`;
+}
+
 const INTERVAL_PRESETS = [
   { sec: 60, label: '60d' },
   { sec: 90, label: '90d' },
@@ -208,6 +255,20 @@ export function SourcesTab({
   >({});
   const cancelSyncAllRef = useRef(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [catalogQuery, setCatalogQuery] = useState('');
+  const [debouncedCatalogQuery, setDebouncedCatalogQuery] = useState('');
+  const [popularTopics, setPopularTopics] = useState<TopicCluster[]>([]);
+  const [catalogResult, setCatalogResult] = useState<CatalogSearchResponse | null>(null);
+  const [catalogLoading, setCatalogLoading] = useState(false);
+  const [liveResults, setLiveResults] = useState<DiscoverResult[]>([]);
+  const [addingCatalogKey, setAddingCatalogKey] = useState<string | null>(null);
+  const [addedCatalogKeys, setAddedCatalogKeys] = useState<Set<string>>(() => new Set());
+  const [smartAddTarget, setSmartAddTarget] = useState<{
+    key: string;
+    entry: SourceRecommendationEntry;
+    payload: Parameters<typeof api.createSourceFromCatalog>[0];
+  } | null>(null);
+  const [liveXUnavailable, setLiveXUnavailable] = useState(false);
   const [preview, setPreview] = useState<{
     sourceId: string;
     sourceName: string;
@@ -224,6 +285,142 @@ export function SourcesTab({
       )
     );
   }, [bulkRaw]);
+
+  const cleanedQuery = normalizeTopicQuery(debouncedCatalogQuery);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedCatalogQuery(catalogQuery.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [catalogQuery]);
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .getCatalogTopics()
+      .then((res) => {
+        if (!cancelled) setPopularTopics(res.topics ?? []);
+      })
+      .catch(() => {
+        if (!cancelled) setPopularTopics([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    const q = cleanedQuery;
+    if (!q) {
+      setCatalogResult(null);
+      setLiveResults([]);
+      setLiveXUnavailable(false);
+      setCatalogLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setCatalogLoading(true);
+    void (async () => {
+      try {
+        const res = await api.searchCatalog(q);
+        if (!cancelled) setCatalogResult(res);
+      } catch {
+        if (!cancelled) setCatalogResult({ topic: null, recommendations: [] });
+      }
+      const live = await Promise.all([
+        api
+          .discoverBluesky(q)
+          .then((res) => res.results ?? [])
+          .catch(() => [] as DiscoverResult[]),
+        api
+          .discoverGithub(q)
+          .then((res) => res.results ?? [])
+          .catch(() => [] as DiscoverResult[]),
+        api
+          .discoverX(q)
+          .catch(
+            () =>
+              ({
+                results: [] as DiscoverResult[],
+                unavailable: undefined as string | undefined,
+              }) as { results: DiscoverResult[]; unavailable?: string }
+          ),
+      ]);
+      if (!cancelled) {
+        setLiveResults([...live[0], ...live[1], ...(live[2].results ?? [])]);
+        setLiveXUnavailable(live[2].unavailable === 'no_x_cookie');
+      }
+      if (!cancelled) setCatalogLoading(false);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [cleanedQuery]);
+
+  const existingIdentityKeys = useMemo(() => {
+    const keys = new Set<string>();
+    for (const source of sources) {
+      const key = sourceIdentityKey(source);
+      if (key) keys.add(key);
+    }
+    return keys;
+  }, [sources]);
+
+  function openSmartAddModal(
+    key: string,
+    payload: Parameters<typeof api.createSourceFromCatalog>[0],
+    entry: SourceRecommendationEntry
+  ) {
+    setSmartAddTarget({ key, payload, entry });
+  }
+
+  async function handleSmartAddConfirm(destinationIds: string[]) {
+    if (!smartAddTarget) return;
+    const { key, payload, entry } = smartAddTarget;
+    const displayName = entry.displayName;
+    setAddingCatalogKey(key);
+
+    let sourceId: string;
+    try {
+      const res = await api.createSourceFromCatalog(payload);
+      sourceId = res.source.id;
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+      setAddingCatalogKey(null);
+      return;
+    }
+
+    setAddedCatalogKeys((prev) => {
+      const next = new Set(prev);
+      next.add(key);
+      return next;
+    });
+
+    if (destinationIds.length === 0) {
+      onNotify(`Sumber ${displayName} ditambahkan. Baseline awal diambil otomatis.`);
+      setSmartAddTarget(null);
+      setAddingCatalogKey(null);
+      onReload();
+      return;
+    }
+
+    try {
+      const batch = await api.batchCreateRoutes({
+        sourceIds: [sourceId],
+        destinationIds,
+      });
+      onNotify(`Sumber "${displayName}" ditambahkan + ${batch.created.length} route dibuat.`);
+    } catch (err) {
+      onNotify(
+        `Sumber "${displayName}" ditambahkan, tapi pembuatan route gagal: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+        true
+      );
+    }
+    setSmartAddTarget(null);
+    setAddingCatalogKey(null);
+    onReload();
+  }
 
   async function handleAdd(e: FormEvent) {
     e.preventDefault();
@@ -708,6 +905,210 @@ export function SourcesTab({
           </button>
         </div>
       )}
+
+      <section aria-label="Pencarian sumber rekomendasi" className="surface-panel space-y-2.5 px-3.5 py-3">
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0">
+            <h2 className="text-sm font-medium text-[var(--fg-primary)]">Temukan sumber baru</h2>
+            <p className="mt-0.5 text-xs text-[var(--fg-secondary)]">
+              Cari topik atau nama akun, lalu tambahkan dan buat route ke destination sekaligus.
+            </p>
+          </div>
+          <div className="relative w-full shrink-0 sm:max-w-xs">
+            <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--fg-secondary)]" />
+            <input
+              type="text"
+              value={catalogQuery}
+              onChange={(e) => setCatalogQuery(e.target.value)}
+              placeholder="Cari topik… contoh: MLBB, AI, crypto"
+              aria-label="Cari topik sumber rekomendasi"
+              className="field-input !min-h-8 !py-1 !pr-7 !pl-8 text-xs"
+            />
+            {catalogQuery && (
+              <button
+                type="button"
+                onClick={() => setCatalogQuery('')}
+                aria-label="Hapus pencarian topik"
+                className="absolute top-1/2 right-2 -translate-y-1/2 text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        <ErrorBoundary resetKey={debouncedCatalogQuery} onRetry={() => setCatalogQuery('')}>
+        {!catalogQuery && popularTopics.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] text-[var(--fg-secondary)]">Topik populer:</span>
+            {popularTopics.map((topic) => (
+              <button
+                key={topic.id}
+                type="button"
+                onClick={() => setCatalogQuery(topic.aliases?.[0] ?? topic.label)}
+                className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2 py-0.5 text-[11px] text-[var(--fg-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]"
+              >
+                {topic.label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {cleanedQuery && (
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-xs font-medium text-[var(--fg-primary)]">
+                Rekomendasi untuk "{cleanedQuery}"
+              </h3>
+              {catalogResult?.topic && (
+                <span className="rounded-full border border-[var(--signal-live-border)] bg-[var(--signal-live-bg)] px-2 py-0.5 font-mono text-[10px] text-[var(--signal-live)]">
+                  {catalogResult.topic.label}
+                </span>
+              )}
+              {catalogResult && (catalogResult.recommendations ?? []).length > 0 && (
+                <span className="font-mono text-[11px] tabular-nums text-[var(--fg-secondary)]">
+                  {(catalogResult.recommendations ?? []).length} rekomendasi
+                </span>
+              )}
+              {catalogLoading && (
+                <span className="inline-flex items-center gap-1.5 text-[11px] text-[var(--fg-secondary)]">
+                  <RefreshCw className="h-3 w-3 spin-refresh" />
+                  Mencari...
+                </span>
+              )}
+            </div>
+            {!catalogLoading && catalogResult && (catalogResult.recommendations ?? []).length === 0 && (
+              <div className="rounded-lg border border-dashed border-[var(--border-strong)] bg-[var(--bg-canvas)] px-4 py-5 text-center">
+                <SearchX className="mx-auto h-5 w-5 text-[var(--fg-secondary)]" aria-hidden="true" />
+                <p className="mt-2 text-sm font-medium text-[var(--fg-primary)]">
+                  Tidak ditemukan untuk "{cleanedQuery}"
+                </p>
+                <p className="mx-auto mt-1 max-w-md text-xs text-[var(--fg-secondary)]">
+                  {catalogResult.topic?.matched && catalogResult.topic.label
+                    ? `Topik "${catalogResult.topic.label}" cocok, tapi belum ada rekomendasi untuk saat ini. Coba kata kunci lain atau tambahkan sumber manual.`
+                    : 'Coba kata kunci lain (mis. MLBB, AI, crypto), atau tambahkan sumber manual.'}
+                </p>
+                {popularTopics.length > 0 && (
+                  <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5">
+                    <span className="text-[11px] text-[var(--fg-secondary)]">Topik populer:</span>
+                    {popularTopics.map((topic) => (
+                      <button
+                        key={topic.id}
+                        type="button"
+                        onClick={() => setCatalogQuery(topic.aliases?.[0] ?? topic.id)}
+                        className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2 py-0.5 text-[11px] text-[var(--fg-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]"
+                      >
+                        {topic.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setDrawerMode('single')}
+                    className="btn-primary !min-h-8 !px-3 !text-xs"
+                  >
+                    <Plus className="h-3.5 w-3.5 shrink-0" />
+                    Tambah manual
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCatalogQuery('')}
+                    className="btn-ghost !min-h-8 !px-3 !text-xs"
+                  >
+                    Bersihkan
+                  </button>
+                </div>
+              </div>
+            )}
+            {catalogResult && (catalogResult.recommendations ?? []).length > 0 && (
+              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                {(catalogResult.recommendations ?? []).map((rec) => {
+                  const identityKey = recommendationIdentityKey(rec.platform, rec.handle);
+                  const alreadyAdded =
+                    existingIdentityKeys.has(identityKey) ||
+                    addedCatalogKeys.has(rec.catalogId) ||
+                    addedCatalogKeys.has(identityKey);
+                  return (
+                    <SourceRecommendationCard
+                      key={rec.catalogId}
+                      entry={rec}
+                      adding={addingCatalogKey === rec.catalogId}
+                      alreadyAdded={alreadyAdded}
+                      onAdd={() => openSmartAddModal(rec.catalogId, { catalogId: rec.catalogId }, rec)}
+                    />
+                  );
+                })}
+              </div>
+            )}
+            {liveResults.length > 0 && (
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-xs font-medium text-[var(--fg-primary)]">Hasil live</h3>
+                  <span className="font-mono text-[11px] tabular-nums text-[var(--fg-secondary)]">
+                    {liveResults.length} akun
+                  </span>
+                </div>
+                <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                  {liveResults.map((item) => {
+                    const liveKey = `${item.platform}:${item.handle}`;
+                    const identityKey = recommendationIdentityKey(item.platform, item.handle);
+                    const alreadyAdded =
+                      existingIdentityKeys.has(identityKey) || addedCatalogKeys.has(liveKey);
+                    const entry: SourceRecommendationEntry = {
+                      catalogId: item.catalogId ?? '',
+                      platform: item.platform,
+                      handle: item.handle,
+                      displayName: item.displayName,
+                      description: item.description,
+                      tags: item.tags ?? [],
+                      verified: item.verified ?? false,
+                      configPreview: item.configPreview,
+                      followersCount: item.followersCount,
+                      stars: item.stars,
+                      avatar: item.avatar,
+                    };
+                    return (
+                      <SourceRecommendationCard
+                        key={liveKey}
+                        entry={entry}
+                        adding={addingCatalogKey === liveKey}
+                        alreadyAdded={alreadyAdded}
+                        onAdd={() =>
+                          openSmartAddModal(
+                            liveKey,
+                            {
+                              platform: item.platform,
+                              handle: item.handle,
+                              displayName: item.displayName,
+                            },
+                            entry
+                          )
+                        }
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+            {liveXUnavailable && (
+              <p className="text-[11px] text-[var(--fg-secondary)]">
+                Pencarian live X tidak aktif —{' '}
+                <button
+                  type="button"
+                  onClick={onOpenSettings}
+                  className="underline decoration-[var(--border-strong)] underline-offset-2 hover:text-[var(--fg-primary)]"
+                >
+                  pasang Cookie X
+                </button>{' '}
+                di Settings agar akun X bisa dicari langsung.
+              </p>
+            )}
+          </div>
+        )}
+        </ErrorBoundary>
+      </section>
 
       {sources.length > 3 && (
         <div className="relative max-w-xs">
@@ -1409,6 +1810,14 @@ export function SourcesTab({
         onOpenSettings={onOpenSettings}
         onPublished={onReload}
         onNotify={onNotify}
+      />
+
+      <SmartAddModal
+        entry={smartAddTarget?.entry ?? null}
+        destinations={destinations}
+        adding={smartAddTarget !== null && addingCatalogKey === smartAddTarget.key}
+        onClose={() => setSmartAddTarget(null)}
+        onConfirm={(destinationIds) => void handleSmartAddConfirm(destinationIds)}
       />
     </div>
   );

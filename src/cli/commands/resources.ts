@@ -138,6 +138,88 @@ export async function runSourcesCommand(parsed: ParsedArgs, ctx: CommandContext)
       return 0;
     }
 
+    if (action === 'search') {
+      const query = parsed.positionals.slice(2).join(' ').trim();
+      if (!query) {
+        ctx.io.stderr('Gunakan: relayhub sources search <query> [--platform x]\n');
+        return 2;
+      }
+      const platformRaw = getStringFlag(parsed.flags, 'platform');
+      const platforms = platformRaw
+        ? platformRaw.split(',').map((item) => item.trim()).filter(Boolean)
+        : undefined;
+      const res = await rt.client.searchCatalog(query, platforms);
+      if (ctx.json) {
+        ctx.printJson(res);
+      } else if (res.recommendations.length === 0) {
+        ctx.io.stdout(`Tidak ada rekomendasi untuk "${query}".\n`);
+      } else {
+        if (res.topic) ctx.io.stdout(`Topik: ${res.topic.label}\n`);
+        const rows = res.recommendations.map((rec) => [
+          rec.platform,
+          rec.handle,
+          truncatePlain(rec.displayName, 40),
+          rec.verified ? '✓' : '-',
+        ]);
+        ctx.io.stdout(
+          `${formatTable(['PLATFORM', 'HANDLE', 'DISPLAY NAME', 'VERIFIED'], rows, { color: ctx.color })}\n`
+        );
+      }
+      return 0;
+    }
+
+    if (action === 'add-from-catalog') {
+      const catalogId = parsed.positionals[2] ?? '';
+      if (!catalogId) {
+        ctx.io.stderr(
+          'Gunakan: relayhub sources add-from-catalog <catalogId> [--name <label>] [--interval <sec>] [--dest <id[,id...]>] [--no-route]\n'
+        );
+        return 2;
+      }
+      const destIds = (getStringFlag(parsed.flags, 'dest', 'destination', 'dests') ?? '')
+        .split(',')
+        .map((item) => item.trim())
+        .filter(Boolean);
+      const willCreateRoutes = !getBoolFlag(parsed.flags, 'no-route') && destIds.length > 0;
+      const res = await rt.client.createSourceFromCatalog({
+        catalogId,
+        name: getStringFlag(parsed.flags, 'name'),
+        pollIntervalSec: getIntFlag(parsed.flags, 'interval'),
+      });
+      let routesResult: Awaited<ReturnType<typeof rt.client.batchCreateRoutes>> | null = null;
+      let routeError: string | null = null;
+      if (willCreateRoutes) {
+        try {
+          routesResult = await rt.client.batchCreateRoutes({
+            sourceIds: [res.source.id],
+            destinationIds: destIds,
+          });
+        } catch (err) {
+          routeError = err instanceof Error ? err.message : String(err);
+        }
+      }
+      if (routeError) {
+        if (ctx.json) {
+          ctx.printJson({ source: res.source, routesError: routeError });
+        } else {
+          ctx.io.stdout(`Source dibuat: ${res.source.id} (${res.source.type} · ${res.source.name})\n`);
+          ctx.io.stderr(`Gagal membuat route: ${routeError}\n`);
+        }
+        return 1;
+      }
+      if (ctx.json) {
+        ctx.printJson(routesResult ? { source: res.source, routes: routesResult } : res);
+      } else {
+        ctx.io.stdout(`Source dibuat: ${res.source.id} (${res.source.type} · ${res.source.name})\n`);
+        if (routesResult) {
+          ctx.io.stdout(
+            `Route dibuat: ${routesResult.created.length} dibuat, ${routesResult.skippedExisting} sudah ada.\n`
+          );
+        }
+      }
+      return 0;
+    }
+
     if (action === 'bulk') {
       const file = getStringFlag(parsed.flags, 'file');
       const raw = file

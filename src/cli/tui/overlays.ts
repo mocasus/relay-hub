@@ -176,6 +176,7 @@ export function renderOverlay(buf: CellBuffer, state: TuiState): void {
       ['j / k / ↑ / ↓', 'Navigasi item ke bawah / atas (juga scroll mouse)'],
       ['/', 'Filter cepat daftar aktif'],
       ['Ctrl+K / :', 'Buka Command Palette'],
+      ['c', 'Di Sources: cari katalog sumber lalu tambah sebagai sumber'],
       ['w', 'Buka Workspace Switcher'],
       ['m', 'Ganti Relay Mode (Autopilot / Kurasi / Standby)'],
       ['p', 'Toggle Privacy Mode (sensor nomor WA, handle, URL)'],
@@ -229,6 +230,99 @@ export function renderOverlay(buf: CellBuffer, state: TuiState): void {
     if (filtered.length === 0) {
       buf.writeText(r.x, r.y + 3, 'Tidak ada perintah yang cocok.', { fg: THEME.fgMuted, bg: THEME.bgSurface }, r.w);
     }
+    return;
+  }
+
+  if (ov.type === 'catalog') {
+    const r = drawCenteredBox(68, 18, 'KATALOG SUMBER', ov.phase === 'results' ? 'Enter tambah \u00b7 Esc kembali' : 'Enter cari \u00b7 Esc tutup');
+    const queryLine = ov.phase === 'input' ? `> ${ov.query}\u258f` : `> ${ov.query}`;
+    buf.writeText(r.x, r.y, truncateWidth(queryLine, r.w), { fg: THEME.fgPrimary, bg: THEME.bgSurface, bold: true }, r.w);
+    buf.drawHLine(r.boxX + 1, r.y + 1, r.boxW - 2, { fg: THEME.borderDim, bg: THEME.bgSurface });
+
+    if (ov.phase === 'input') {
+      let y = r.y + 2;
+      if (ov.topics.length > 0) {
+        buf.writeText(
+          r.x,
+          y,
+          truncateWidth(`Populer: ${ov.topics.map((t) => t.id).join(' \u00b7 ')}`, r.w),
+          { fg: THEME.fgMuted, bg: THEME.bgSurface },
+          r.w
+        );
+        y += 1;
+      }
+      if (ov.error) {
+        buf.writeText(r.x, y, truncateWidth(ov.error, r.w), { fg: THEME.signalErr, bg: THEME.bgSurface }, r.w);
+      }
+      buf.writeText(
+        r.x,
+        r.y + r.h - 1,
+        '[Enter] Cari  [Esc] Tutup',
+        { fg: THEME.fgMuted, bg: THEME.bgSurface },
+        r.w
+      );
+      return;
+    }
+
+    if (ov.phase === 'loading') {
+      buf.writeText(r.x, r.y + 2, 'Mencari\u2026', { fg: THEME.fgSecondary, bg: THEME.bgSurface }, r.w);
+      buf.writeText(
+        r.x,
+        r.y + r.h - 1,
+        '[Esc] Tutup',
+        { fg: THEME.fgMuted, bg: THEME.bgSurface },
+        r.w
+      );
+      return;
+    }
+
+    let rowsY = r.y + 2;
+    if (ov.topicLabel) {
+      buf.writeText(
+        r.x,
+        rowsY,
+        truncateWidth(`Topik cocok: ${ov.topicLabel}`, r.w),
+        { fg: THEME.signalLive, bg: THEME.bgSurface, bold: true },
+        r.w
+      );
+      rowsY += 1;
+    }
+    const footerY = r.y + r.h - 1;
+    const errorY = ov.error ? footerY - 1 : -1;
+    const maxRows = Math.max(0, (ov.error ? errorY : footerY) - rowsY);
+    const sel = Math.max(0, Math.min(ov.selectedIndex, Math.max(0, ov.results.length - 1)));
+    const start = Math.max(0, sel - Math.floor(maxRows / 2));
+    for (let i = 0; i < maxRows; i += 1) {
+      const idx = start + i;
+      const rec = ov.results[idx];
+      if (!rec) break;
+      const rowY = rowsY + i;
+      const isSel = idx === sel;
+      const bg = isSel ? THEME.bgSelected : THEME.bgSurface;
+      buf.fillRect(r.x - 1, rowY, r.w + 2, 1, { bg });
+      buf.writeText(r.x, rowY, isSel ? '\u25b8 ' : '  ', { fg: THEME.signalLive, bg }, 2);
+      const rowText = `${rec.platform} ${rec.displayName} (@${rec.handle})${rec.verified ? ' \u2713' : ''} \u2014 ${rec.description}`;
+      buf.writeText(
+        r.x + 2,
+        rowY,
+        truncateWidth(rowText, Math.max(1, r.w - 2)),
+        { fg: isSel ? THEME.fgPrimary : THEME.fgSecondary, bg, bold: isSel },
+        Math.max(1, r.w - 2)
+      );
+    }
+    if (ov.results.length === 0) {
+      buf.writeText(r.x, rowsY, truncateWidth(`Tidak ada hasil untuk "${ov.query}".`, r.w), { fg: THEME.fgMuted, bg: THEME.bgSurface }, r.w);
+    }
+    if (ov.error) {
+      buf.writeText(r.x, errorY, truncateWidth(ov.error, r.w), { fg: THEME.signalErr, bg: THEME.bgSurface }, r.w);
+    }
+    buf.writeText(
+      r.x,
+      footerY,
+      '[Enter] Tambah Sumber  [\u2191\u2193] Pilih  [Esc] Kembali/Cari',
+      { fg: THEME.fgMuted, bg: THEME.bgSurface },
+      r.w
+    );
     return;
   }
 
@@ -595,6 +689,14 @@ export function handleOverlayPaste(text: string, state: TuiState, actions: TuiAc
     actions.requestRender();
     return;
   }
+  if (ov.type === 'catalog') {
+    if (ov.phase === 'input') {
+      ov.query += flat;
+      ov.error = null;
+      actions.requestRender();
+    }
+    return;
+  }
   if (ov.type === 'command') {
     ov.query += flat;
     ov.selectedIndex = 0;
@@ -699,6 +801,106 @@ export async function handleOverlayKey(
     if (!key.ctrl && !key.alt && key.name.length === 1) {
       ov.query += key.name;
       ov.selectedIndex = 0;
+      actions.requestRender();
+    }
+    return true;
+  }
+
+  if (ov.type === 'catalog') {
+    if (ov.phase === 'loading') {
+      if (key.name === 'escape') {
+        state.overlay = null;
+        actions.requestRender();
+      }
+      return true;
+    }
+    if (ov.phase === 'results') {
+      if (key.name === 'escape') {
+        ov.phase = 'input';
+        ov.error = null;
+        ov.results = [];
+        ov.selectedIndex = 0;
+        ov.topicLabel = null;
+        actions.requestRender();
+        return true;
+      }
+      if (key.name === 'up' || key.name === 'k') {
+        ov.selectedIndex = Math.max(0, ov.selectedIndex - 1);
+        actions.requestRender();
+        return true;
+      }
+      if (key.name === 'down' || key.name === 'j') {
+        ov.selectedIndex = Math.min(Math.max(0, ov.results.length - 1), ov.selectedIndex + 1);
+        actions.requestRender();
+        return true;
+      }
+      if (key.name === 'enter') {
+        const rec = ov.results[Math.max(0, Math.min(ov.selectedIndex, ov.results.length - 1))];
+        if (!rec) return true;
+        ov.error = null;
+        actions.requestRender();
+        try {
+          await actions.client.createSourceFromCatalog({ catalogId: rec.catalogId });
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          if (state.overlay === ov) ov.error = msg;
+          actions.notify(msg, 'err');
+          actions.requestRender();
+          return true;
+        }
+        if (state.overlay === ov) state.overlay = null;
+        actions.notify(`Sumber "${rec.displayName}" ditambahkan dari katalog.`, 'live');
+        await actions.refreshAll(true);
+        actions.requestRender();
+        return true;
+      }
+      return true;
+    }
+    if (key.name === 'escape') {
+      state.overlay = null;
+      actions.requestRender();
+      return true;
+    }
+    if (key.name === 'backspace') {
+      ov.query = ov.query.slice(0, -1);
+      ov.error = null;
+      actions.requestRender();
+      return true;
+    }
+    if (key.name === 'enter') {
+      const q = ov.query.trim();
+      if (!q) {
+        actions.notify('Ketik topik dulu', 'warn');
+        return true;
+      }
+      ov.phase = 'loading';
+      ov.error = null;
+      ov.results = [];
+      ov.selectedIndex = 0;
+      ov.topicLabel = null;
+      actions.requestRender();
+      void actions.client.searchCatalog(q, undefined, 20).then((res) => {
+        if (state.overlay !== ov || ov.phase !== 'loading') return;
+        ov.phase = 'results';
+        ov.results = res.recommendations ?? [];
+        if (res.topics) ov.topics = res.topics;
+        ov.topicLabel = res.topic?.matched ? res.topic.label : null;
+        ov.selectedIndex = 0;
+        ov.error = null;
+        actions.requestRender();
+      }).catch((err) => {
+        if (state.overlay !== ov || ov.phase !== 'loading') return;
+        const msg = err instanceof Error ? err.message : String(err);
+        ov.phase = 'input';
+        ov.error = msg;
+        actions.notify(msg, 'err');
+        actions.requestRender();
+      });
+      return true;
+    }
+    if (!key.ctrl && !key.alt && key.name.length === 1) {
+      ov.query += key.name;
+      ov.error = null;
       actions.requestRender();
     }
     return true;

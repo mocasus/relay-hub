@@ -29,6 +29,10 @@ import type {
   WhatsAppSessionStatus,
   WorkspaceRecord,
 } from '../shared/types.js';
+import type {
+  CatalogSearchResult,
+  TopicCluster,
+} from '../shared/catalog.js';
 import type { HubEvent } from '../server/engine/events.js';
 
 export interface HealthResponse {
@@ -285,6 +289,34 @@ export class RelayHubClient {
     pollIntervalSec?: number;
   }): Promise<{ source: SourceRecord }> {
     return this.request('/api/sources', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  searchCatalog(
+    q: string,
+    platforms?: string[],
+    limit = 20
+  ): Promise<CatalogSearchResult & { topics?: TopicCluster[] }> {
+    const params = new URLSearchParams({ q, limit: String(limit) });
+    if (platforms && platforms.length > 0) params.set('platforms', platforms.join(','));
+    return this.request(`/api/catalog/search?${params.toString()}`);
+  }
+
+  getCatalogTopics(): Promise<{ topics: TopicCluster[] }> {
+    return this.request('/api/catalog/topics');
+  }
+
+  createSourceFromCatalog(payload: {
+    catalogId?: string;
+    platform?: SourceType;
+    handle?: string;
+    displayName?: string;
+    name?: string;
+    pollIntervalSec?: number;
+  }): Promise<{ source: SourceRecord }> {
+    return this.request('/api/sources/from-catalog', {
       method: 'POST',
       body: JSON.stringify(payload),
     });

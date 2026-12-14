@@ -499,6 +499,8 @@ export function WatermarkStudio({ value, onChange, onNotify }: WatermarkStudioPr
                             <img
                               src={activeLogoUrl}
                               alt=""
+                              loading="lazy"
+                              decoding="async"
                               style={{
                                 height: `${Math.max(16, Math.round(logoSizePx * 0.6))}px`,
                                 width: 'auto',
@@ -547,6 +549,8 @@ export function WatermarkStudio({ value, onChange, onNotify }: WatermarkStudioPr
                           <img
                             src={activeLogoUrl}
                             alt=""
+                            loading="lazy"
+                            decoding="async"
                             style={{
                               height:
                                 mode === 'logo-text'
@@ -640,6 +644,8 @@ export function WatermarkStudio({ value, onChange, onNotify }: WatermarkStudioPr
                           <img
                             src={item.url}
                             alt={item.originalName}
+                            loading="lazy"
+                            decoding="async"
                             className="h-7 w-7 rounded bg-[var(--bg-elevated)] object-contain p-0.5"
                           />
                           <span className="max-w-[96px] truncate font-mono text-[11px] text-[var(--fg-primary)]">

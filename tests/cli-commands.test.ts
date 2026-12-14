@@ -133,6 +133,55 @@ describe('CLI arg parser, formatter, and subcommands', () => {
     expect(rList.code).toBe(0);
     expect((JSON.parse(rList.stdout) as { routes: unknown[] }).routes.length).toBe(1);
 
+    const sCatalog = await run([
+      'sources',
+      'add-from-catalog',
+      'mlbb-x-esports',
+      '--dest',
+      destId,
+      '--json',
+    ]);
+    expect(sCatalog.code).toBe(0);
+    const catalogJson = JSON.parse(sCatalog.stdout) as {
+      source: { id: string };
+      routes: { created: unknown[]; skippedExisting: number };
+    };
+    expect(catalogJson.source.id).toBeTruthy();
+    expect(catalogJson.routes.created).toHaveLength(1);
+    expect(catalogJson.routes.skippedExisting).toBe(0);
+    const catalogSourceId = catalogJson.source.id;
+
+    const rListAfterCatalog = await run(['routes', 'list', '--json']);
+    expect((JSON.parse(rListAfterCatalog.stdout) as { routes: unknown[] }).routes.length).toBe(2);
+
+    const sCatalogNoRoute = await run([
+      'sources',
+      'add-from-catalog',
+      'mlbb-x-esports',
+      '--dest',
+      destId,
+      '--no-route',
+      '--json',
+    ]);
+    expect(sCatalogNoRoute.code).toBe(0);
+    const catalogNoRouteJson = JSON.parse(sCatalogNoRoute.stdout) as {
+      source: { id: string };
+      routes?: unknown;
+    };
+    expect(catalogNoRouteJson.routes).toBeUndefined();
+    const rListAfterNoRoute = await run(['routes', 'list', '--json']);
+    expect((JSON.parse(rListAfterNoRoute.stdout) as { routes: unknown[] }).routes.length).toBe(2);
+
+    const catalogRoutes = (
+      JSON.parse(rListAfterCatalog.stdout) as { routes: Array<{ id: string; sourceId: string }> }
+    ).routes;
+    const catalogRoute = catalogRoutes.find((r) => r.sourceId === catalogSourceId);
+    if (catalogRoute) {
+      expect((await run(['routes', 'rm', catalogRoute.id, '--json'])).code).toBe(0);
+    }
+    expect((await run(['sources', 'rm', catalogSourceId, '--json'])).code).toBe(0);
+    expect((await run(['sources', 'rm', catalogNoRouteJson.source.id, '--json'])).code).toBe(0);
+
     // queue, analytics, settings, workspace
     expect((await run(['queue', 'list', '--json'])).code).toBe(0);
     expect((await run(['analytics', '--json'])).code).toBe(0);

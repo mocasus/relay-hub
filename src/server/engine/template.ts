@@ -1,5 +1,8 @@
 import { decodeHtmlEntities } from '../../shared/html-entities.js';
-import type { NormalizedPost, RouteFilters } from '../../shared/types.js';
+import type { HashtagMode, NormalizedPost, RouteFilters } from '../../shared/types.js';
+import { normalizeHashtagAllowlist, resolveHashtagMode } from '../../shared/types.js';
+
+export { normalizeHashtagAllowlist, resolveEffectiveHashtagFilters, resolveHashtagMode } from '../../shared/types.js';
 
 export interface FilterEvaluation {
   allowed: boolean;
@@ -96,6 +99,22 @@ export function passesRouteFilters(
   return { allowed: true };
 }
 
+
+export function applyHashtagMode(text: string, mode: HashtagMode, allowlist?: string[]): string {
+  if (mode === 'keep') return text;
+  const allowed = new Set(normalizeHashtagAllowlist(allowlist));
+  if (mode === 'remove') {
+    return text
+      .replace(/(^|\s)#([\p{L}\p{N}_]+)/gu, (full, boundary: string, tag: string) =>
+        allowed.has(tag.toLowerCase()) ? full : boundary
+      )
+      .replace(/[ \t]{2,}/g, ' ');
+  }
+  return text.replace(/(^|\s)#([\p{L}\p{N}_]+)/gu, (full, boundary: string, tag: string) =>
+    allowed.has(tag.toLowerCase()) ? full : `${boundary}${tag}`
+  );
+}
+
 function applyTextTransforms(rawText: string, filters?: Partial<RouteFilters>): string {
   let out = decodeHtmlEntities(rawText);
 
@@ -106,6 +125,8 @@ function applyTextTransforms(rawText: string, filters?: Partial<RouteFilters>): 
   if (filters?.stripUrls) {
     out = out.replace(/https?:\/\/\S+/gi, '').replace(/[ \t]{2,}/g, ' ');
   }
+
+  out = applyHashtagMode(out, resolveHashtagMode(filters), filters?.hashtagAllowlist);
 
   if (filters?.replaceRules && filters.replaceRules.length > 0) {
     for (const rule of filters.replaceRules) {

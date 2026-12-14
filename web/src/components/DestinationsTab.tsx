@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  DestinationHashtagMode,
   DestinationRecord,
   DestinationType,
   DestinationWatermarkMode,
@@ -152,6 +153,8 @@ export function DestinationsTab({
   const [outSecretValue, setOutSecretValue] = useState('');
   const [watermarkMode, setWatermarkMode] = useState<DestinationWatermarkMode>('inherit');
   const [customWm, setCustomWm] = useState<WatermarkConfig>(DEFAULT_CUSTOM_WM);
+  const [hashtagMode, setHashtagMode] = useState<DestinationHashtagMode>('inherit');
+  const [hashtagAllowlistText, setHashtagAllowlistText] = useState('');
 
   const [filterType, setFilterType] = useState<'' | DestinationType>('');
   const [searchQuery, setSearchQuery] = useState('');
@@ -354,6 +357,8 @@ export function DestinationsTab({
     setOutSecretValue('');
     setWatermarkMode('inherit');
     setCustomWm(DEFAULT_CUSTOM_WM);
+    setHashtagMode('inherit');
+    setHashtagAllowlistText('');
     setDrawerOpen(true);
   }
 
@@ -364,6 +369,8 @@ export function DestinationsTab({
     setWaAccountId(dest.waAccountId || primaryWaId);
     setWatermarkMode(dest.watermarkMode || 'inherit');
     setCustomWm(dest.watermarkConfig ?? DEFAULT_CUSTOM_WM);
+    setHashtagMode(dest.hashtagMode ?? 'inherit');
+    setHashtagAllowlistText((dest.hashtagAllowlist ?? []).join(', '));
     setChannelJid(String((dest.config as { channelJid?: string }).channelJid ?? ''));
     setGroupJid(String((dest.config as { groupJid?: string }).groupJid ?? ''));
     setBotToken(String((dest.config as { botToken?: string }).botToken ?? ''));
@@ -477,6 +484,10 @@ export function DestinationsTab({
 
       const wmPayload =
         watermarkMode === 'custom' ? { ...customWm, enabled: true } : null;
+      const hashtagAllowlist = hashtagAllowlistText
+        .split(',')
+        .map((s) => s.trim().replace(/^#+/, '').trim())
+        .filter(Boolean);
 
       if (editingDestId) {
         await api.updateDestination(editingDestId, {
@@ -485,6 +496,8 @@ export function DestinationsTab({
           waAccountId,
           watermarkMode,
           watermarkConfig: wmPayload,
+          hashtagMode,
+          hashtagAllowlist,
         });
         onNotify(`Tujuan "${name.trim()}" diperbarui.`);
       } else {
@@ -495,6 +508,8 @@ export function DestinationsTab({
           waAccountId,
           watermarkMode,
           watermarkConfig: wmPayload,
+          hashtagMode,
+          hashtagAllowlist,
         });
         onNotify('Tujuan disimpan.');
       }
@@ -1485,6 +1500,51 @@ export function DestinationsTab({
                     />
                   </div>
                 </div>
+              </div>
+            )}
+          </div>
+
+          {/* Per-Destination Hashtag Override */}
+          <div className="space-y-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5">
+            <div>
+              <p className="text-xs font-semibold text-[var(--fg-primary)]">Hashtag (per destination)</p>
+              <p className="mt-0.5 text-[11px] text-[var(--fg-secondary)]">
+                Override penanganan hashtag untuk tujuan ini. Pilih Ikuti Route agar memakai pengaturan route.
+              </p>
+            </div>
+            <div className="segmented-track w-full">
+              {(
+                [
+                  { value: 'inherit', label: 'Ikuti Route' },
+                  { value: 'keep', label: 'Biarkan' },
+                  { value: 'remove', label: 'Hapus #tag' },
+                  { value: 'unhash', label: 'Hapus tanda #' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  data-active={hashtagMode === opt.value}
+                  onClick={() => setHashtagMode(opt.value)}
+                  className="segmented-item flex-1 justify-center !min-h-7 !text-xs"
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            {hashtagMode !== 'inherit' && (
+              <div>
+                <label htmlFor="dest-hashtag-allow" className="mb-1 block text-[11px] text-[var(--fg-secondary)]">
+                  Hashtag yang tetap dipertahankan (koma)
+                </label>
+                <input
+                  id="dest-hashtag-allow"
+                  type="text"
+                  value={hashtagAllowlistText}
+                  onChange={(e) => setHashtagAllowlistText(e.target.value)}
+                  placeholder="Kuliner, Semarang"
+                  className="field-input !bg-[var(--bg-surface)] text-xs"
+                />
               </div>
             )}
           </div>

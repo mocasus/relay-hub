@@ -2,6 +2,7 @@ import { useMemo, useState, type FormEvent } from 'react';
 import { ArrowRight, ChevronDown, Copy, Edit3, Plus, ShieldCheck, SlidersHorizontal, Trash2 } from 'lucide-react';
 import type {
   DestinationRecord,
+  HashtagMode,
   RouteFilters,
   RouteRecord,
   SourceRecord,
@@ -50,6 +51,14 @@ function parseReplaceRules(raw: string): TextReplaceRule[] {
     .filter((item): item is TextReplaceRule => Boolean(item));
 }
 
+
+function parseHashtagAllowlist(raw: string): string[] {
+  return raw
+    .split(',')
+    .map((s) => s.trim().replace(/^#+/, '').trim())
+    .filter(Boolean);
+}
+
 function countComplexRules(f: {
   mediaTypes: 'all' | 'image' | 'video';
   minTextLength: number;
@@ -59,6 +68,8 @@ function countComplexRules(f: {
   quietHoursStart: string;
   quietHoursEnd: string;
   stripUrls: boolean;
+  hashtagMode: HashtagMode;
+  hashtagAllowlistCount: number;
   replaceCount: number;
 }): number {
   let count = 0;
@@ -69,6 +80,8 @@ function countComplexRules(f: {
   if (f.regexExclude.trim()) count += 1;
   if (f.quietHoursStart.trim() && f.quietHoursEnd.trim()) count += 1;
   if (f.stripUrls) count += 1;
+  if (f.hashtagMode !== 'keep') count += 1;
+  else if (f.hashtagAllowlistCount > 0) count += 1;
   if (f.replaceCount > 0) count += 1;
   return count;
 }
@@ -99,6 +112,8 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
   const [minTextLength, setMinTextLength] = useState(0);
   const [maxTextLength, setMaxTextLength] = useState(0);
   const [stripUrls, setStripUrls] = useState(false);
+  const [hashtagMode, setHashtagMode] = useState<HashtagMode>('keep');
+  const [hashtagAllowlistText, setHashtagAllowlistText] = useState('');
   const [replaceRaw, setReplaceRaw] = useState('');
   const [quietHoursStart, setQuietHoursStart] = useState('');
   const [quietHoursEnd, setQuietHoursEnd] = useState('');
@@ -106,8 +121,8 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
   const [submitting, setSubmitting] = useState(false);
   const [togglingId, setTogglingId] = useState<string | null>(null);
 
-  const sourceMap = new Map(sources.map((s) => [s.id, s]));
-  const destMap = new Map(destinations.map((d) => [d.id, d]));
+  const sourceMap = useMemo(() => new Map(sources.map((s) => [s.id, s])), [sources]);
+  const destMap = useMemo(() => new Map(destinations.map((d) => [d.id, d])), [destinations]);
 
   const sourceOptions = useMemo<RichSelectOption[]>(
     () =>
@@ -174,6 +189,8 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
     setMinTextLength(route.filters.minTextLength ?? 0);
     setMaxTextLength(route.filters.maxTextLength ?? 0);
     setStripUrls(Boolean(route.filters.stripUrls));
+    setHashtagMode(route.filters.hashtagMode ?? (route.filters.stripHashtags ? 'remove' : 'keep'));
+    setHashtagAllowlistText((route.filters.hashtagAllowlist ?? []).join(', '));
     setReplaceRaw(serializeReplaceRules(route.filters.replaceRules));
     setQuietHoursStart(route.filters.quietHoursStart ?? '');
     setQuietHoursEnd(route.filters.quietHoursEnd ?? '');
@@ -201,6 +218,8 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
     setMinTextLength(0);
     setMaxTextLength(0);
     setStripUrls(false);
+    setHashtagMode('keep');
+    setHashtagAllowlistText('');
     setReplaceRaw('');
     setQuietHoursStart('');
     setQuietHoursEnd('');
@@ -217,15 +236,32 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
     quietHoursStart,
     quietHoursEnd,
     stripUrls,
+    hashtagMode,
+    hashtagAllowlistCount: parseHashtagAllowlist(hashtagAllowlistText).length,
     replaceCount: parsedReplaces.length,
   });
 
-  let sampleBody = 'RT @kulinersemarang: Rekomendasi ayam bakar baru dekat gerbang kampus https://t.co/demo123 mantap!';
+  let sampleBody = 'RT @kulinersemarang: Rekomendasi ayam bakar baru dekat gerbang kampus https://t.co/demo123 mantap! #Kuliner #Semarang';
   if (stripRtPrefix) {
     sampleBody = sampleBody.replace(/^\s*RT\s+@[\w.-]+:\s*/i, '');
   }
   if (stripUrls) {
     sampleBody = sampleBody.replace(/https?:\/\/\S+/gi, '').replace(/[ \t]{2,}/g, ' ').trim();
+  }
+  if (hashtagMode !== 'keep') {
+    const previewAllow = new Set(parseHashtagAllowlist(hashtagAllowlistText).map((s) => s.toLowerCase()));
+    if (hashtagMode === 'remove') {
+      sampleBody = sampleBody
+        .replace(/(^|\s)#([\p{L}\p{N}_]+)/gu, (full, boundary: string, tag: string) =>
+          previewAllow.has(tag.toLowerCase()) ? full : boundary
+        )
+        .replace(/[ \t]{2,}/g, ' ')
+        .trim();
+    } else {
+      sampleBody = sampleBody.replace(/(^|\s)#([\p{L}\p{N}_]+)/gu, (full, boundary: string, tag: string) =>
+        previewAllow.has(tag.toLowerCase()) ? full : `${boundary}${tag}`
+      );
+    }
   }
   for (const rule of parsedReplaces) {
     const escaped = rule.find.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -272,6 +308,9 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
       minTextLength: Math.max(0, Number(minTextLength) || 0),
       maxTextLength: Math.max(0, Number(maxTextLength) || 0),
       stripUrls,
+      hashtagMode,
+      stripHashtags: hashtagMode === 'remove',
+      hashtagAllowlist: parseHashtagAllowlist(hashtagAllowlistText),
       replaceRules: parsedReplaces,
       quietHoursStart: quietHoursStart.trim(),
       quietHoursEnd: quietHoursEnd.trim(),
@@ -553,6 +592,21 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
                         Strip URL
                       </span>
                     )}
+                    {(f.hashtagMode ?? (f.stripHashtags ? 'remove' : 'keep')) === 'remove' && (
+                      <span className="rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[var(--fg-secondary)]">
+                        Strip #tag
+                      </span>
+                    )}
+                    {(f.hashtagMode ?? (f.stripHashtags ? 'remove' : 'keep')) === 'unhash' && (
+                      <span className="rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[var(--fg-secondary)]">
+                        Unhash #
+                      </span>
+                    )}
+                    {(f.hashtagAllowlist?.length ?? 0) > 0 && (
+                      <span className="rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[var(--fg-secondary)]">
+                        #tag +{f.hashtagAllowlist!.length}
+                      </span>
+                    )}
                     {replaceLen > 0 && (
                       <span className="rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[var(--fg-secondary)]">
                         Replace x{replaceLen}
@@ -817,7 +871,7 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
                 onChange={(e) => setDeduplicate(e.target.checked)}
                 className="h-4 w-4 accent-[var(--fg-primary)]"
               />
-              Auto-detect anti double post (cegah teks/URL sama terkirim ulang lintas sumber)
+              Anti double post — cegah URL, judul, media, atau isi teks mirip terkirim ulang ke destination yang sama (lintas sumber)
             </label>
             <label className="flex cursor-pointer items-center gap-2.5 text-xs text-[var(--fg-primary)]">
               <input
@@ -994,6 +1048,40 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
                 />
                 Hapus tautan URL di dalam teks post (variabel {'{{url}}'} tetap berfungsi)
               </label>
+
+              <div className="space-y-2">
+                <label htmlFor="route-hashtag-mode" className="block text-xs text-[var(--fg-primary)]">
+                  Hashtag
+                </label>
+                <select
+                  id="route-hashtag-mode"
+                  value={hashtagMode}
+                  onChange={(e) => setHashtagMode(e.target.value as HashtagMode)}
+                  className="field-input text-xs"
+                >
+                  <option value="keep">Biarkan</option>
+                  <option value="remove">Hapus #tag</option>
+                  <option value="unhash">Hapus tanda # saja</option>
+                </select>
+                {hashtagMode !== 'keep' && (
+                  <div>
+                    <label htmlFor="route-hashtag-allow" className="mb-1 block text-[11px] text-[var(--fg-secondary)]">
+                      Hashtag yang tetap dipertahankan (koma)
+                    </label>
+                    <input
+                      id="route-hashtag-allow"
+                      type="text"
+                      value={hashtagAllowlistText}
+                      onChange={(e) => setHashtagAllowlistText(e.target.value)}
+                      placeholder="Kuliner, Semarang"
+                      className="field-input text-xs"
+                    />
+                    <p className="mt-1 text-[11px] text-[var(--fg-secondary)]">
+                      Tag dalam daftar ini tidak diubah (tanda # tetap ada), tag lain diproses sesuai mode di atas.
+                    </p>
+                  </div>
+                )}
+              </div>
 
               <div>
                 <label htmlFor="route-replace" className="mb-1 block text-xs text-[var(--fg-secondary)]">

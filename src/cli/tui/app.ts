@@ -16,6 +16,7 @@ import {
   TUI_TABS,
   type HitRegion,
   type LiveEventEntry,
+  type OverlayState,
   type Rect,
   type StreamFilter,
   type TuiActions,
@@ -712,6 +713,30 @@ export async function launchTui(
         onSelect: opts.onSelect,
       };
       requestRender();
+    },
+    openCatalogSearch: () => {
+      const catalogOverlay: Extract<OverlayState, { type: 'catalog' }> = {
+        type: 'catalog',
+        query: '',
+        phase: 'input',
+        results: [],
+        selectedIndex: 0,
+        error: null,
+        topics: [],
+        topicLabel: null,
+      };
+      state.overlay = catalogOverlay;
+      requestRender();
+      void runtime.client
+        .getCatalogTopics()
+        .then((res) => {
+          if (state.overlay !== catalogOverlay) return;
+          catalogOverlay.topics = res.topics ?? [];
+          requestRender();
+        })
+        .catch(() => {
+          if (state.overlay === catalogOverlay) catalogOverlay.topics = [];
+        });
     },
     openInlineEditor: (opts) => {
       const normalized = opts.initialText.replace(/\r\n/g, '\n').replace(/\r/g, '\n');

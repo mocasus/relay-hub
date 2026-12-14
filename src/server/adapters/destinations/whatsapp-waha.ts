@@ -271,61 +271,49 @@ export class WahaClient {
     return info.id;
   }
 
-  async publish(channelRef: string, payload: PublishPayload): Promise<{ externalMessageId: string }> {
+  async publish(
+    channelRef: string,
+    payload: PublishPayload,
+    opts?: { interMediaDelayMs?: number }
+  ): Promise<{ externalMessageId: string }> {
     const chatId = await this.resolveChannelJid(channelRef);
-    const videos = payload.media.filter((m) => m.type === 'video' || m.type === 'gif');
-    const images = payload.media.filter((m) => m.type === 'image');
+    const mediaItems = payload.media.filter(
+      (m) => m.type === 'video' || m.type === 'gif' || m.type === 'image'
+    );
+    const gapMs = opts?.interMediaDelayMs ?? 1200;
 
-    if (videos.length > 0) {
-      const primary = videos[0];
-      const res = await this.requestJson<WahaMessageResponse>('POST', '/api/sendVideo', {
-        session: this.session,
-        chatId,
-        caption: payload.text,
-        file: primary.buffer
+    if (mediaItems.length > 0) {
+      const sendOne = async (item: (typeof mediaItems)[number], caption: string, index: number) => {
+        const isVideo = item.type === 'video' || item.type === 'gif';
+        const defaultMime = isVideo ? 'video/mp4' : 'image/jpeg';
+        const defaultName = isVideo ? `video-${index + 1}.mp4` : `image-${index + 1}.jpg`;
+        const file = item.buffer
           ? {
-              mimetype: primary.mimeType || 'video/mp4',
-              filename: primary.filename || 'video.mp4',
-              data: primary.buffer.toString('base64'),
+              mimetype: item.mimeType || defaultMime,
+              filename: item.filename || defaultName,
+              data: item.buffer.toString('base64'),
             }
           : {
-              mimetype: primary.mimeType || 'video/mp4',
-              filename: primary.filename || 'video.mp4',
-              url: primary.url,
-            },
-      });
-      return { externalMessageId: extractMessageId(res) };
-    }
-
-    if (images.length > 0) {
-      const toWahaFile = (img: (typeof images)[number], fallbackName: string) =>
-        img.buffer
-          ? {
-              mimetype: img.mimeType || 'image/jpeg',
-              filename: img.filename || fallbackName,
-              data: img.buffer.toString('base64'),
-            }
-          : {
-              mimetype: img.mimeType || 'image/jpeg',
-              filename: img.filename || fallbackName,
-              url: img.url,
+              mimetype: item.mimeType || defaultMime,
+              filename: item.filename || defaultName,
+              url: item.url,
             };
+        return this.requestJson<WahaMessageResponse>(
+          'POST',
+          isVideo ? '/api/sendVideo' : '/api/sendImage',
+          {
+            session: this.session,
+            chatId,
+            caption,
+            file,
+          }
+        );
+      };
 
-      const firstRes = await this.requestJson<WahaMessageResponse>('POST', '/api/sendImage', {
-        session: this.session,
-        chatId,
-        caption: payload.text,
-        file: toWahaFile(images[0], 'image.jpg'),
-      });
-
-      for (let i = 1; i < images.length; i += 1) {
-        await sleep(1500);
-        await this.requestJson<WahaMessageResponse>('POST', '/api/sendImage', {
-          session: this.session,
-          chatId,
-          caption: '',
-          file: toWahaFile(images[i], `image-${i + 1}.jpg`),
-        });
+      const firstRes = await sendOne(mediaItems[0], payload.text, 0);
+      for (let i = 1; i < mediaItems.length; i += 1) {
+        if (gapMs > 0) await sleep(gapMs);
+        await sendOne(mediaItems[i], '', i);
       }
 
       return { externalMessageId: extractMessageId(firstRes) };

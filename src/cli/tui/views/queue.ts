@@ -31,7 +31,8 @@ function getFilteredDeliveries(state: TuiState) {
     return (
       (d.sourceName ?? '').toLowerCase().includes(q) ||
       (d.destinationName ?? '').toLowerCase().includes(q) ||
-      (d.renderedText ?? d.item?.text ?? '').toLowerCase().includes(q)
+      (d.renderedText ?? d.item?.text ?? '').toLowerCase().includes(q) ||
+      (d.lastError ?? '').toLowerCase().includes(q)
     );
   });
 }
@@ -142,12 +143,19 @@ export const queueView: ViewDefinition = {
     ]);
 
     if (d.lastError) {
+      const isFailed = d.status === 'FAILED';
+      const reasonLabel = isFailed
+        ? 'Alasan Gagal:'
+        : d.status === 'SKIPPED'
+          ? 'Alasan Dilewati:'
+          : 'Info:';
+      const reasonFg = isFailed ? THEME.signalErr : THEME.fgSecondary;
       y += 1;
-      buf.writeText(rect.x, y, 'Alasan Gagal:', { fg: THEME.signalErr, bold: true }, rect.w);
+      buf.writeText(rect.x, y, reasonLabel, { fg: reasonFg, bold: true }, rect.w);
       y += 1;
       for (const ln of wrapLines(d.lastError, rect.w).slice(0, 3)) {
         if (y >= rect.y + rect.h - 2) break;
-        buf.writeText(rect.x, y, ln, { fg: THEME.signalErr }, rect.w);
+        buf.writeText(rect.x, y, ln, { fg: reasonFg }, rect.w);
         y += 1;
       }
     }

@@ -711,6 +711,8 @@ export function ComposeTab({ destinations, onReloadAll, onNotify }: ComposeTabPr
                           <img
                             src={u.url}
                             alt={u.originalName}
+                            loading="lazy"
+                            decoding="async"
                             className="aspect-video w-full object-cover"
                           />
                         )}

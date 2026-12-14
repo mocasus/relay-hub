@@ -190,7 +190,7 @@ Isolate Sources, Destinations, Routes, Queue, Compose, Analytics, Relay Mode (`A
 
 ### Smart Routing & Curation
 - **Batch Fan-Out**: Map multiple sources to multiple destinations in one step (`POST /api/routes/batch`) with custom templates, keyword/regex/media filters, URL & `RT @user:` stripping, find-and-replace rules, and overnight Quiet Hours.
-- **Anti-Double-Post**: Fingerprints normalized text (SHA-256) and canonical URLs across a configurable `1–168h` window (default `48h`) so mirrored stories never publish twice to the same destination.
+- **Anti-Double-Post**: Fingerprints normalized text (SHA-256), canonical URLs, first-line titles, media keys, and near-duplicate text similarity (containment ≥85%) across a configurable `1–168h` window (default `48h`) so mirrored stories never publish twice to the same destination; skipped deliveries show the reason (source + URL/judul/teks/media/isi mirip) in Queue.
 - **Rich Preview Curator**: Inspect recent posts with proxied images and video playback, see `Posted` / `Unposted` status, edit captions inline, and publish selectively.
 
 ### Compose Studio, Local Media & Watermarking
@@ -263,7 +263,7 @@ Available template variables:
 
 | Variable | Description |
 | :--- | :--- |
-| `{{text}}` | Post text after `stripUrls`, `stripRtPrefix`, HTML entity decoding, and `replaceRules` |
+| `{{text}}` | Post text after `stripUrls`, hashtag handling (`hashtagMode`; legacy `stripHashtags` compat), `stripRtPrefix`, HTML entity decoding, and `replaceRules` |
 | `{{authorName}}` | Display name of the author or feed title |
 | `{{authorHandle}}` | Author handle (`username` on X, channel/feed identifier elsewhere) |
 | `{{url}}` | Direct link to the original post |
@@ -275,7 +275,7 @@ Per-route filter and transform options:
 - **Media**: `mediaOnly`, `mediaTypes` (`all` | `image` | `video`)
 - **Text Bounds**: `minTextLength`, `maxTextLength`
 - **Keywords & Regex**: `includeKeywords`, `excludeKeywords`, `regexInclude`, `regexExclude`
-- **Text Transforms**: `stripUrls`, `stripRtPrefix`, `replaceRules` (`find => replace` pairs)
+- **Text Transforms**: `stripUrls`, `hashtagMode` (`keep` \| `remove` \| `unhash`, plus `hashtagAllowlist`; legacy `stripHashtags: true` resolves to `remove`), `stripRtPrefix`, `replaceRules` (`find => replace` pairs)
 - **Quiet Hours**: `quietHoursStart` – `quietHoursEnd` (`HH:MM`, supports overnight ranges such as `23:00` → `06:00`)
 
 </details>

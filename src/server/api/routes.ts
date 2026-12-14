@@ -48,11 +48,18 @@ import {
 } from '../engine/x-health.js';
 import { hubEvents, type HubEvent } from '../engine/events.js';
 import { renderTemplate } from '../engine/template.js';
+import { resolveEffectiveHashtagFilters } from '../../shared/types.js';
 import {
   renderWatermarkPreviewBuffer,
   sanitizeFilename,
   sanitizeWatermarkConfig,
 } from '../engine/watermark.js';
+import {
+  configPreviewFor,
+  getCatalogEntry,
+  listPopularTopics,
+  searchCatalog,
+} from '../catalog/index.js';
 
 const ALLOWED_UPLOAD_MIME_EXT: Record<string, string> = {
   'image/jpeg': '.jpg',
@@ -93,6 +100,30 @@ const createSourceSchema = z.object({
   enabled: z.boolean().optional(),
 });
 
+const createFromCatalogSchema = z
+  .object({
+    catalogId: z.string().trim().min(1).optional(),
+    platform: z.enum([
+      'x',
+      'rss',
+      'youtube',
+      'webhook',
+      'telegram-public',
+      'bluesky',
+      'instagram',
+      'tiktok',
+      'threads',
+      'github-releases',
+    ]).optional(),
+    handle: z.string().trim().min(1).max(500).optional(),
+    displayName: z.string().trim().min(1).max(120).optional(),
+    name: z.string().trim().min(1).max(120).optional(),
+    pollIntervalSec: z.number().int().min(30).max(86400).optional(),
+  })
+  .refine((value) => Boolean(value.catalogId) || Boolean(value.platform && value.handle), {
+    message: 'catalogId atau platform+handle wajib diisi',
+  });
+
 const updateSourceSchema = z.object({
   name: z.string().trim().min(1).max(120).optional(),
   config: z.record(z.unknown()).optional(),
@@ -125,6 +156,8 @@ const createDestinationSchema = z.object({
   waAccountId: z.string().trim().max(60).optional(),
   watermarkMode: z.enum(['inherit', 'custom', 'off']).optional(),
   watermarkConfig: watermarkSchema.nullable().optional(),
+  hashtagMode: z.enum(['inherit', 'keep', 'remove', 'unhash']).optional(),
+  hashtagAllowlist: z.array(z.string().max(100)).max(50).optional(),
   enabled: z.boolean().optional(),
 });
 
@@ -134,6 +167,8 @@ const updateDestinationSchema = z.object({
   waAccountId: z.string().trim().max(60).optional(),
   watermarkMode: z.enum(['inherit', 'custom', 'off']).optional(),
   watermarkConfig: watermarkSchema.nullable().optional(),
+  hashtagMode: z.enum(['inherit', 'keep', 'remove', 'unhash']).optional(),
+  hashtagAllowlist: z.array(z.string().max(100)).max(50).optional(),
   enabled: z.boolean().optional(),
 });
 
@@ -154,6 +189,9 @@ const filtersSchema = z
     minTextLength: z.number().int().min(0).max(5000).optional(),
     maxTextLength: z.number().int().min(0).max(5000).optional(),
     stripUrls: z.boolean().optional(),
+    stripHashtags: z.boolean().optional(),
+    hashtagMode: z.enum(['keep', 'remove', 'unhash']).optional(),
+    hashtagAllowlist: z.array(z.string().max(100)).max(50).optional(),
     replaceRules: z
       .array(z.object({ find: z.string().max(200), replace: z.string().max(200) }))
       .max(20)
@@ -1088,6 +1126,337 @@ export function createApiRouter(deps: {
     res.json({ sources: repo.listSources(getWorkspaceId(req)) });
   });
 
+  function parseDiscoverLimit(raw: unknown): number {
+    const parsed = Number.parseInt(String(raw ?? ''), 10);
+    if (!Number.isFinite(parsed)) return 10;
+    return Math.min(25, Math.max(1, parsed));
+  }
+
+  async function fetchJsonWithTimeout(
+    url: string,
+    headers: Record<string, string>
+  ): Promise<{ ok: boolean; status: number; data: unknown }> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8_000);
+    try {
+      const res = await fetch(url, { headers, signal: controller.signal });
+      const data = (await res.json().catch(() => ({}))) as unknown;
+      return { ok: res.ok, status: res.status, data };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  function createCatalogSource(
+    wsId: string,
+    input: {
+      type: SourceType;
+      name?: string;
+      config: Record<string, unknown>;
+      pollIntervalSec?: number;
+    }
+  ) {
+    const adapter = getSourceAdapter(input.type);
+    const normalizedConfig: Record<string, unknown> = { ...input.config };
+    let defaultName = input.name;
+    if (input.type === 'x') {
+      const handle = cleanUsername(String(normalizedConfig.username ?? ''));
+      normalizedConfig.username = handle;
+      defaultName = defaultName || `@${handle}`;
+    } else if (input.type === 'rss') {
+      defaultName = defaultName || String(normalizedConfig.feedUrl ?? 'RSS Feed');
+    } else if (input.type === 'youtube') {
+      const ytInput = normalizeYoutubeInput(
+        String(normalizedConfig.channelInput ?? normalizedConfig.channelId ?? '')
+      );
+      normalizedConfig.channelInput = ytInput;
+      defaultName = defaultName || `YouTube ${ytInput}`;
+    } else if (input.type === 'telegram-public') {
+      const handle = cleanTelegramChannelUsername(String(normalizedConfig.channelUsername ?? ''));
+      normalizedConfig.channelUsername = handle;
+      defaultName = defaultName || `t.me/${handle}`;
+    } else if (input.type === 'bluesky') {
+      const handle = cleanBlueskyHandle(String(normalizedConfig.handle ?? ''));
+      normalizedConfig.handle = handle;
+      defaultName = defaultName || `@${handle}`;
+    } else if (input.type === 'instagram') {
+      const handle = cleanInstagramUsername(String(normalizedConfig.username ?? ''));
+      normalizedConfig.username = handle;
+      defaultName = defaultName || `IG @${handle}`;
+    } else if (input.type === 'tiktok') {
+      const handle = cleanTikTokUsername(String(normalizedConfig.username ?? ''));
+      normalizedConfig.username = handle;
+      defaultName = defaultName || `TikTok @${handle}`;
+    } else if (input.type === 'threads') {
+      const handle = cleanThreadsUsername(String(normalizedConfig.username ?? ''));
+      normalizedConfig.username = handle;
+      defaultName = defaultName || `Threads @${handle}`;
+    } else if (input.type === 'github-releases') {
+      const repoSlug = cleanGitHubRepo(String(normalizedConfig.repo ?? ''));
+      normalizedConfig.repo = repoSlug;
+      defaultName = defaultName || `GitHub ${repoSlug}`;
+    } else if (input.type === 'webhook') {
+      const secret =
+        String(normalizedConfig.secret ?? '').trim() || crypto.randomBytes(16).toString('hex');
+      normalizedConfig.secret = secret;
+      defaultName = defaultName || 'Custom Webhook';
+    }
+
+    adapter.validateConfig(normalizedConfig);
+    const created = repo.createSource({
+      workspaceId: wsId,
+      type: input.type,
+      name: defaultName || input.type,
+      config: normalizedConfig,
+      pollIntervalSec: input.pollIntervalSec ?? 120,
+      enabled: true,
+    });
+
+    if (input.type === 'webhook') {
+      repo.updateSource(created.id, { seeded: true });
+    } else if (autoSeedOnCreate) {
+      void poller.pollSource(created.id).catch(() => {});
+    }
+
+    return repo.getSource(created.id) ?? created;
+  }
+
+  router.get('/catalog/search', (req, res) => {
+    const q = String(req.query.q ?? '');
+    const platformsRaw = String(req.query.platforms ?? '');
+    const platforms = platformsRaw
+      ? platformsRaw.split(',').map((item) => item.trim()).filter(Boolean)
+      : undefined;
+    const parsedLimit = Number.parseInt(String(req.query.limit ?? ''), 10);
+    const limit = Number.isFinite(parsedLimit) ? parsedLimit : 20;
+    if (!q.trim()) {
+      return res.json({ topic: null, recommendations: [], topics: listPopularTopics() });
+    }
+    const result = searchCatalog(q, platforms, limit);
+    return res.json({ topic: result.topic, recommendations: result.recommendations });
+  });
+
+  router.get('/catalog/topics', (_req, res) => {
+    res.json({ topics: listPopularTopics() });
+  });
+
+  router.post('/sources/from-catalog', (req, res) => {
+    try {
+      const wsId = getWorkspaceId(req);
+      const body = createFromCatalogSchema.parse(req.body ?? {});
+      let type: SourceType;
+      let config: Record<string, string>;
+      let defaultDisplayName: string;
+      if (body.catalogId) {
+        const entry = getCatalogEntry(body.catalogId);
+        if (!entry) {
+          return res.status(404).json({ error: 'Entry katalog tidak ditemukan' });
+        }
+        type = entry.platform;
+        config = { ...configPreviewFor(entry) };
+        defaultDisplayName = entry.displayName;
+      } else {
+        if (!body.platform || !body.handle) {
+          return res.status(400).json({ error: 'catalogId atau platform+handle wajib diisi' });
+        }
+        if (body.platform === 'webhook') {
+          return res.status(400).json({ error: 'Platform webhook tidak dapat dibuat dari katalog' });
+        }
+        type = body.platform;
+        config = {
+          ...configPreviewFor({
+            id: 'live',
+            topicIds: [],
+            platform: type,
+            handle: body.handle,
+            displayName: body.displayName ?? body.handle,
+            description: '',
+            tags: [],
+            verified: false,
+          }),
+        };
+        defaultDisplayName = body.displayName ?? body.handle;
+      }
+      const source = createCatalogSource(wsId, {
+        type,
+        name: body.name ?? defaultDisplayName,
+        config,
+        pollIntervalSec: body.pollIntervalSec ?? 120,
+      });
+      return res.status(201).json({ source });
+    } catch (err) {
+      return res.status(400).json({ error: errorMessage(err) });
+    }
+  });
+
+  const blueskyDiscoverCache = new Map<string, { expiresAt: number; results: unknown[] }>();
+  const githubDiscoverCache = new Map<string, { expiresAt: number; results: unknown[] }>();
+  const xDiscoverCache = new Map<string, { expiresAt: number; results: unknown[] }>();
+
+  router.get('/discover/bluesky', async (req, res) => {
+    const q = String(req.query.q ?? '').trim();
+    const limit = parseDiscoverLimit(req.query.limit);
+    if (!q) return res.json({ results: [] });
+    const cacheKey = `${q.toLowerCase()}:${limit}`;
+    const cached = blueskyDiscoverCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return res.json({ results: cached.results });
+    }
+    try {
+      const url = `https://public.api.bsky.app/xrpc/app.bsky.actor.searchActors?q=${encodeURIComponent(q)}&limit=${limit}`;
+      const { ok, status, data } = await fetchJsonWithTimeout(url, { Accept: 'application/json' });
+      if (!ok) {
+        return res.status(502).json({ error: `Pencarian Bluesky gagal (HTTP ${status})` });
+      }
+      const actors =
+        ((data as { actors?: Array<Record<string, unknown>> }).actors ?? []).filter(
+          (actor) => typeof actor.handle === 'string' && actor.handle.length > 0
+        );
+      const results = actors.map((actor) => {
+        const handle = String(actor.handle);
+        const displayName =
+          typeof actor.displayName === 'string' && actor.displayName.trim()
+            ? actor.displayName
+            : handle;
+        return {
+          platform: 'bluesky' as const,
+          handle,
+          displayName,
+          description: typeof actor.description === 'string' ? actor.description : '',
+          ...(typeof actor.avatar === 'string' && actor.avatar
+            ? { avatar: actor.avatar }
+            : {}),
+          ...(typeof actor.followersCount === 'number'
+            ? { followersCount: actor.followersCount }
+            : {}),
+          verified: false,
+          tags: [] as string[],
+          configPreview: { handle },
+        };
+      });
+      blueskyDiscoverCache.set(cacheKey, { expiresAt: Date.now() + 5 * 60_000, results });
+      return res.json({ results });
+    } catch (err) {
+      return res.status(502).json({ error: `Pencarian Bluesky gagal: ${errorMessage(err)}` });
+    }
+  });
+
+  router.get('/discover/github', async (req, res) => {
+    const q = String(req.query.q ?? '').trim();
+    const limit = parseDiscoverLimit(req.query.limit);
+    if (!q) return res.json({ results: [] });
+    const cacheKey = `${q.toLowerCase()}:${limit}`;
+    const cached = githubDiscoverCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return res.json({ results: cached.results });
+    }
+    try {
+      const searchQuery = `${q} in:name,description`;
+      const url = `https://api.github.com/search/repositories?q=${encodeURIComponent(searchQuery)}&sort=stars&per_page=${limit}`;
+      const headers: Record<string, string> = {
+        Accept: 'application/vnd.github+json',
+        'User-Agent': 'RelayHub/2.1',
+      };
+      if (process.env.GITHUB_TOKEN) {
+        headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
+      }
+      const { ok, status, data } = await fetchJsonWithTimeout(url, headers);
+      if (!ok) {
+        return res.status(502).json({ error: `Pencarian GitHub gagal (HTTP ${status})` });
+      }
+      const items =
+        ((data as { items?: Array<Record<string, unknown>> }).items ?? []).filter(
+          (item) => typeof item.full_name === 'string' && item.full_name.length > 0
+        );
+      const results = items.map((item) => {
+        const fullName = String(item.full_name);
+        return {
+          platform: 'github-releases' as const,
+          handle: fullName,
+          displayName:
+            typeof item.name === 'string' && item.name.trim() ? item.name : fullName,
+          description: typeof item.description === 'string' ? item.description : '',
+          stars: typeof item.stargazers_count === 'number' ? item.stargazers_count : 0,
+          verified: false,
+          tags: [] as string[],
+          configPreview: { repo: fullName },
+        };
+      });
+      githubDiscoverCache.set(cacheKey, { expiresAt: Date.now() + 10 * 60_000, results });
+      return res.json({ results });
+    } catch (err) {
+      return res.status(502).json({ error: `Pencarian GitHub gagal: ${errorMessage(err)}` });
+    }
+  });
+
+  router.get('/discover/x', async (req, res) => {
+    const q = String(req.query.q ?? '').trim();
+    const limit = Math.min(parseDiscoverLimit(req.query.limit), 20);
+    if (!q) return res.json({ results: [] });
+    const settings = repo.getSettings();
+    const apiKey = buildRettiwtApiKey(settings.xAuthToken, settings.xCt0, settings.xTwid);
+    if (!apiKey) {
+      return res.json({ results: [], unavailable: 'no_x_cookie' });
+    }
+    const cacheKey = `${q.toLowerCase()}:${limit}`;
+    const cached = xDiscoverCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return res.json({ results: cached.results });
+    }
+    try {
+      const client = createRettiwtClient(apiKey, {
+        proxyUrl: settings.xProxyUrl?.trim() || undefined,
+      });
+      const data = await client.user.search(q, limit);
+      const users = ((data?.list ?? []) as unknown as Array<Record<string, any>>).filter(
+        (user) => user && typeof user === 'object'
+      );
+      const pickText = (record: Record<string, any> | undefined, ...keys: string[]): string => {
+        if (!record) return '';
+        for (const key of keys) {
+          const value = record[key];
+          if (typeof value === 'string' && value.trim()) return value;
+        }
+        return '';
+      };
+      const results = users.flatMap((user) => {
+        const handle =
+          pickText(user, 'userName', 'screenName', 'screen_name', 'handle') ||
+          pickText(user.core, 'screen_name', 'screenName') ||
+          pickText(user.legacy, 'screen_name', 'screenName');
+        if (!handle) return [];
+        const displayName =
+          pickText(user, 'fullName', 'name') || pickText(user.core, 'name') || handle;
+        const description =
+          pickText(user, 'description', 'bio') || pickText(user.legacy, 'description');
+        const followersRaw = user.followersCount ?? user.legacy?.followers_count;
+        const avatar =
+          pickText(user, 'avatarUrl', 'profileImageUrl', 'avatar') ||
+          pickText(user.avatar, 'image_url', 'imageUrl');
+        return [
+          {
+            platform: 'x' as const,
+            handle,
+            displayName,
+            description,
+            ...(avatar ? { avatar } : {}),
+            ...(typeof followersRaw === 'number' ? { followersCount: followersRaw } : {}),
+            verified:
+              user.isBlueVerified === true ||
+              user.verified === true ||
+              user.legacy?.verified === true,
+            tags: [] as string[],
+            configPreview: { username: handle },
+          },
+        ];
+      });
+      xDiscoverCache.set(cacheKey, { expiresAt: Date.now() + 5 * 60_000, results });
+      return res.json({ results });
+    } catch (err) {
+      return res.status(502).json({ error: `Pencarian X gagal: ${formatXErrorMessage(err)}` });
+    }
+  });
+
   router.post('/sources', (req, res) => {
     try {
       const wsId = getWorkspaceId(req);
@@ -1451,10 +1820,11 @@ export function createApiRouter(deps: {
       let enqueuedCount = 0;
 
       for (const { route, dest } of targetRoutes) {
+        const destForFilters = repo.getDestination(route.destinationId) ?? dest;
         const renderedText =
           body.customText !== undefined && body.customText.trim() !== ''
             ? body.customText.trim()
-            : renderTemplate(route.template, body.post, route.filters);
+            : renderTemplate(route.template, body.post, resolveEffectiveHashtagFilters(route.filters, destForFilters));
 
         const created = repo.enqueueDelivery({
           routeId: route.id,

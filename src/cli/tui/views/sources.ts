@@ -63,7 +63,7 @@ function buildConfigForType(type: SourceType, target: string, extra: string): So
 
 export const sourcesView: ViewDefinition = {
   title: 'SOURCES',
-  footerHints: '[n] Tambah  [b] Bulk X  [s] Sync  [p] Pratinjau  [Space] Toggle  [d] Hapus',
+  footerHints: '[n] Tambah  [b] Bulk X  [c] Katalog  [s] Sync  [p] Pratinjau  [Space] Toggle  [d] Hapus',
 
   getItemCount: (state) =>
     state.sourcePreview ? state.sourcePreview.posts.length : getFilteredSources(state).length,
@@ -268,6 +268,7 @@ export const sourcesView: ViewDefinition = {
         ['p', 'Prev'],
         ['n', 'Baru'],
         ['b', 'Bulk'],
+        ['c', 'Katalog'],
         ['Spc', 'On/Off'],
         ['d', 'Del'],
       ],
@@ -372,6 +373,11 @@ export const sourcesView: ViewDefinition = {
         'live'
       );
       await actions.refreshAll(true);
+      return true;
+    }
+
+    if (key.name === 'c') {
+      actions.openCatalogSearch();
       return true;
     }
 

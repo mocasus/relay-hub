@@ -32,6 +32,9 @@ const routeEditorSchema = z.object({
       minTextLength: z.number().int().min(0).optional(),
       maxTextLength: z.number().int().min(0).optional(),
       stripUrls: z.boolean().optional(),
+      stripHashtags: z.boolean().optional(),
+      hashtagMode: z.enum(['keep', 'remove', 'unhash']).optional(),
+      hashtagAllowlist: z.array(z.string()).optional(),
       replaceRules: z.array(z.object({ find: z.string(), replace: z.string() })).optional(),
       quietHoursStart: z.string().optional(),
       quietHoursEnd: z.string().optional(),
@@ -155,6 +158,8 @@ export const routesView: ViewDefinition = {
     if (f.combineThreads) flags.push('combineThreads');
     if (f.mediaOnly) flags.push(`mediaOnly(${f.mediaTypes ?? 'all'})`);
     if (f.stripUrls) flags.push('stripUrls');
+    { const htMode = f.hashtagMode ?? (f.stripHashtags ? 'remove' : 'keep'); if (htMode !== 'keep') flags.push(`hashtag:${htMode}`); }
+    if ((f.hashtagAllowlist?.length ?? 0) > 0) flags.push(`tag-allow:${f.hashtagAllowlist!.length}`);
     if (f.stripRtPrefix) flags.push('stripRtPrefix');
 
     y = drawKeyValueBlock(buf, rect.x, y, rect.w, [

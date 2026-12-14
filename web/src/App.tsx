@@ -47,9 +47,7 @@ import { RefreshButton } from './components/RefreshButton';
 import { OverviewTab } from './components/OverviewTab';
 import { LoginGate } from './components/LoginGate';
 import { TabSkeleton } from './components/TabSkeleton';
-import { CommandPalette } from './components/CommandPalette';
-import { QrModal } from './components/QrModal';
-import { TrakteerMark, TrakteerModal } from './components/TrakteerModal';
+import { TrakteerMark } from './components/trakteer-shared';
 
 const ComposeTab = lazy(() =>
   import('./components/ComposeTab').then((m) => ({ default: m.ComposeTab }))
@@ -71,6 +69,15 @@ const AnalyticsTab = lazy(() =>
 );
 const SettingsTab = lazy(() =>
   import('./components/SettingsTab').then((m) => ({ default: m.SettingsTab }))
+);
+const CommandPalette = lazy(() =>
+  import('./components/CommandPalette').then((m) => ({ default: m.CommandPalette }))
+);
+const QrModal = lazy(() =>
+  import('./components/QrModal').then((m) => ({ default: m.QrModal }))
+);
+const TrakteerModal = lazy(() =>
+  import('./components/TrakteerModal').then((m) => ({ default: m.TrakteerModal }))
 );
 
 export type TabKey =
@@ -190,6 +197,10 @@ export function App() {
   }>({ checked: false, enabled: false, authenticated: true, source: 'none' });
   const modeMenuRef = useRef<HTMLDivElement | null>(null);
   const sidebarModeRef = useRef<HTMLDivElement | null>(null);
+  const sseInFlightRef = useRef(false);
+  const sseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const sseQueuedRef = useRef(false);
+  const sseSkippedWhileHiddenRef = useRef(false);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -365,10 +376,72 @@ export function App() {
   useEffect(() => {
     if (!authStatus.checked || !authStatus.authenticated) return;
     const evtSource = new EventSource('/api/events');
+    let disposed = false;
+
+    function clearTimer() {
+      if (sseTimerRef.current) {
+        clearTimeout(sseTimerRef.current);
+        sseTimerRef.current = null;
+      }
+    }
+
+    function schedule() {
+      if (disposed) return;
+      clearTimer();
+      sseTimerRef.current = setTimeout(() => {
+        sseTimerRef.current = null;
+        runLoad();
+      }, 500);
+    }
+
+    function runLoad() {
+      if (disposed) return;
+      if (document.hidden) {
+        sseSkippedWhileHiddenRef.current = true;
+        return;
+      }
+      if (sseInFlightRef.current) {
+        sseQueuedRef.current = true;
+        return;
+      }
+      sseInFlightRef.current = true;
+      void loadAll()
+        .catch(() => {})
+        .finally(() => {
+          sseInFlightRef.current = false;
+          if (disposed) {
+            sseQueuedRef.current = false;
+            return;
+          }
+          if (sseQueuedRef.current) {
+            sseQueuedRef.current = false;
+            schedule();
+          }
+        });
+    }
+
     evtSource.onmessage = () => {
-      void loadAll();
+      if (document.hidden) {
+        sseSkippedWhileHiddenRef.current = true;
+        return;
+      }
+      schedule();
     };
-    return () => evtSource.close();
+
+    function onVisibilityChange() {
+      if (!document.hidden && sseSkippedWhileHiddenRef.current) {
+        sseSkippedWhileHiddenRef.current = false;
+        schedule();
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    return () => {
+      disposed = true;
+      clearTimer();
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      evtSource.close();
+    };
   }, [loadAll, authStatus.checked, authStatus.authenticated]);
 
   const handleSyncSourceFromCmd = useCallback(
@@ -1135,50 +1208,62 @@ export function App() {
           document.body
         )}
 
-      <CommandPalette
-        open={cmdOpen}
-        instant={cmdInstant}
-        activeTab={tab}
-        relayMode={relayMode}
-        theme={theme}
-        density={density}
-        accent={accent}
-        privacyHidden={privacyHidden}
-        authEnabled={authStatus.enabled}
-        workspaces={workspaces}
-        activeWorkspaceId={workspaceId}
-        sources={sources}
-        destinations={destinations}
-        onClose={() => setCmdOpen(false)}
-        onNavigate={(nextTab) => setTab(nextTab)}
-        onSelectMode={(mode) => void handleModeChange(mode)}
-        onSelectWorkspace={handleSelectWorkspace}
-        onSyncSource={(src) => void handleSyncSourceFromCmd(src)}
-        onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-        onChangeDensity={setDensity}
-        onChangeAccent={setAccent}
-        onTogglePrivacy={() => setPrivacyHidden((v) => !v)}
-        onRefresh={() => void loadAll()}
-        onOpenQr={() => openQrFor()}
-        onLockNow={() => void handleLogout()}
-      />
+      {cmdOpen && (
+        <Suspense fallback={null}>
+          <CommandPalette
+            open={cmdOpen}
+            instant={cmdInstant}
+            activeTab={tab}
+            relayMode={relayMode}
+            theme={theme}
+            density={density}
+            accent={accent}
+            privacyHidden={privacyHidden}
+            authEnabled={authStatus.enabled}
+            workspaces={workspaces}
+            activeWorkspaceId={workspaceId}
+            sources={sources}
+            destinations={destinations}
+            onClose={() => setCmdOpen(false)}
+            onNavigate={(nextTab) => setTab(nextTab)}
+            onSelectMode={(mode) => void handleModeChange(mode)}
+            onSelectWorkspace={handleSelectWorkspace}
+            onSyncSource={(src) => void handleSyncSourceFromCmd(src)}
+            onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+            onChangeDensity={setDensity}
+            onChangeAccent={setAccent}
+            onTogglePrivacy={() => setPrivacyHidden((v) => !v)}
+            onRefresh={() => void loadAll()}
+            onOpenQr={() => openQrFor()}
+            onLockNow={() => void handleLogout()}
+          />
+        </Suspense>
+      )}
 
-      <QrModal
-        open={qrTarget.open}
-        accountId={qrTarget.accountId}
-        accountLabel={qrTarget.label}
-        onClose={() => setQrTarget((prev) => ({ ...prev, open: false }))}
-        onConnected={() => {
-          notify(`${qrTarget.label} terhubung sebagai Relayhub mocasus.`);
-          void loadAll();
-        }}
-      />
+      {qrTarget.open && (
+        <Suspense fallback={null}>
+          <QrModal
+            open={qrTarget.open}
+            accountId={qrTarget.accountId}
+            accountLabel={qrTarget.label}
+            onClose={() => setQrTarget((prev) => ({ ...prev, open: false }))}
+            onConnected={() => {
+              notify(`${qrTarget.label} terhubung sebagai Relayhub mocasus.`);
+              void loadAll();
+            }}
+          />
+        </Suspense>
+      )}
 
-      <TrakteerModal
-        open={trakteerOpen}
-        onClose={() => setTrakteerOpen(false)}
-        onNotify={(msg) => notify(msg)}
-      />
+      {trakteerOpen && (
+        <Suspense fallback={null}>
+          <TrakteerModal
+            open={trakteerOpen}
+            onClose={() => setTrakteerOpen(false)}
+            onNotify={(msg) => notify(msg)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

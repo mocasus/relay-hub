@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
+import compression from 'compression';
 import { envConfig } from './config.js';
 import { logger } from './logger.js';
 import { createDatabase } from './db/client.js';
@@ -35,6 +36,12 @@ export function createApp(opts?: {
   const app = express();
   app.use(express.json({ limit: '2mb' }));
   app.use(
+    compression({
+      filter: (req, res) =>
+        req.path === '/api/events' || req.path === '/api/events/' ? false : compression.filter(req, res),
+    })
+  );
+  app.use(
     '/api',
     createApiRouter({
       repo,
@@ -50,8 +57,20 @@ export function createApp(opts?: {
 
   const webDistDir = path.resolve(import.meta.dirname, '../web');
   if (serveGui && fs.existsSync(webDistDir)) {
-    app.use(express.static(webDistDir));
+    app.use(
+      express.static(webDistDir, {
+        setHeaders: (res, filePath) => {
+          const normalizedPath = filePath.split(path.sep).join('/');
+          if (normalizedPath.includes('/assets/')) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          } else if (normalizedPath.endsWith('/index.html')) {
+            res.setHeader('Cache-Control', 'no-cache');
+          }
+        },
+      })
+    );
     app.get('/{*splat}', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(webDistDir, 'index.html'));
     });
   }

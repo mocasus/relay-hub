@@ -47,6 +47,7 @@
   },
   "dependencies": {
     "@whiskeysockets/baileys": "^6.7.16",
+    "compression": "^1.8.2",
     "dotenv": "^16.4.7",
     "express": "^5.1.0",
     "fast-xml-parser": "^5.0.8",
@@ -63,6 +64,7 @@
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.1.4",
+    "@types/compression": "^1.8.1",
     "@types/express": "^5.0.1",
     "@types/node": "^22.14.0",
     "@types/qrcode": "^1.5.5",

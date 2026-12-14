@@ -1,12 +1,14 @@
 import crypto from 'node:crypto';
 import { decodeHtmlEntities } from '../../shared/html-entities.js';
 import type { DatabaseSync } from 'node:sqlite';
+import { resolveHashtagMode } from '../../shared/types.js';
 import type {
   AnalyticsResponse,
   AppSettings,
   DeliveryRecord,
   DeliveryStatus,
   DestinationConfig,
+  DestinationHashtagMode,
   DestinationRecord,
   DestinationType,
   DestinationWatermarkMode,
@@ -26,7 +28,12 @@ import type {
   WorkspaceRecord,
 } from '../../shared/types.js';
 import { envConfig } from '../config.js';
-import { computeContentFingerprint } from '../engine/dedup.js';
+import {
+  computeContentFingerprint,
+  isGenericAuthorFallback,
+  isTextSimilar,
+  textSimilarityPercent,
+} from '../engine/dedup.js';
 import { DEFAULT_WATERMARK_CONFIG, sanitizeWatermarkConfig } from '../engine/watermark.js';
 
 export const DEFAULT_FILTERS: RouteFilters = {
@@ -45,6 +52,8 @@ export const DEFAULT_FILTERS: RouteFilters = {
   minTextLength: 0,
   maxTextLength: 0,
   stripUrls: false,
+  stripHashtags: false,
+  hashtagAllowlist: [],
   replaceRules: [],
   quietHoursStart: '',
   quietHoursEnd: '',
@@ -108,6 +117,10 @@ function mapDestination(row: Record<string, unknown>): DestinationRecord {
   const watermarkMode: DestinationWatermarkMode =
     wmModeRaw === 'custom' || wmModeRaw === 'off' ? wmModeRaw : 'inherit';
   const rawWm = row.watermark_json ? parseJson<Partial<WatermarkConfig> | null>(row.watermark_json, null) : null;
+  const htRaw = String(row.hashtag_mode ?? 'inherit');
+  const hashtagMode: DestinationHashtagMode =
+    htRaw === 'keep' || htRaw === 'remove' || htRaw === 'unhash' ? htRaw : 'inherit';
+  const hashtagAllowlist = parseJson<string[]>(row.hashtag_allowlist_json, []);
   return {
     id: String(row.id),
     workspaceId: String(row.workspace_id ?? 'default'),
@@ -117,6 +130,8 @@ function mapDestination(row: Record<string, unknown>): DestinationRecord {
     config: parseJson<DestinationConfig>(row.config_json, {}),
     watermarkMode,
     watermarkConfig: rawWm ? sanitizeWatermarkConfig(rawWm) : null,
+    hashtagMode,
+    hashtagAllowlist: Array.isArray(hashtagAllowlist) ? hashtagAllowlist : [],
     enabled: Boolean(row.enabled),
     createdAt: String(row.created_at),
   };
@@ -124,6 +139,9 @@ function mapDestination(row: Record<string, unknown>): DestinationRecord {
 
 function mapRoute(row: Record<string, unknown>): RouteRecord {
   const parsed = parseJson<Partial<RouteFilters>>(row.filters_json, {});
+  const merged: RouteFilters = { ...DEFAULT_FILTERS, ...parsed };
+  merged.hashtagMode = resolveHashtagMode(merged);
+  merged.stripHashtags = merged.hashtagMode === 'remove';
   return {
     id: String(row.id),
     workspaceId: String(row.workspace_id ?? 'default'),
@@ -132,7 +150,7 @@ function mapRoute(row: Record<string, unknown>): RouteRecord {
     enabled: Boolean(row.enabled),
     autoPublish: Boolean(row.auto_publish),
     template: String(row.template),
-    filters: { ...DEFAULT_FILTERS, ...parsed },
+    filters: merged,
     createdAt: String(row.created_at),
   };
 }
@@ -695,6 +713,8 @@ export class RelayRepository {
     config: DestinationConfig;
     watermarkMode?: DestinationWatermarkMode;
     watermarkConfig?: Partial<WatermarkConfig> | null;
+    hashtagMode?: DestinationHashtagMode;
+    hashtagAllowlist?: string[];
     enabled?: boolean;
   }): DestinationRecord {
     const id = crypto.randomUUID();
@@ -706,11 +726,15 @@ export class RelayRepository {
       wmMode === 'custom' && input.watermarkConfig
         ? JSON.stringify(sanitizeWatermarkConfig({ ...input.watermarkConfig, enabled: true }))
         : null;
+    const htMode: DestinationHashtagMode =
+      input.hashtagMode === 'keep' || input.hashtagMode === 'remove' || input.hashtagMode === 'unhash'
+        ? input.hashtagMode
+        : 'inherit';
     this.db
       .prepare(
         `INSERT INTO destinations (
-           id, workspace_id, wa_account_id, type, name, config_json, watermark_mode, watermark_json, enabled
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           id, workspace_id, wa_account_id, type, name, config_json, watermark_mode, watermark_json, hashtag_mode, hashtag_allowlist_json, enabled
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         id,
@@ -721,6 +745,8 @@ export class RelayRepository {
         JSON.stringify(input.config),
         wmMode,
         wmJson,
+        htMode,
+        JSON.stringify(input.hashtagAllowlist ?? []),
         input.enabled === false ? 0 : 1
       );
     return this.getDestination(id)!;
@@ -734,6 +760,8 @@ export class RelayRepository {
       waAccountId: string;
       watermarkMode: DestinationWatermarkMode;
       watermarkConfig: Partial<WatermarkConfig> | null;
+      hashtagMode: DestinationHashtagMode;
+      hashtagAllowlist: string[];
       enabled: boolean;
     }>
   ): DestinationRecord | null {
@@ -756,10 +784,12 @@ export class RelayRepository {
         : null;
     }
 
+    const nextHtMode = patch.hashtagMode ?? current.hashtagMode ?? 'inherit';
+    const nextHtAllowlist = patch.hashtagAllowlist ?? current.hashtagAllowlist ?? [];
     this.db
       .prepare(
         `UPDATE destinations
-         SET name = ?, config_json = ?, wa_account_id = ?, watermark_mode = ?, watermark_json = ?, enabled = ?
+         SET name = ?, config_json = ?, wa_account_id = ?, watermark_mode = ?, watermark_json = ?, hashtag_mode = ?, hashtag_allowlist_json = ?, enabled = ?
          WHERE id = ?`
       )
       .run(
@@ -768,6 +798,8 @@ export class RelayRepository {
         patch.waAccountId?.trim() || current.waAccountId,
         nextWmMode,
         nextWmJson,
+        nextHtMode,
+        JSON.stringify(nextHtAllowlist),
         (patch.enabled ?? current.enabled) ? 1 : 0,
         id
       );
@@ -971,48 +1003,206 @@ export class RelayRepository {
 
   hasRecentDuplicateForDestination(
     destinationId: string,
-    candidate: { text: string; url?: string; excludeItemId?: string },
+    candidate: {
+      text: string;
+      url?: string;
+      media?: MediaAttachment[] | Array<{ url: string }>;
+      excludeItemId?: string;
+    },
     windowHours: number
-  ): { isDuplicate: boolean; matchedReason?: string } {
-    const targetFp = computeContentFingerprint({ text: candidate.text, url: candidate.url });
-    if (!targetFp.textHash && !targetFp.canonicalUrl) {
-      return { isDuplicate: false };
+  ): {
+    isDuplicate: boolean;
+    matchedReason?: string;
+    matchedSourceName?: string | null;
+    matchKind?: string;
+  } {
+    const hours = Math.max(1, Math.min(168, Math.floor(windowHours)));
+    const candidateFp = computeContentFingerprint({
+      text: candidate.text || '',
+      url: candidate.url,
+      media: candidate.media as Array<{ url: string }> | undefined,
+    });
+    const candidateUrls = Array.from(
+      new Set([candidateFp.canonicalUrl, ...candidateFp.urlsInText].filter(Boolean) as string[])
+    );
+    const candidateGeneric = isGenericAuthorFallback(candidateFp.normalizedText);
+
+    const excludeClause = candidate.excludeItemId ? ' AND d.item_id != ?' : '';
+    const exactBaseParams: Array<string | number> = candidate.excludeItemId
+      ? [destinationId, hours, candidate.excludeItemId]
+      : [destinationId, hours];
+
+    const runExact = (
+      condition: string,
+      conditionParams: Array<string | number>
+    ): { source_name: string | null } | undefined => {
+      return this.db
+        .prepare(
+          `SELECT s.name AS source_name
+           FROM deliveries d
+           LEFT JOIN items i ON i.id = d.item_id
+           LEFT JOIN sources s ON s.id = i.source_id
+           WHERE d.destination_id = ?
+             AND d.status IN ('DELIVERED', 'PENDING', 'SENDING', 'DRAFT')
+             AND d.created_at >= datetime('now', '-' || ? || ' hours')${excludeClause}
+             AND ${condition}
+           ORDER BY d.created_at DESC
+           LIMIT 1`
+        )
+        .get(...exactBaseParams, ...conditionParams) as { source_name: string | null } | undefined;
+    };
+
+    if (candidateUrls.length) {
+      const placeholders = candidateUrls.map(() => '?').join(', ');
+      const hit = runExact(`d.canonical_url IN (${placeholders})`, candidateUrls);
+      if (hit) {
+        return {
+          isDuplicate: true,
+          matchedReason: 'URL sama',
+          matchedSourceName: hit.source_name ?? null,
+          matchKind: 'url',
+        };
+      }
     }
 
-    const hours = Math.max(1, Math.min(168, Math.floor(windowHours)));
+    if (candidateFp.titleHash && !candidateGeneric) {
+      const hit = runExact('d.title_hash = ?', [candidateFp.titleHash]);
+      if (hit) {
+        return {
+          isDuplicate: true,
+          matchedReason: 'judul sama',
+          matchedSourceName: hit.source_name ?? null,
+          matchKind: 'title',
+        };
+      }
+    }
+
+    if (candidateFp.textHash && !candidateGeneric) {
+      const hit = runExact('d.content_hash = ?', [candidateFp.textHash]);
+      if (hit) {
+        return {
+          isDuplicate: true,
+          matchedReason: 'teks sama',
+          matchedSourceName: hit.source_name ?? null,
+          matchKind: 'text',
+        };
+      }
+    }
+
+    const scanParams: Array<string | number> = candidate.excludeItemId
+      ? [destinationId, hours, candidate.excludeItemId]
+      : [destinationId, hours];
     const rows = this.db
       .prepare(
-        `SELECT d.item_id AS item_id, i.text AS item_text, i.url AS item_url, d.rendered_text AS rendered_text
+        `SELECT d.item_id AS item_id,
+                i.text AS item_text,
+                i.url AS item_url,
+                i.media_json AS item_media_json,
+                d.rendered_text AS rendered_text,
+                d.content_hash AS content_hash,
+                d.title_hash AS title_hash,
+                d.canonical_url AS canonical_url,
+                s.name AS source_name
          FROM deliveries d
          LEFT JOIN items i ON i.id = d.item_id
+         LEFT JOIN sources s ON s.id = i.source_id
          WHERE d.destination_id = ?
            AND d.status IN ('DELIVERED', 'PENDING', 'SENDING', 'DRAFT')
-           AND datetime(d.created_at) >= datetime('now', '-' || ? || ' hours')
+           AND d.created_at >= datetime('now', '-' || ? || ' hours')${excludeClause}
          ORDER BY d.created_at DESC
-         LIMIT 250`
+         LIMIT 500`
       )
-      .all(destinationId, hours) as Array<{
+      .all(...scanParams) as Array<{
       item_id: string;
       item_text: string | null;
       item_url: string | null;
+      item_media_json: string | null;
       rendered_text: string | null;
+      content_hash: string | null;
+      title_hash: string | null;
+      canonical_url: string | null;
+      source_name: string | null;
     }>;
+
+    type BestMatch = { rank: number; matchedReason: string; matchedSourceName: string | null; matchKind: string };
+    const bestHolder: { best: BestMatch | null } = { best: null };
+    const consider = (rank: number, matchedReason: string, matchKind: string, sourceName: string | null) => {
+      if (!bestHolder.best || rank < bestHolder.best.rank) {
+        bestHolder.best = { rank, matchedReason, matchKind, matchedSourceName: sourceName ?? null };
+      }
+    };
 
     for (const row of rows) {
       if (candidate.excludeItemId && row.item_id === candidate.excludeItemId) continue;
 
-      const existingFp = computeContentFingerprint({
+      let rowMedia: Array<{ url: string }> = [];
+      try {
+        const parsed = row.item_media_json ? JSON.parse(row.item_media_json) : [];
+        if (Array.isArray(parsed)) {
+          rowMedia = parsed.filter((m) => m && typeof m.url === 'string');
+        }
+      } catch {
+        rowMedia = [];
+      }
+
+      const rowFp = computeContentFingerprint({
         text: row.item_text || row.rendered_text || '',
         url: row.item_url || undefined,
+        media: rowMedia,
       });
+      const rowGeneric = isGenericAuthorFallback(rowFp.normalizedText);
+      const rowCanonical = row.canonical_url || rowFp.canonicalUrl;
+      const rowTitleHash = row.title_hash || rowFp.titleHash;
+      const rowTextHash = row.content_hash || rowFp.textHash;
 
-      if (targetFp.canonicalUrl && existingFp.canonicalUrl && targetFp.canonicalUrl === existingFp.canonicalUrl) {
-        return { isDuplicate: true, matchedReason: 'URL post yang sama sudah pernah dikirim' };
+      const rowUrls = new Set([rowCanonical, ...rowFp.urlsInText].filter(Boolean) as string[]);
+      if (candidateUrls.some((u) => rowUrls.has(u))) {
+        consider(0, 'URL sama', 'url', row.source_name);
       }
 
-      if (targetFp.textHash && existingFp.textHash && targetFp.textHash === existingFp.textHash) {
-        return { isDuplicate: true, matchedReason: 'Konten teks yang sama sudah pernah dikirim' };
+      if (
+        !candidateGeneric &&
+        !rowGeneric &&
+        candidateFp.titleHash &&
+        rowTitleHash &&
+        candidateFp.titleHash === rowTitleHash
+      ) {
+        consider(1, 'judul sama', 'title', row.source_name);
       }
+
+      if (
+        !candidateGeneric &&
+        !rowGeneric &&
+        candidateFp.textHash &&
+        rowTextHash &&
+        candidateFp.textHash === rowTextHash
+      ) {
+        consider(2, 'teks sama', 'text', row.source_name);
+      }
+
+      if (
+        candidateFp.mediaKeys.length &&
+        rowFp.mediaKeys.length &&
+        candidateFp.mediaKeys.some((k) => rowFp.mediaKeys.includes(k))
+      ) {
+        consider(3, 'media sama', 'media', row.source_name);
+      }
+
+      if (!candidateGeneric && !rowGeneric && candidateFp.tokens.length && rowFp.tokens.length) {
+        if (isTextSimilar(candidateFp.tokens, rowFp.tokens)) {
+          const pct = textSimilarityPercent(candidateFp.tokens, rowFp.tokens);
+          consider(4, `isi mirip ${pct}%`, 'similarity', row.source_name);
+        }
+      }
+    }
+
+    if (bestHolder.best) {
+      return {
+        isDuplicate: true,
+        matchedReason: bestHolder.best.matchedReason,
+        matchedSourceName: bestHolder.best.matchedSourceName,
+        matchKind: bestHolder.best.matchKind,
+      };
     }
 
     return { isDuplicate: false };
@@ -1027,6 +1217,9 @@ export class RelayRepository {
     lastError?: string | null;
     forceReset?: boolean;
     delaySec?: number;
+    contentHash?: string | null;
+    titleHash?: string | null;
+    canonicalUrl?: string | null;
   }): DeliveryRecord | null {
     const delaySec = Math.max(0, Math.floor(input.delaySec ?? 0));
     const existing = this.db
@@ -1039,10 +1232,22 @@ export class RelayRepository {
         .prepare(
           `UPDATE deliveries
            SET status = ?, attempts = 0, rendered_text = ?, last_error = ?,
+               content_hash = COALESCE(?, content_hash),
+               title_hash = COALESCE(?, title_hash),
+               canonical_url = COALESCE(?, canonical_url),
                next_attempt_at = datetime('now', '+' || ? || ' seconds'), updated_at = datetime('now')
            WHERE id = ?`
         )
-        .run(input.status, input.renderedText, input.lastError ?? null, delaySec, existing.id);
+        .run(
+          input.status,
+          input.renderedText,
+          input.lastError ?? null,
+          input.contentHash ?? null,
+          input.titleHash ?? null,
+          input.canonicalUrl ?? null,
+          delaySec,
+          existing.id
+        );
       return this.getDelivery(existing.id);
     }
 
@@ -1051,8 +1256,8 @@ export class RelayRepository {
     this.db
       .prepare(
         `INSERT INTO deliveries (
-           id, route_id, item_id, destination_id, status, max_attempts, rendered_text, last_error, next_attempt_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now', '+' || ? || ' seconds'))`
+           id, route_id, item_id, destination_id, status, max_attempts, rendered_text, last_error, content_hash, title_hash, canonical_url, next_attempt_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now', '+' || ? || ' seconds'))`
       )
       .run(
         id,
@@ -1063,6 +1268,9 @@ export class RelayRepository {
         maxAttempts,
         input.renderedText,
         input.lastError ?? null,
+        input.contentHash ?? null,
+        input.titleHash ?? null,
+        input.canonicalUrl ?? null,
         delaySec
       );
 

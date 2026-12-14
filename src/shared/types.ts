@@ -171,6 +171,10 @@ export interface RouteFilters {
   minTextLength?: number;
   maxTextLength?: number;
   stripUrls?: boolean;
+  /** @deprecated compat — use hashtagMode; true resolves to 'remove' when hashtagMode unset */
+  stripHashtags?: boolean;
+  hashtagMode?: HashtagMode;
+  hashtagAllowlist?: string[];
   replaceRules?: TextReplaceRule[];
   quietHoursStart?: string;
   quietHoursEnd?: string;
@@ -198,6 +202,41 @@ export interface DiagnosticsResponse {
 }
 
 export type DestinationWatermarkMode = 'inherit' | 'custom' | 'off';
+
+export type HashtagMode = 'keep' | 'remove' | 'unhash';
+
+export type DestinationHashtagMode = 'inherit' | HashtagMode;
+
+export function resolveHashtagMode(
+  filters?: Pick<RouteFilters, 'hashtagMode' | 'stripHashtags'> | null
+): HashtagMode {
+  return filters?.hashtagMode ?? (filters?.stripHashtags ? 'remove' : 'keep');
+}
+
+export function normalizeHashtagAllowlist(allowlist?: string[] | null): string[] {
+  if (!allowlist) return [];
+  const seen = new Set<string>();
+  for (const raw of allowlist) {
+    const clean = String(raw).trim().replace(/^#+/, '').trim().toLowerCase();
+    if (clean) seen.add(clean);
+  }
+  return [...seen];
+}
+
+export function resolveEffectiveHashtagFilters(
+  routeFilters: RouteFilters,
+  dest?: { hashtagMode?: DestinationHashtagMode; hashtagAllowlist?: string[] } | null
+): RouteFilters {
+  if (dest?.hashtagMode && dest.hashtagMode !== 'inherit') {
+    return {
+      ...routeFilters,
+      hashtagMode: dest.hashtagMode,
+      stripHashtags: dest.hashtagMode === 'remove',
+      hashtagAllowlist: dest.hashtagAllowlist ?? [],
+    };
+  }
+  return routeFilters;
+}
 
 export interface WorkspaceRecord {
   id: string;
@@ -260,6 +299,8 @@ export interface DestinationRecord {
   config: DestinationConfig;
   watermarkMode: DestinationWatermarkMode;
   watermarkConfig?: WatermarkConfig | null;
+  hashtagMode?: DestinationHashtagMode;
+  hashtagAllowlist?: string[];
   enabled: boolean;
   createdAt: string;
 }

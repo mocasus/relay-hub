@@ -33,6 +33,40 @@ const QUEUE_FILTERS: Array<{ value: DeliveryStatus | ''; label: string }> = [
   { value: 'SKIPPED', label: 'Skipped' },
 ];
 
+function ScheduledCountdown({
+  nextAttemptAt,
+  attempts,
+}: {
+  nextAttemptAt: string;
+  attempts: number;
+}) {
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const countdown = formatCountdown(nextAttemptAt, nowMs);
+
+  useEffect(() => {
+    if (!countdown) return;
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [countdown]);
+
+  if (!countdown) return null;
+
+  return (
+    <span
+      title={`Dijadwalkan pada ${formatTime(nextAttemptAt)}`}
+      style={{
+        color: 'var(--signal-warn)',
+        backgroundColor: 'var(--signal-warn-bg)',
+        borderColor: 'var(--signal-warn-border)',
+      }}
+      className="inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[10px] tabular-nums"
+    >
+      <Clock className="h-3 w-3 shrink-0" />
+      {attempts > 0 ? `Retry ${countdown}` : `Jadwal kirim ${countdown}`}
+    </span>
+  );
+}
+
 export function QueueTab({
   deliveries,
   filterStatus,
@@ -46,18 +80,10 @@ export function QueueTab({
   const [search, setSearch] = useState('');
   const [editingDraftId, setEditingDraftId] = useState<string | null>(null);
   const [draftText, setDraftText] = useState('');
-  const [nowMs, setNowMs] = useState(() => Date.now());
-
   const hasScheduledPending = useMemo(
-    () => deliveries.some((d) => d.status === 'PENDING' && Boolean(formatCountdown(d.nextAttemptAt, nowMs))),
-    [deliveries, nowMs]
+    () => deliveries.some((d) => d.status === 'PENDING' && Boolean(d.nextAttemptAt)),
+    [deliveries]
   );
-
-  useEffect(() => {
-    if (!hasScheduledPending) return;
-    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [hasScheduledPending]);
 
   const counts = useMemo(() => {
     let delivered = 0;
@@ -79,7 +105,7 @@ export function QueueTab({
     const q = search.trim().toLowerCase();
     if (!q) return deliveries;
     return deliveries.filter((d) => {
-      const hay = `${d.sourceName ?? ''} ${d.destinationName ?? ''} ${d.renderedText ?? ''} ${d.item?.text ?? ''}`.toLowerCase();
+      const hay = `${d.sourceName ?? ''} ${d.destinationName ?? ''} ${d.renderedText ?? ''} ${d.item?.text ?? ''} ${d.lastError ?? ''}`.toLowerCase();
       return hay.includes(q);
     });
   }, [deliveries, search]);
@@ -101,7 +127,6 @@ export function QueueTab({
     setBusyId(id);
     try {
       await api.sendDeliveryNow(id);
-      setNowMs(Date.now());
       onNotify('Job dilepaskan dari jadwal tunda dan akan dikirim sekarang.');
       onReload();
     } catch (err) {
@@ -275,7 +300,7 @@ export function QueueTab({
             const textBody = d.renderedText || d.item?.text || '';
             const images = (d.item?.media ?? []).filter((m) => m.type === 'image');
             const videos = (d.item?.media ?? []).filter((m) => m.type === 'video' || m.type === 'gif');
-            const countdown = d.status === 'PENDING' ? formatCountdown(d.nextAttemptAt, nowMs) : null;
+            const countdown = d.status === 'PENDING' ? formatCountdown(d.nextAttemptAt, Date.now()) : null;
             const accentBorder =
               d.status === 'DELIVERED'
                 ? 'var(--signal-live)'
@@ -308,19 +333,8 @@ export function QueueTab({
                     <span className="font-mono text-[11px] tabular-nums" title={formatTime(d.updatedAt)}>
                       {formatRelativeTime(d.updatedAt)}
                     </span>
-                    {countdown && (
-                      <span
-                        title={`Dijadwalkan pada ${formatTime(d.nextAttemptAt)}`}
-                        style={{
-                          color: 'var(--signal-warn)',
-                          backgroundColor: 'var(--signal-warn-bg)',
-                          borderColor: 'var(--signal-warn-border)',
-                        }}
-                        className="inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[10px] tabular-nums"
-                      >
-                        <Clock className="h-3 w-3 shrink-0" />
-                        {d.attempts > 0 ? `Retry ${countdown}` : `Jadwal kirim ${countdown}`}
-                      </span>
+                    {countdown && hasScheduledPending && (
+                      <ScheduledCountdown nextAttemptAt={d.nextAttemptAt} attempts={d.attempts} />
                     )}
                   </div>
 
@@ -405,7 +419,22 @@ export function QueueTab({
                     </a>
                   )}
                   {d.lastError && (
-                    <p className="break-words text-xs text-[var(--signal-err)]">{d.lastError}</p>
+                    <p
+                      className={`break-words text-xs ${
+                        d.status === 'FAILED'
+                          ? 'text-[var(--signal-err)]'
+                          : 'text-[var(--fg-secondary)]'
+                      }`}
+                    >
+                      <span className="font-medium">
+                        {d.status === 'FAILED'
+                          ? 'Gagal: '
+                          : d.status === 'SKIPPED'
+                            ? 'Dilewati: '
+                            : 'Info: '}
+                      </span>
+                      {d.lastError}
+                    </p>
                   )}
                 </div>
 

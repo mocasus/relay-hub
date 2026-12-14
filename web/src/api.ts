@@ -7,6 +7,7 @@ import type {
   DestinationRecord,
   DestinationType,
   DestinationWatermarkMode,
+  DestinationHashtagMode,
   DiagnosticsResponse,
   MediaUploadRecord,
   NormalizedPost,
@@ -29,6 +30,31 @@ import type {
   XAccountProfile,
   XCookieHealth,
 } from '../../src/shared/types';
+import type {
+  CatalogRecommendation,
+  CatalogSearchResult,
+  TopicCluster,
+} from '../../src/shared/catalog';
+
+export type { CatalogRecommendation, CatalogSearchResult, TopicCluster };
+
+export interface CatalogSearchResponse extends CatalogSearchResult {
+  topics?: TopicCluster[];
+}
+
+export interface DiscoverResult {
+  platform: SourceType;
+  handle: string;
+  displayName: string;
+  description: string;
+  avatar?: string;
+  followersCount?: number;
+  stars?: number;
+  verified?: boolean;
+  tags?: string[];
+  catalogId?: string;
+  configPreview: Record<string, string>;
+}
 
 const WORKSPACE_STORAGE_KEY = 'relayhub-workspace';
 
@@ -93,6 +119,129 @@ async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
     throw new Error(data.error || `Permintaan gagal (${res.status})`);
   }
   return data;
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+function asString(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}
+
+function asStringArray(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === 'string')
+    : [];
+}
+
+function asStringRecord(value: unknown): Record<string, string> {
+  const record = asRecord(value);
+  const out: Record<string, string> = {};
+  for (const [key, entry] of Object.entries(record)) {
+    if (typeof entry === 'string') out[key] = entry;
+  }
+  return out;
+}
+
+function normalizeTopicCluster(raw: unknown): TopicCluster {
+  const topic = asRecord(raw);
+  return {
+    id: asString(topic.id),
+    label: asString(topic.label),
+    aliases: asStringArray(topic.aliases),
+    platforms: asStringArray(topic.platforms) as SourceType[],
+    popular: topic.popular === true,
+  };
+}
+
+function normalizeCatalogRecommendation(raw: unknown): CatalogRecommendation {
+  const entry = asRecord(raw);
+  return {
+    catalogId: asString(entry.catalogId),
+    platform: (asString(entry.platform) || 'rss') as SourceType,
+    handle: asString(entry.handle),
+    displayName: asString(entry.displayName),
+    description: asString(entry.description),
+    tags: asStringArray(entry.tags),
+    verified: entry.verified === true,
+    ...(typeof entry.locale === 'string' ? { locale: entry.locale } : {}),
+    configPreview: asStringRecord(entry.configPreview),
+  };
+}
+
+export function normalizeCatalogSearchResponse(raw: unknown): CatalogSearchResponse {
+  const data = asRecord(raw);
+  const topicRaw =
+    data.topic !== null && typeof data.topic === 'object' && !Array.isArray(data.topic)
+      ? asRecord(data.topic)
+      : null;
+  return {
+    topic: topicRaw
+      ? {
+          id: asString(topicRaw.id),
+          label: asString(topicRaw.label),
+          matched: topicRaw.matched === true,
+        }
+      : null,
+    recommendations: Array.isArray(data.recommendations)
+      ? data.recommendations.map(normalizeCatalogRecommendation)
+      : [],
+    ...(Array.isArray(data.topics) ? { topics: data.topics.map(normalizeTopicCluster) } : {}),
+  };
+}
+
+export function normalizeCatalogTopicsResponse(raw: unknown): { topics: TopicCluster[] } {
+  const data = asRecord(raw);
+  return {
+    topics: Array.isArray(data.topics) ? data.topics.map(normalizeTopicCluster) : [],
+  };
+}
+
+export function normalizeTopicQuery(raw: string): string {
+  if (typeof raw !== 'string') return '';
+  let value = raw;
+  for (;;) {
+    const stripped = value
+      .trim()
+      .replace(/^['"\u2018\u2019\u201c\u201d`.,!?:;]+/, '')
+      .replace(/['"\u2018\u2019\u201c\u201d`.,!?:;]+$/, '');
+    if (stripped === value) break;
+    value = stripped;
+  }
+  return value.replace(/\s+/g, ' ').trim();
+}
+
+function normalizeDiscoverResult(raw: unknown): DiscoverResult | null {
+  const item = asRecord(raw);
+  const platform = asString(item.platform);
+  const handle = asString(item.handle);
+  if (!platform || !handle) return null;
+  return {
+    platform: platform as SourceType,
+    handle,
+    displayName: asString(item.displayName) || handle,
+    description: asString(item.description),
+    ...(typeof item.avatar === 'string' && item.avatar ? { avatar: item.avatar } : {}),
+    ...(typeof item.followersCount === 'number' ? { followersCount: item.followersCount } : {}),
+    ...(typeof item.stars === 'number' ? { stars: item.stars } : {}),
+    verified: item.verified === true,
+    tags: asStringArray(item.tags),
+    ...(typeof item.catalogId === 'string' && item.catalogId
+      ? { catalogId: item.catalogId }
+      : {}),
+    configPreview: asStringRecord(item.configPreview),
+  };
+}
+
+export function normalizeDiscoverResults(raw: unknown): DiscoverResult[] {
+  const data = asRecord(raw);
+  if (!Array.isArray(data.results)) return [];
+  return data.results
+    .map(normalizeDiscoverResult)
+    .filter((item): item is DiscoverResult => item !== null);
 }
 
 export const api = {
@@ -276,6 +425,46 @@ export const api = {
     }),
 
   listSources: () => apiRequest<{ sources: SourceRecord[] }>('/api/sources'),
+  searchCatalog: async (q: string, platforms?: string[]) => {
+    const params = new URLSearchParams({ q });
+    if (platforms && platforms.length > 0) params.set('platforms', platforms.join(','));
+    const res = await apiRequest<unknown>(`/api/catalog/search?${params.toString()}`);
+    return normalizeCatalogSearchResponse(res);
+  },
+  getCatalogTopics: async () => {
+    const res = await apiRequest<unknown>('/api/catalog/topics');
+    return normalizeCatalogTopicsResponse(res);
+  },
+  createSourceFromCatalog: (payload: {
+    catalogId?: string;
+    platform?: SourceType;
+    handle?: string;
+    displayName?: string;
+    name?: string;
+    pollIntervalSec?: number;
+  }) =>
+    apiRequest<{ source: SourceRecord }>('/api/sources/from-catalog', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  discoverBluesky: async (q: string) => ({
+    results: normalizeDiscoverResults(
+      await apiRequest<unknown>(`/api/discover/bluesky?q=${encodeURIComponent(q)}`)
+    ),
+  }),
+  discoverGithub: async (q: string) => ({
+    results: normalizeDiscoverResults(
+      await apiRequest<unknown>(`/api/discover/github?q=${encodeURIComponent(q)}`)
+    ),
+  }),
+  discoverX: async (q: string) => {
+    const res = await apiRequest<unknown>(`/api/discover/x?q=${encodeURIComponent(q)}`);
+    const raw = (res && typeof res === 'object' ? res : {}) as { unavailable?: unknown };
+    return {
+      results: normalizeDiscoverResults(res),
+      unavailable: typeof raw.unavailable === 'string' ? raw.unavailable : undefined,
+    };
+  },
   createSource: (payload: {
     type: SourceType;
     name?: string;
@@ -347,6 +536,8 @@ export const api = {
     waAccountId?: string;
     watermarkMode?: DestinationWatermarkMode;
     watermarkConfig?: Partial<WatermarkConfig> | null;
+    hashtagMode?: DestinationHashtagMode;
+    hashtagAllowlist?: string[];
   }) =>
     apiRequest<{ destination: DestinationRecord }>('/api/destinations', {
       method: 'POST',
@@ -360,6 +551,8 @@ export const api = {
       waAccountId: string;
       watermarkMode: DestinationWatermarkMode;
       watermarkConfig: Partial<WatermarkConfig> | null;
+      hashtagMode: DestinationHashtagMode;
+      hashtagAllowlist: string[];
       enabled: boolean;
     }>
   ) =>

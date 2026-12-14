@@ -22,6 +22,8 @@ import {
 } from '../src/server/adapters/sources/bluesky.js';
 import { combineSelfThreads } from '../src/server/engine/thread-combiner.js';
 import { WahaClient } from '../src/server/adapters/destinations/whatsapp-waha.js';
+import { BaileysSessionManager } from '../src/server/adapters/destinations/whatsapp-baileys.js';
+import { telegramAdapter } from '../src/server/adapters/destinations/telegram.js';
 import { parseXCookieInput } from '../src/shared/x-cookie.js';
 
 describe('Source & Destination adapters', () => {
@@ -288,5 +290,116 @@ describe('Source & Destination adapters', () => {
 
     expect(formatXErrorMessage(new Error('read ECONNRESET'))).toContain('Koneksi ke x.com terputus sementara');
     expect(formatXErrorMessage(new Error('read ECONNRESET'))).toContain('read ECONNRESET');
+  });
+
+  it('publishes all photos and mixed media in Baileys, WAHA, and Telegram sendMediaGroup', async () => {
+    // 1. Baileys multi-photo + mixed video
+    const baileysSent: Array<{ jid: string; msg: Record<string, unknown> }> = [];
+    const manager = new BaileysSessionManager('test-multi') as unknown as {
+      status: string;
+      sock: { sendMessage: (jid: string, msg: Record<string, unknown>) => Promise<{ key: { id: string } }> };
+      publish: BaileysSessionManager['publish'];
+    };
+    manager.status = 'CONNECTED';
+    manager.sock = {
+      sendMessage: async (jid, msg) => {
+        baileysSent.push({ jid, msg });
+        return { key: { id: `msg-${baileysSent.length}` } };
+      },
+    };
+
+    const baileysRes = await manager.publish(
+      '120363999@newsletter',
+      {
+        text: 'Galeri 3 media',
+        media: [
+          { type: 'image', url: 'https://cdn.example/1.jpg' },
+          { type: 'image', url: 'https://cdn.example/2.jpg' },
+          { type: 'video', url: 'https://cdn.example/3.mp4', mimeType: 'video/mp4' },
+        ],
+      },
+      { interMediaDelayMs: 0 }
+    );
+    expect(baileysRes.externalMessageId).toBe('msg-1');
+    expect(baileysSent).toHaveLength(3);
+    expect(baileysSent[0].msg.caption).toBe('Galeri 3 media');
+    expect(baileysSent[1].msg.caption).toBe('');
+    expect(baileysSent[2].msg.video).toEqual({ url: 'https://cdn.example/3.mp4' });
+    expect(baileysSent[2].msg.caption).toBe('');
+
+    // 2. WAHA mixed video + photo
+    const wahaCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const wahaClient = new WahaClient('http://waha.local:3000', 'k', 'default', async (input, init) => {
+      wahaCalls.push({
+        url: String(input),
+        body: init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {},
+      });
+      return new Response(JSON.stringify({ id: `waha-${wahaCalls.length}` }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+    const wahaRes = await wahaClient.publish(
+      '120363999@newsletter',
+      {
+        text: 'Video + Foto',
+        media: [
+          { type: 'video', url: 'https://cdn.example/clip.mp4' },
+          { type: 'image', url: 'https://cdn.example/poster.jpg' },
+        ],
+      },
+      { interMediaDelayMs: 0 }
+    );
+    expect(wahaRes.externalMessageId).toBe('waha-1');
+    expect(wahaCalls).toHaveLength(2);
+    expect(wahaCalls[0].url).toBe('http://waha.local:3000/api/sendVideo');
+    expect(wahaCalls[0].body.caption).toBe('Video + Foto');
+    expect(wahaCalls[1].url).toBe('http://waha.local:3000/api/sendImage');
+    expect(wahaCalls[1].body.caption).toBe('');
+
+    // 3. Telegram sendMediaGroup (URL album)
+    const origFetch = globalThis.fetch;
+    const tgCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      tgCalls.push({
+        url: String(input),
+        body: init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {},
+      });
+      return new Response(JSON.stringify({ ok: true, result: [{ message_id: 701 }, { message_id: 702 }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as typeof fetch;
+
+    try {
+      const tgRes = await telegramAdapter.publish(
+        {
+          id: 'd1',
+          workspaceId: 'default',
+          type: 'telegram',
+          name: 'TG Test',
+          enabled: true,
+          config: { botToken: '123:abc', chatId: '@testch' },
+          createdAt: '',
+        },
+        {
+          text: 'Album Telegram',
+          media: [
+            { type: 'image', url: 'https://cdn.example/a.jpg' },
+            { type: 'image', url: 'https://cdn.example/b.jpg' },
+          ],
+        },
+        { settings: {} as never, dataDir: '' }
+      );
+      expect(tgRes.externalMessageId).toBe('701');
+      expect(tgCalls).toHaveLength(1);
+      expect(tgCalls[0].url).toBe('https://api.telegram.org/bot123:abc/sendMediaGroup');
+      const album = tgCalls[0].body.media as Array<{ type: string; media: string; caption?: string }>;
+      expect(album).toHaveLength(2);
+      expect(album[0]).toEqual({ type: 'photo', media: 'https://cdn.example/a.jpg', caption: 'Album Telegram' });
+      expect(album[1]).toEqual({ type: 'photo', media: 'https://cdn.example/b.jpg' });
+    } finally {
+      globalThis.fetch = origFetch;
+    }
   });
 });

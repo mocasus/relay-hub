@@ -61,7 +61,7 @@ export function renderHelpText(color: boolean): string {
     '  mode [autopilot|review|paused]  Lihat atau ubah mode operasi workspace aktif',
     '  workspace list|use|create|rm    Kelola workspace',
     '  wa status|qr|accounts|channels|groups|resolve|connect|disconnect',
-    '  sources list|add|bulk|sync|preview|toggle|rm',
+    '  sources list|add|add-from-catalog|search|bulk|sync|preview|toggle|rm',
     '  dest list|add|test|toggle|rm',
     '  routes list|add|batch|edit|toggle|rm',
     '  queue list|approve|approve-all|retry|retry-all|send-now',
