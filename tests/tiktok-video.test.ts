@@ -13,6 +13,8 @@ import {
   discordAdapter,
   MAX_DISCORD_UPLOAD_BYTES,
 } from '../src/server/adapters/destinations/discord.js';
+import { createDatabase } from '../src/server/db/client.js';
+import { RelayRepository } from '../src/server/db/repositories.js';
 import type { DestinationRecord, SourceRecord } from '../src/shared/types.js';
 
 function makeFakeMp4(size = 256): Buffer {
@@ -350,5 +352,55 @@ describe('TikTok automatic video resolver & delivery pipeline', () => {
     } finally {
       globalThis.fetch = origFetch;
     }
+  });
+
+  it('upgrades legacy image-only TikTok item rows to video media on insertItemIfNew', () => {
+    const db = createDatabase(':memory:');
+    const repo = new RelayRepository(db);
+    const src = repo.createSource({
+      type: 'tiktok',
+      name: 'TikTok Hanna',
+      config: { username: 'hannachanml' },
+      pollIntervalSec: 300,
+    });
+
+    const first = repo.insertItemIfNew(src.id, {
+      externalId: '7717741840392342805',
+      sourceType: 'tiktok',
+      authorHandle: 'hannachanml',
+      authorName: 'Hanna',
+      text: 'Xavier Legend',
+      url: 'https://www.tiktok.com/@hannachanml/video/7717741840392342805',
+      publishedAt: '2026-12-14T00:00:00.000Z',
+      media: [{ type: 'image', url: 'https://p16-sign.tiktokcdn.com/old-cover.jpg' }],
+      metadata: {},
+    });
+    expect(first.isNew).toBe(true);
+    expect(first.item.media[0].type).toBe('image');
+
+    const upgraded = repo.insertItemIfNew(src.id, {
+      externalId: '7717741840392342805',
+      sourceType: 'tiktok',
+      authorHandle: 'hannachanml',
+      authorName: 'Hanna',
+      text: 'Xavier Legend',
+      url: 'https://www.tiktok.com/@hannachanml/video/7717741840392342805',
+      publishedAt: '2026-12-14T00:00:00.000Z',
+      media: [
+        {
+          type: 'video',
+          url: 'https://www.tiktok.com/@hannachanml/video/7717741840392342805',
+          mimeType: 'video/mp4',
+          filename: 'tiktok-7717741840392342805.mp4',
+          thumbnailUrl: 'https://p16-sign.tiktokcdn.com/new-cover.jpg',
+        },
+      ],
+      metadata: {},
+    });
+    expect(upgraded.isNew).toBe(false);
+    expect(upgraded.item.media[0].type).toBe('video');
+    expect(upgraded.item.media[0].thumbnailUrl).toBe('https://p16-sign.tiktokcdn.com/new-cover.jpg');
+    expect(repo.getItem(first.item.id)?.media[0].type).toBe('video');
+    db.close();
   });
 });

@@ -920,7 +920,16 @@ export class RelayRepository {
       .get(sourceId, post.externalId) as Record<string, unknown> | undefined;
 
     if (existing) {
-      return { item: mapItem(existing), isNew: false };
+      const mapped = mapItem(existing);
+      const existingHasVideo = mapped.media.some((m) => m.type === 'video' || m.type === 'gif');
+      const incomingHasVideo = post.media.some((m) => m.type === 'video' || m.type === 'gif');
+      if (!existingHasVideo && incomingHasVideo) {
+        this.db
+          .prepare('UPDATE items SET media_json = ? WHERE id = ?')
+          .run(JSON.stringify(post.media), mapped.id);
+        return { item: { ...mapped, media: post.media }, isNew: false };
+      }
+      return { item: mapped, isNew: false };
     }
 
     const id = crypto.randomUUID();

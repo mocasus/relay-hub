@@ -1773,6 +1773,7 @@ export function createApiRouter(deps: {
                 url: z.string().url(),
                 mimeType: z.string().optional(),
                 filename: z.string().optional(),
+                thumbnailUrl: z.string().optional(),
               })
             ),
             metadata: z.record(z.unknown()).optional(),
