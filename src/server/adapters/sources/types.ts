@@ -3,6 +3,7 @@ import type { AppSettings, NormalizedPost, SourceConfig, SourceRecord, SourceTyp
 export interface SourceAdapterContext {
   settings: AppSettings;
   updateSourceConfig: (configPatch: Partial<SourceConfig>) => void;
+  fetchImpl?: typeof fetch;
 }
 
 export interface SourceAdapter {

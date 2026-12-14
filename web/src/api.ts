@@ -655,6 +655,42 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload ?? {}),
     }),
+  syncXCookie: (payload: {
+    raw?: string;
+    authToken?: string;
+    ct0?: string;
+    twid?: string;
+    source?: 'manual' | 'clipboard' | 'extension';
+    verify?: boolean;
+  }) =>
+    apiRequest<{
+      ok: boolean;
+      changed: boolean;
+      ct0Bootstrapped: boolean;
+      source: 'manual' | 'clipboard' | 'extension';
+      settings: AppSettings;
+      profile?: XAccountProfile | null;
+      health: XCookieHealth;
+    }>('/api/settings/x-cookie-sync', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  healXSession: (payload?: {
+    resetFuse?: boolean;
+    refreshCt0?: boolean;
+    discoverGraphql?: boolean;
+    verify?: boolean;
+  }) =>
+    apiRequest<{
+      ok: boolean;
+      ct0Result: { ok: boolean; ct0: string | null; changed: boolean; detail: string } | null;
+      graphqlOpsCount: number;
+      profile?: XAccountProfile | null;
+      health: XCookieHealth;
+    }>('/api/settings/x-session/heal', {
+      method: 'POST',
+      body: JSON.stringify(payload ?? {}),
+    }),
   getXCleanerStatus: () =>
     apiRequest<{ status: XTweetCleanupStatus }>('/api/settings/x-cleaner/status'),
   previewXCleanup: (payload?: XTweetCleanupFilterOptions) =>

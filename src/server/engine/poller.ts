@@ -7,7 +7,19 @@ import { computeQuietHoursDelaySec, passesRouteFilters, renderTemplate } from '.
 import { combineSelfThreads } from './thread-combiner.js';
 import { hubEvents } from './events.js';
 import { isXAuthFailure, sendSystemAlert } from './alerts.js';
-import { recordXPollFailure, recordXPollSuccess } from './x-health.js';
+import {
+  getXCookieHealth,
+  recordXPollFailure,
+  recordXPollSuccess,
+  recordXVerificationSuccess,
+  resolveXAccountProfile,
+} from './x-health.js';
+import {
+  createXSessionFetch,
+  getXRateLimitCooldownMs,
+  isXSafetyFuseActive,
+  withXSessionHealing,
+} from './x-session.js';
 import { logger } from '../logger.js';
 import { computeContentFingerprint } from './dedup.js';
 
@@ -37,6 +49,8 @@ export class SourcePoller {
   private readonly inFlight = new Set<string>();
   private readonly consecutiveFailures = new Map<string, number>();
   private readonly backoffUntil = new Map<string, number>();
+  private lastXHeartbeatAt = 0;
+  private xHeartbeatInFlight = false;
 
   constructor(
     private readonly repo: RelayRepository,
@@ -71,10 +85,56 @@ export class SourcePoller {
     const now = Date.now();
     // Serialize background X polls to 1 in-flight per tick to avoid concurrent socket resets
     let startedXThisTick = sources.some((s) => s.type === 'x' && this.inFlight.has(s.id));
+    const xSafetyFuse = isXSafetyFuseActive(this.repo);
+    const xCooldownMs = getXRateLimitCooldownMs(this.repo, now);
+
+    // Lightweight background X session heartbeat every 6h to keep ct0 passively fresh
+    if (
+      !this.xHeartbeatInFlight &&
+      !xSafetyFuse.active &&
+      xCooldownMs === 0 &&
+      now - this.lastXHeartbeatAt >= 6 * 60 * 60 * 1000
+    ) {
+      const settings = this.repo.getSettings();
+      if (settings.xAuthToken.trim() && settings.xCt0.trim()) {
+        const health = getXCookieHealth(this.repo);
+        const lastCheckMs = health.lastVerifiedAt ? new Date(health.lastVerifiedAt).getTime() : 0;
+        if (!lastCheckMs || now - lastCheckMs >= 4 * 60 * 60 * 1000) {
+          this.lastXHeartbeatAt = now;
+          this.xHeartbeatInFlight = true;
+          void withXSessionHealing(
+            this.repo,
+            async (liveSettings) => {
+              const profile = await resolveXAccountProfile({
+                authToken: liveSettings.xAuthToken,
+                ct0: liveSettings.xCt0,
+                twid: liveSettings.xTwid,
+                proxyUrl: liveSettings.xProxyUrl,
+                repo: this.repo,
+              });
+              if (profile) recordXVerificationSuccess(this.repo, profile);
+            },
+            { context: 'heartbeat', alertFetch: this.alertFetch }
+          )
+            .catch(() => {
+              // Background heartbeat failures are already tracked in x-session meta
+            })
+            .finally(() => {
+              this.xHeartbeatInFlight = false;
+            });
+        } else {
+          this.lastXHeartbeatAt = now;
+        }
+      }
+    }
 
     for (const source of sources) {
       if (this.repo.getWorkspaceRelayMode(source.workspaceId) === 'paused') continue;
       if (this.inFlight.has(source.id)) continue;
+
+      if (source.type === 'x' && (xSafetyFuse.active || xCooldownMs > 0)) {
+        continue;
+      }
 
       const backoffTs = this.backoffUntil.get(source.id) ?? 0;
       if (backoffTs > now) continue;
@@ -231,13 +291,30 @@ export class SourcePoller {
     try {
       const adapter = this.resolveAdapter(source.type);
       const settings = this.repo.getSettings();
+      const updateConfig = (patch: Partial<typeof source.config>) => {
+        this.repo.updateSource(source.id, { config: { ...source.config, ...patch } });
+      };
 
-      const posts = await adapter.fetchLatest(source, {
-        settings,
-        updateSourceConfig: (patch) => {
-          this.repo.updateSource(source.id, { config: { ...source.config, ...patch } });
-        },
-      });
+      const posts =
+        source.type === 'x'
+          ? await withXSessionHealing(
+              this.repo,
+              (liveSettings) =>
+                adapter.fetchLatest(source, {
+                  settings: liveSettings,
+                  updateSourceConfig: updateConfig,
+                  fetchImpl: createXSessionFetch(this.repo, `poll:${source.name}`),
+                }),
+              {
+                context: `poll:${source.name}`,
+                alertFetch: this.alertFetch,
+                bypassGuards: Boolean(options?.forceEnqueueLatest),
+              }
+            )
+          : await adapter.fetchLatest(source, {
+              settings,
+              updateSourceConfig: updateConfig,
+            });
 
       const allItems = [];
       const newItems = [];

@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "RelayHub X Cookie Auto-Sync",
+  "version": "1.0.0",
+  "description": "Sinkronisasi otomatis cookie x.com (auth_token & ct0) ke instance RelayHub lokal tanpa copy-paste manual.",
+  "permissions": ["cookies", "storage"],
+  "host_permissions": [
+    "https://x.com/*",
+    "https://*.x.com/*",
+    "https://twitter.com/*",
+    "https://*.twitter.com/*",
+    "http://localhost:3001/*",
+    "http://127.0.0.1:3001/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "RelayHub X Cookie Auto-Sync",
+    "default_popup": "popup.html"
+  }
+}

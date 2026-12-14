@@ -31,6 +31,7 @@ import {
   PlugZap,
   Plus,
   QrCode,
+  RefreshCw,
   Save,
   Server,
   Shield,
@@ -41,6 +42,7 @@ import {
   Terminal,
   Trash2,
   Upload,
+  Zap,
 } from 'lucide-react';
 import type {
   AppSettings,
@@ -485,6 +487,8 @@ export function SettingsTab({
   const [rawCookiePaste, setRawCookiePaste] = useState('');
   const [saving, setSaving] = useState(false);
   const [savingX, setSavingX] = useState(false);
+  const [healingX, setHealingX] = useState(false);
+  const [rateLimitSecLeft, setRateLimitSecLeft] = useState(0);
   const [savingProxy, setSavingProxy] = useState(false);
   const [testingX, setTestingX] = useState(false);
   const [currentPass, setCurrentPass] = useState('');
@@ -534,8 +538,26 @@ export function SettingsTab({
   }, []);
 
   const parsedPaste = useMemo(() => parseXCookieInput(rawCookiePaste), [rawCookiePaste]);
+  const hasPasteAuthToken = Boolean(
+    parsedPaste.authToken || /^[a-f0-9]{32,64}$/i.test(rawCookiePaste.trim())
+  );
   const hasSavedXCookie = Boolean(form?.xAuthToken.trim() && form?.xCt0.trim());
   const waConnected = whatsappStatus?.status === 'CONNECTED';
+
+  useEffect(() => {
+    const resetIso = xHealth?.rateLimitResetAt;
+    if (!resetIso) {
+      setRateLimitSecLeft(0);
+      return;
+    }
+    const update = () => {
+      const diff = Math.max(0, Math.ceil((new Date(resetIso).getTime() - Date.now()) / 1000));
+      setRateLimitSecLeft(diff);
+    };
+    update();
+    const timer = window.setInterval(update, 1000);
+    return () => window.clearInterval(timer);
+  }, [xHealth?.rateLimitResetAt]);
 
   const selectSection = useCallback((nextId: SettingsSectionId) => {
     setSectionState(([currId]) => {
@@ -547,9 +569,10 @@ export function SettingsTab({
   }, []);
 
   async function handleSmartCookieApplyAndTest() {
-    if (!parsedPaste.authToken || !parsedPaste.ct0) {
+    const raw = rawCookiePaste.trim();
+    if (!hasPasteAuthToken) {
       onNotify(
-        'Belum ditemukan auth_token dan ct0. Tempel Export JSON Cookie-Editor, Copy as cURL, atau header Cookie dari x.com.',
+        'Belum ditemukan auth_token. Tempel Export JSON Cookie-Editor, Copy as cURL, header Cookie, atau nilai auth_token.',
         true
       );
       return;
@@ -557,32 +580,101 @@ export function SettingsTab({
 
     setSavingX(true);
     try {
-      const updated = await api.updateSettings({
-        xAuthToken: parsedPaste.authToken,
-        xCt0: parsedPaste.ct0,
-        ...(parsedPaste.twid ? { xTwid: parsedPaste.twid } : {}),
-        ...(form ? { xProxyUrl: form.xProxyUrl.trim() } : {}),
-      });
-      setForm(updated.settings);
-      setRawCookiePaste('');
-
-      const test = await api.testXConnection({
-        xAuthToken: parsedPaste.authToken,
-        xCt0: parsedPaste.ct0,
-        xTwid: parsedPaste.twid,
-        xProxyUrl: updated.settings.xProxyUrl,
-      });
-      if (test.health) {
-        setXHealth(test.health);
-        setXAvatarFailed(false);
+      if (form && form.xProxyUrl.trim()) {
+        await api.updateSettings({ xProxyUrl: form.xProxyUrl.trim() });
       }
-      onNotify(`Cookie X tersimpan & aktif (${test.mode}): ${test.detail}`);
+      const synced = await api.syncXCookie({
+        raw,
+        source: 'manual',
+        verify: true,
+      });
+      setForm(synced.settings);
+      setRawCookiePaste('');
+      setXHealth(synced.health);
+      setXAvatarFailed(false);
+      const handle = synced.profile ? `@${synced.profile.userName}` : 'sesi X';
+      const ct0Note = synced.ct0Bootstrapped ? ' (ct0 otomatis diambil dari x.com)' : '';
+      onNotify(`Cookie X tersimpan & aktif untuk ${handle}${ct0Note}.`);
       onSaved();
       void refreshDiagnostics();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
       setSavingX(false);
+    }
+  }
+
+  async function handleClipboardCookieSync() {
+    if (!navigator.clipboard?.readText) {
+      onNotify('Browser tidak mengizinkan baca clipboard langsung. Tempel manual ke kotak di bawah.', true);
+      return;
+    }
+    setSavingX(true);
+    try {
+      const clipText = (await navigator.clipboard.readText()).trim();
+      if (!clipText) {
+        onNotify('Clipboard kosong. Salin Export JSON Cookie-Editor / cURL / auth_token dulu.', true);
+        return;
+      }
+      const synced = await api.syncXCookie({
+        raw: clipText,
+        source: 'clipboard',
+        verify: true,
+      });
+      setForm(synced.settings);
+      setRawCookiePaste('');
+      setXHealth(synced.health);
+      setXAvatarFailed(false);
+      const handle = synced.profile ? `@${synced.profile.userName}` : 'sesi X';
+      const ct0Note = synced.ct0Bootstrapped ? ' (ct0 otomatis)' : '';
+      onNotify(`1-Klik Clipboard berhasil: ${handle} terhubung${ct0Note}.`);
+      onSaved();
+      void refreshDiagnostics();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setSavingX(false);
+    }
+  }
+
+  async function handleHealXSession(opts?: {
+    resetFuse?: boolean;
+    refreshCt0?: boolean;
+    discoverGraphql?: boolean;
+  }) {
+    setHealingX(true);
+    try {
+      const res = await api.healXSession({
+        resetFuse: opts?.resetFuse ?? true,
+        refreshCt0: opts?.refreshCt0 ?? true,
+        discoverGraphql: opts?.discoverGraphql ?? false,
+        verify: true,
+      });
+      setXHealth(res.health);
+      setXAvatarFailed(false);
+      const updated = await api.getSettings();
+      setForm(updated.settings);
+      const parts: string[] = [];
+      if (res.ct0Result?.ok) {
+        parts.push(res.ct0Result.changed ? 'ct0 baru tersimpan' : 'ct0 terverifikasi');
+      }
+      if (res.graphqlOpsCount > 0 && opts?.discoverGraphql) {
+        parts.push(`${res.graphqlOpsCount} GraphQL ID diperbarui`);
+      }
+      if (res.profile?.userName) {
+        parts.push(`@${res.profile.userName} sehat`);
+      }
+      onNotify(
+        parts.length > 0
+          ? `Self-Heal X selesai: ${parts.join(' · ')}.`
+          : res.ct0Result?.detail || 'Self-Heal sesi X selesai.'
+      );
+      onSaved();
+      void refreshDiagnostics();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setHealingX(false);
     }
   }
 
@@ -1102,20 +1194,24 @@ export function SettingsTab({
                           ? 'border-[var(--signal-live-border)] bg-[var(--signal-live-bg)] text-[var(--signal-live)]'
                           : xHealth?.status === 'rate_limited'
                             ? 'border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)] text-[var(--signal-warn)]'
-                            : xHealth?.status === 'expired' || xHealth?.status === 'error'
+                            : xHealth?.status === 'locked' ||
+                                xHealth?.status === 'expired' ||
+                                xHealth?.status === 'error'
                               ? 'border-[var(--signal-err-border)] bg-[var(--signal-err-bg)] text-[var(--signal-err)]'
                               : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--fg-secondary)]'
                       }`}
                     >
                       {xHealth?.status === 'healthy'
                         ? '● Sehat'
-                        : xHealth?.status === 'rate_limited'
-                          ? '● Rate-Limit'
-                          : xHealth?.status === 'expired'
-                            ? '● Cookie Expired'
-                            : xHealth?.status === 'error'
-                              ? '● Error'
-                              : '○ Belum Diverifikasi'}
+                        : xHealth?.status === 'locked'
+                          ? '● Safety Fuse'
+                          : xHealth?.status === 'rate_limited'
+                            ? '● Rate-Limit'
+                            : xHealth?.status === 'expired'
+                              ? '● Cookie Expired'
+                              : xHealth?.status === 'error'
+                                ? '● Error'
+                                : '○ Belum Diverifikasi'}
                     </span>
                   </div>
                   <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 font-mono text-xs text-[var(--fg-secondary)]">
@@ -1179,24 +1275,147 @@ export function SettingsTab({
               </div>
             </div>
 
+            {xHealth?.safetyFuseActive && (
+              <div className="mt-3 flex flex-col gap-2.5 rounded-lg border border-[var(--signal-err-border)] bg-[var(--signal-err-bg)] p-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-[var(--signal-err)]">
+                    Safety Fuse Aktif · Polling X Dijeda Otomatis
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-[var(--fg-secondary)]">
+                    {xHealth.safetyFuseReason || 'Akun X terdeteksi terkunci atau meminta challenge verifikasi.'}{' '}
+                    Buka x.com di browser untuk menyelesaikan verifikasi, lalu klik tombol di samping.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={healingX}
+                  onClick={() => void handleHealXSession({ resetFuse: true, refreshCt0: true })}
+                  className="btn-primary !min-h-8 shrink-0 !px-3 !text-xs"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${healingX ? 'spin-refresh' : ''}`} />
+                  {healingX ? 'Memulihkan...' : 'Reset Fuse & Uji'}
+                </button>
+              </div>
+            )}
+
+            {rateLimitSecLeft > 0 && !xHealth?.safetyFuseActive && (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)] px-3 py-2 text-xs">
+                <span className="text-[var(--signal-warn)]">
+                  Cooldown Rate-Limit X aktif — polling otomatis lanjut dalam{' '}
+                  <strong className="font-mono tabular-nums">
+                    {String(Math.floor(rateLimitSecLeft / 60)).padStart(2, '0')}:
+                    {String(rateLimitSecLeft % 60).padStart(2, '0')}
+                  </strong>
+                </span>
+                <button
+                  type="button"
+                  disabled={healingX}
+                  onClick={() => void handleHealXSession({ resetFuse: true, refreshCt0: false })}
+                  className="font-mono text-[11px] text-[var(--fg-primary)] underline underline-offset-4 hover:opacity-80"
+                >
+                  Lewati cooldown
+                </button>
+              </div>
+            )}
+
+            {/* Self-Healing Session Telemetry Bar */}
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-hairline)] pt-3">
+              <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--fg-secondary)]">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--signal-live-border)] bg-[var(--signal-live-bg)] px-2 py-0.5 font-mono text-[10px] text-[var(--signal-live)]">
+                  <Zap className="h-2.5 w-2.5" />
+                  Auto-Heal ct0 Aktif
+                </span>
+                <span className="font-mono tabular-nums">
+                  {xHealth?.ct0RefreshCount ?? 0}× refresh ct0
+                </span>
+                {(xHealth?.selfHealCount ?? 0) > 0 && (
+                  <span className="font-mono tabular-nums text-[var(--signal-live)]">
+                    · {xHealth?.selfHealCount}× sembuh 403 otomatis
+                  </span>
+                )}
+                {xHealth?.lastSyncSource && (
+                  <span className="font-mono">
+                    · via{' '}
+                    {xHealth.lastSyncSource === 'extension'
+                      ? 'Ekstensi'
+                      : xHealth.lastSyncSource === 'clipboard'
+                        ? 'Clipboard'
+                        : xHealth.lastSyncSource === 'auto_heal'
+                          ? 'Auto-Heal'
+                          : 'Manual'}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={healingX}
+                  onClick={() =>
+                    void handleHealXSession({ resetFuse: true, refreshCt0: true, discoverGraphql: true })
+                  }
+                  className="btn-secondary !min-h-7 !px-2.5 !text-[11px]"
+                  title="Tarik ct0 terbaru dari x.com & perbarui cache GraphQL"
+                >
+                  <RefreshCw className={`h-3 w-3 ${healingX ? 'spin-refresh' : ''}`} />
+                  {healingX ? 'Memulihkan...' : 'Self-Heal & Refresh ct0'}
+                </button>
+              </div>
+            </div>
+
             {xHealth?.lastError && (
               <p className="mt-2.5 border-t border-[var(--border-hairline)] pt-2 text-xs text-[var(--signal-err)]">
                 Error terakhir: {xHealth.lastError}
               </p>
             )}
+
+            {xHealth?.recentEvents && xHealth.recentEvents.length > 0 && (
+              <details className="mt-2.5 border-t border-[var(--border-hairline)] pt-2">
+                <summary className="flex cursor-pointer list-none items-center justify-between text-[11px] text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]">
+                  <span>Riwayat Self-Healing Sesi X ({xHealth.recentEvents.length} kejadian)</span>
+                  <ChevronDown className="details-chevron h-3.5 w-3.5" />
+                </summary>
+                <ul className="mt-2 space-y-1.5">
+                  {xHealth.recentEvents.slice(0, 6).map((evt) => (
+                    <li
+                      key={evt.id}
+                      className="flex items-start justify-between gap-2 rounded-md bg-[var(--bg-canvas)]/70 px-2.5 py-1.5 text-[11px]"
+                    >
+                      <span className="min-w-0 text-[var(--fg-primary)]">{evt.detail}</span>
+                      <span className="shrink-0 font-mono text-[10px] tabular-nums text-[var(--fg-secondary)]">
+                        {formatRelativeTime(evt.at)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
           </div>
         )}
 
         <div className="surface-panel p-4">
-          <label htmlFor="smart-x-cookie" className="mb-2 block text-xs font-medium text-[var(--fg-secondary)]">
-            Tempel Cookie-Editor JSON, Copy as cURL, Header Cookie, atau Base64
-          </label>
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <label htmlFor="smart-x-cookie" className="text-xs font-medium text-[var(--fg-secondary)]">
+              Tempel Cookie-Editor JSON, Copy as cURL, Header Cookie, Base64, atau cukup <code className="font-mono text-[var(--fg-primary)]">auth_token</code>
+            </label>
+            <motion.button
+              type="button"
+              whileTap={prefersReducedMotion ? undefined : { scale: scale.press }}
+              transition={spring.press}
+              disabled={savingX}
+              onClick={() => void handleClipboardCookieSync()}
+              className="btn-secondary !min-h-7 !px-2.5 !text-[11px]"
+            >
+              <ClipboardPaste className="h-3 w-3" />
+              {savingX ? 'Menyinkronkan...' : 'Tempel 1-Klik dari Clipboard'}
+            </motion.button>
+          </div>
           <textarea
             id="smart-x-cookie"
             rows={3}
             value={rawCookiePaste}
             onChange={(e) => setRawCookiePaste(e.target.value)}
-            placeholder='Contoh: [{"name":"auth_token","value":"..."},{"name":"ct0","value":"..."}] atau curl ...'
+            placeholder='Contoh: [{"name":"auth_token","value":"..."},{"name":"ct0","value":"..."}] atau cukup tempel auth_token (ct0 diambil otomatis)'
             className="field-input font-mono text-xs"
           />
 
@@ -1204,11 +1423,11 @@ export function SettingsTab({
             <div className="flex flex-wrap items-center gap-3 font-mono text-xs">
               {rawCookiePaste.trim() ? (
                 <>
-                  <span className={parsedPaste.authToken ? 'text-[var(--signal-live)]' : 'text-[var(--signal-err)]'}>
-                    auth_token {parsedPaste.authToken ? '✓' : '✗'}
+                  <span className={hasPasteAuthToken ? 'text-[var(--signal-live)]' : 'text-[var(--signal-err)]'}>
+                    auth_token {hasPasteAuthToken ? '✓' : '✗'}
                   </span>
-                  <span className={parsedPaste.ct0 ? 'text-[var(--signal-live)]' : 'text-[var(--signal-err)]'}>
-                    ct0 {parsedPaste.ct0 ? '✓' : '✗'}
+                  <span className={parsedPaste.ct0 ? 'text-[var(--signal-live)]' : 'text-[var(--fg-secondary)]'}>
+                    ct0 {parsedPaste.ct0 ? '✓' : 'otomatis'}
                   </span>
                   {parsedPaste.twid && (
                     <span className="text-[var(--signal-live)]">twid ✓</span>
@@ -1217,15 +1436,15 @@ export function SettingsTab({
               ) : (
                 <span className="text-[var(--fg-secondary)]">
                   {hasSavedXCookie
-                    ? 'Cookie tersimpan lokal di SQLite. Tempel baru untuk mengganti.'
-                    : 'RelayHub otomatis mengambil auth_token & ct0 dari teks yang ditempel.'}
+                    ? 'Cookie tersimpan lokal di SQLite · token ct0 dirawat & di-refresh otomatis.'
+                    : 'Cukup tempel auth_token atau export JSON — ct0 otomatis ditarik dari x.com bila kosong.'}
                 </span>
               )}
             </div>
 
             <button
               type="button"
-              disabled={savingX || !parsedPaste.authToken || !parsedPaste.ct0}
+              disabled={savingX || !hasPasteAuthToken}
               onClick={() => void handleSmartCookieApplyAndTest()}
               className="btn-primary !min-h-8 shrink-0 !px-3.5 !text-xs"
             >
@@ -1233,6 +1452,41 @@ export function SettingsTab({
               {savingX ? 'Menyimpan...' : 'Simpan & Tes Cookie'}
             </button>
           </div>
+        </div>
+
+        {/* Local Browser Auto-Sync Extension Card */}
+        <div className="surface-panel flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex min-w-0 items-start gap-3">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--signal-live)]">
+              <Zap className="h-4 w-4" />
+            </span>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-semibold text-[var(--fg-primary)]">
+                  Ekstensi Auto-Sync Browser (Chrome / Edge)
+                </span>
+                <span className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--fg-secondary)]">
+                  extensions/x-cookie-sync
+                </span>
+              </div>
+              <p className="mt-0.5 text-[11px] leading-relaxed text-[var(--fg-secondary)]">
+                Muat folder ekstensi lokal lewat <code className="font-mono text-[var(--fg-primary)]">chrome://extensions</code> (Load unpacked) agar setiap perubahan <code className="font-mono">auth_token</code> / <code className="font-mono">ct0</code> di tab x.com langsung tersinkron otomatis ke RelayHub tanpa copy-paste lagi.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              void navigator.clipboard
+                ?.writeText(`${window.location.origin}/api/settings/x-cookie-sync`)
+                .then(() => onNotify('URL endpoint Auto-Sync disalin ke clipboard.'))
+                .catch(() => onNotify('Salin manual: /api/settings/x-cookie-sync'));
+            }}
+            className="btn-secondary !min-h-8 shrink-0 !px-3 !text-xs"
+          >
+            <Copy className="h-3.5 w-3.5" />
+            Salin Endpoint
+          </button>
         </div>
 
         {/* Optional HTTP / SOCKS5 Proxy for X */}

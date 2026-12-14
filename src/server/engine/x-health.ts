@@ -6,6 +6,12 @@ import {
   withXRetry,
 } from '../adapters/sources/x-rettiwt.js';
 import { isXAuthFailure } from './alerts.js';
+import {
+  clearXSessionMeta,
+  createXSessionFetch,
+  getXRateLimitCooldownMs,
+  readXSessionMeta,
+} from './x-session.js';
 
 const X_WEB_BEARER =
   'AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA';
@@ -64,6 +70,12 @@ export function resetXHealthSamples(repo?: RelayRepository): void {
 }
 
 export function classifyXErrorStatus(message: string): XCookieHealthStatus {
+  if (
+    /\bcode["']?\s*[:=]\s*(326|64)\b/i.test(message) ||
+    /account is temporarily locked|account.*suspended|arkose|challenge_required|safety fuse/i.test(message)
+  ) {
+    return 'locked';
+  }
   if (isXAuthFailure(message)) return 'expired';
   if (/\b429\b|rate.?limit|too many requests/i.test(message)) return 'rate_limited';
   return 'error';
@@ -151,6 +163,7 @@ export function clearXAccountState(repo: RelayRepository): void {
   repo.setSettingRaw(SETTING_HEALTH_META_KEY, null);
   repo.setSettingRaw(SETTING_HEALTH_SAMPLES_KEY, null);
   repo.setSettingRaw('xTwid', null);
+  clearXSessionMeta(repo);
 }
 
 export function recordXPollSuccess(repo: RelayRepository): void {
@@ -206,6 +219,7 @@ export function getXCookieHealth(repo: RelayRepository): XCookieHealth {
   const samples = readStoredSamples(repo);
   const pollsOk24h = samples.filter((s) => s[1] === 1).length;
   const pollsFailed24h = samples.length - pollsOk24h;
+  const sessionMeta = readXSessionMeta(repo);
 
   if (!configured) {
     return {
@@ -218,14 +232,33 @@ export function getXCookieHealth(repo: RelayRepository): XCookieHealth {
       lastError: null,
       pollsOk24h,
       pollsFailed24h,
+      rateLimitResetAt: null,
+      rateLimitRemaining: null,
+      safetyFuseActive: false,
+      safetyFuseReason: null,
+      safetyFuseAt: null,
+      ct0RefreshedAt: sessionMeta.ct0RefreshedAt,
+      ct0RefreshCount: sessionMeta.ct0RefreshCount,
+      selfHealCount: sessionMeta.selfHealCount,
+      lastSyncSource: sessionMeta.lastSyncSource,
+      recentEvents: sessionMeta.recentEvents,
     };
   }
 
   const meta = readStoredHealthMeta(repo);
   const profile = readStoredProfile(repo);
+  const cooldownMs = getXRateLimitCooldownMs(repo);
+  const liveSessionMeta = readXSessionMeta(repo);
+
+  let effectiveStatus: XCookieHealthStatus = meta.status === 'guest' ? 'unknown' : meta.status;
+  if (liveSessionMeta.safetyFuseActive) {
+    effectiveStatus = 'locked';
+  } else if (cooldownMs > 0) {
+    effectiveStatus = 'rate_limited';
+  }
 
   return {
-    status: meta.status === 'guest' ? 'unknown' : meta.status,
+    status: effectiveStatus,
     configured: true,
     profile,
     lastVerifiedAt: meta.lastVerifiedAt,
@@ -234,6 +267,16 @@ export function getXCookieHealth(repo: RelayRepository): XCookieHealth {
     lastError: meta.lastError,
     pollsOk24h,
     pollsFailed24h,
+    rateLimitResetAt: cooldownMs > 0 ? liveSessionMeta.rateLimitResetAt : null,
+    rateLimitRemaining: liveSessionMeta.rateLimitRemaining,
+    safetyFuseActive: liveSessionMeta.safetyFuseActive,
+    safetyFuseReason: liveSessionMeta.safetyFuseReason,
+    safetyFuseAt: liveSessionMeta.safetyFuseAt,
+    ct0RefreshedAt: liveSessionMeta.ct0RefreshedAt,
+    ct0RefreshCount: liveSessionMeta.ct0RefreshCount,
+    selfHealCount: liveSessionMeta.selfHealCount,
+    lastSyncSource: liveSessionMeta.lastSyncSource,
+    recentEvents: liveSessionMeta.recentEvents,
   };
 }
 
@@ -258,12 +301,14 @@ export async function resolveXAccountProfile(opts: {
   twid?: string;
   proxyUrl?: string;
   fetchImpl?: typeof fetch;
+  repo?: RelayRepository;
 }): Promise<XAccountProfile | null> {
   const authToken = opts.authToken.trim();
   const ct0 = opts.ct0.trim();
   if (!authToken || !ct0) return null;
 
-  const doFetch = opts.fetchImpl ?? fetch;
+  const baseFetch = opts.fetchImpl ?? fetch;
+  const doFetch = opts.repo ? createXSessionFetch(opts.repo, 'profile', baseFetch) : baseFetch;
   const twidDigits = opts.twid?.match(/\d{4,25}/)?.[0];
 
   // Strategy 1: X live web session account list (`multi/list.json` — works even without `twid` cookie!)

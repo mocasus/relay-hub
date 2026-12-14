@@ -397,7 +397,32 @@ export interface XAccountProfile {
   fetchedAt: string;
 }
 
-export type XCookieHealthStatus = 'healthy' | 'rate_limited' | 'expired' | 'error' | 'guest' | 'unknown';
+export type XCookieHealthStatus =
+  | 'healthy'
+  | 'rate_limited'
+  | 'locked'
+  | 'expired'
+  | 'error'
+  | 'guest'
+  | 'unknown';
+
+export type XSessionEventType =
+  | 'ct0_refreshed'
+  | 'self_healed'
+  | 'rate_limited'
+  | 'safety_fuse'
+  | 'fuse_reset'
+  | 'extension_synced'
+  | 'clipboard_synced'
+  | 'verified'
+  | 'graphql_refreshed';
+
+export interface XSessionEvent {
+  id: string;
+  type: XSessionEventType;
+  detail: string;
+  at: string;
+}
 
 export interface XCookieHealth {
   status: XCookieHealthStatus;
@@ -409,6 +434,16 @@ export interface XCookieHealth {
   lastError: string | null;
   pollsOk24h: number;
   pollsFailed24h: number;
+  rateLimitResetAt?: string | null;
+  rateLimitRemaining?: number | null;
+  safetyFuseActive?: boolean;
+  safetyFuseReason?: string | null;
+  safetyFuseAt?: string | null;
+  ct0RefreshedAt?: string | null;
+  ct0RefreshCount?: number;
+  selfHealCount?: number;
+  lastSyncSource?: 'manual' | 'clipboard' | 'extension' | 'auto_heal' | null;
+  recentEvents?: XSessionEvent[];
 }
 
 export interface AppSettings {

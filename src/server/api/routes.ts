@@ -54,6 +54,15 @@ import {
   recordXVerificationSuccess,
   resolveXAccountProfile,
 } from '../engine/x-health.js';
+import {
+  appendXSessionEvent,
+  createXSessionFetch,
+  discoverXGraphqlQueryIds,
+  getCachedXGraphqlQueryIds,
+  healXCt0FromAuthToken,
+  resetXSafetyFuse,
+  withXSessionHealing,
+} from '../engine/x-session.js';
 import { XTweetCleaner } from '../engine/x-cleaner.js';
 import { hubEvents, type HubEvent } from '../engine/events.js';
 import { renderTemplate } from '../engine/template.js';
@@ -2245,12 +2254,18 @@ export function createApiRouter(deps: {
       const current = repo.getSettings();
       const configured = Boolean(current.xAuthToken.trim() && current.xCt0.trim());
       if (refresh && configured) {
-        const profile = await resolveXAccountProfile({
-          authToken: current.xAuthToken,
-          ct0: current.xCt0,
-          twid: current.xTwid,
-          proxyUrl: current.xProxyUrl,
-        });
+        const profile = await withXSessionHealing(
+          repo,
+          (liveSettings) =>
+            resolveXAccountProfile({
+              authToken: liveSettings.xAuthToken,
+              ct0: liveSettings.xCt0,
+              twid: liveSettings.xTwid,
+              proxyUrl: liveSettings.xProxyUrl,
+              repo,
+            }),
+          { context: 'x-health', bypassGuards: true }
+        );
         if (profile) {
           const health = recordXVerificationSuccess(repo, profile);
           return res.json({ health });
@@ -2279,14 +2294,30 @@ export function createApiRouter(deps: {
       }
       if (xRawCookie && xRawCookie.trim()) {
         const parsed = parseXCookieInput(xRawCookie);
-        if (!parsed.authToken || !parsed.ct0) {
+        if (!parsed.authToken) {
           return res.status(400).json({
             error:
-              'Cookie X belum lengkap. Pastikan teks yang ditempel mengandung auth_token dan ct0.',
+              'Cookie X belum lengkap. Pastikan teks yang ditempel mengandung auth_token (ct0 akan diambil otomatis jika kosong).',
           });
         }
         patch.xAuthToken = parsed.authToken;
-        patch.xCt0 = parsed.ct0;
+        if (parsed.ct0) {
+          patch.xCt0 = parsed.ct0;
+        } else {
+          const healed = await healXCt0FromAuthToken(repo, {
+            authToken: parsed.authToken,
+            twid: parsed.twid,
+            persist: false,
+            reason: 'auto-bootstrap saat simpan cookie',
+          });
+          if (!healed.ok || !healed.ct0) {
+            return res.status(400).json({
+              error:
+                'auth_token ditemukan, tapi ct0 gagal diambil otomatis dari x.com. Salin Cookie-Editor JSON atau Copy as cURL yang menyertakan ct0.',
+            });
+          }
+          patch.xCt0 = healed.ct0;
+        }
         if (parsed.twid) {
           patch.xTwid = parsed.twid;
         }
@@ -2342,11 +2373,205 @@ export function createApiRouter(deps: {
     res.json({ status: xCleaner.getStatus() });
   });
 
+  // Auto-Sync Cookie X (Extension / 1-Click Clipboard / Auth-Token-Only Auto-Bootstrap)
+  router.post('/settings/x-cookie-sync', async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as {
+        raw?: string;
+        authToken?: string;
+        ct0?: string;
+        twid?: string;
+        source?: 'manual' | 'clipboard' | 'extension';
+        verify?: boolean;
+      };
+
+      const source: 'manual' | 'clipboard' | 'extension' =
+        body.source === 'extension' || body.source === 'clipboard' ? body.source : 'manual';
+
+      let authToken = typeof body.authToken === 'string' ? body.authToken.trim() : '';
+      let ct0 = typeof body.ct0 === 'string' ? body.ct0.trim() : '';
+      let twid = typeof body.twid === 'string' ? body.twid.trim() : '';
+
+      if (typeof body.raw === 'string' && body.raw.trim()) {
+        const rawTrimmed = body.raw.trim();
+        const parsed = parseXCookieInput(rawTrimmed);
+        if (parsed.authToken) authToken = parsed.authToken;
+        if (parsed.ct0) ct0 = parsed.ct0;
+        if (parsed.twid) twid = parsed.twid;
+        // Support pasting a bare 40-char hex auth_token directly
+        if (!authToken && /^[a-f0-9]{32,64}$/i.test(rawTrimmed)) {
+          authToken = rawTrimmed;
+        }
+      }
+
+      if (!authToken) {
+        return res.status(400).json({
+          error:
+            'auth_token tidak ditemukan. Tempel Export JSON Cookie-Editor, Copy as cURL, header Cookie, atau nilai auth_token.',
+        });
+      }
+
+      let ct0Bootstrapped = false;
+      if (!ct0) {
+        const healed = await healXCt0FromAuthToken(repo, {
+          authToken,
+          twid: twid || undefined,
+          persist: false,
+          reason: `sync ${source}`,
+        });
+        if (!healed.ok || !healed.ct0) {
+          return res.status(400).json({
+            error:
+              'auth_token ditemukan, namun pengambilan ct0 otomatis gagal. Pastikan auth_token masih valid atau sertakan ct0.',
+          });
+        }
+        ct0 = healed.ct0;
+        ct0Bootstrapped = true;
+      }
+
+      const prev = repo.getSettings();
+      const authChanged = authToken !== prev.xAuthToken.trim();
+      const ct0Changed = ct0 !== prev.xCt0.trim();
+
+      if (authChanged) {
+        clearXAccountState(repo);
+      }
+
+      const updated = repo.updateSettings({
+        xAuthToken: authToken,
+        xCt0: ct0,
+        ...(twid ? { xTwid: twid } : {}),
+      });
+
+      const eventType =
+        source === 'extension'
+          ? 'extension_synced'
+          : source === 'clipboard'
+            ? 'clipboard_synced'
+            : 'ct0_refreshed';
+      const label =
+        source === 'extension'
+          ? 'Sinkronisasi otomatis dari Ekstensi Browser'
+          : source === 'clipboard'
+            ? 'Cookie ditempel otomatis dari Clipboard (1-Klik)'
+            : 'Cookie X diperbarui';
+      const suffix = ct0Bootstrapped ? ' (ct0 diambil otomatis)' : '';
+
+      appendXSessionEvent(repo, eventType, `${label}${suffix}.`, {
+        safetyFuseActive: false,
+        safetyFuseReason: null,
+        safetyFuseAt: null,
+        rateLimitResetAt: null,
+        lastSyncSource: source,
+        ...(ct0Changed || ct0Bootstrapped
+          ? { ct0RefreshedAt: new Date().toISOString() }
+          : {}),
+      });
+
+      let profile = null;
+      if (body.verify !== false) {
+        try {
+          profile = await resolveXAccountProfile({
+            authToken: updated.xAuthToken,
+            ct0: updated.xCt0,
+            twid: updated.xTwid,
+            proxyUrl: updated.xProxyUrl,
+            repo,
+          });
+          if (profile) {
+            recordXVerificationSuccess(repo, profile);
+          }
+        } catch (verifyErr) {
+          recordXVerificationFailure(repo, formatXErrorMessage(verifyErr));
+        }
+      }
+
+      hubEvents.publish('settings.updated', { xCookieSynced: true, source });
+      res.json({
+        ok: true,
+        changed: authChanged || ct0Changed,
+        ct0Bootstrapped,
+        source,
+        settings: updated,
+        profile,
+        health: getXCookieHealth(repo),
+      });
+    } catch (err) {
+      res.status(400).json({ error: errorMessage(err) });
+    }
+  });
+
+  // Self-Healing Control: Refresh ct0, Reset Safety Fuse & Optional GraphQL Auto-Discovery
+  router.post('/settings/x-session/heal', async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as {
+        resetFuse?: boolean;
+        refreshCt0?: boolean;
+        discoverGraphql?: boolean;
+        verify?: boolean;
+      };
+
+      const settings = repo.getSettings();
+      if (!settings.xAuthToken.trim()) {
+        return res.status(400).json({
+          error: 'Cookie X (auth_token) belum terpasang. Tempel cookie X terlebih dahulu.',
+        });
+      }
+
+      if (body.resetFuse !== false) {
+        resetXSafetyFuse(repo, 'Safety Fuse & cooldown direset oleh pengguna.');
+      }
+
+      let ct0Result = null;
+      if (body.refreshCt0 !== false) {
+        ct0Result = await healXCt0FromAuthToken(repo, { reason: 'manual self-heal' });
+      }
+
+      let graphqlOpsCount = Object.keys(getCachedXGraphqlQueryIds(repo)?.operations ?? {}).length;
+      if (body.discoverGraphql) {
+        const discovered = await discoverXGraphqlQueryIds(repo, { force: true });
+        graphqlOpsCount = Object.keys(discovered.operations).length;
+      }
+
+      const fresh = repo.getSettings();
+      let profile = null;
+      if (body.verify !== false && fresh.xAuthToken.trim() && fresh.xCt0.trim()) {
+        try {
+          profile = await resolveXAccountProfile({
+            authToken: fresh.xAuthToken,
+            ct0: fresh.xCt0,
+            twid: fresh.xTwid,
+            proxyUrl: fresh.xProxyUrl,
+            repo,
+          });
+          if (profile) {
+            recordXVerificationSuccess(repo, profile);
+          }
+        } catch (verifyErr) {
+          recordXVerificationFailure(repo, formatXErrorMessage(verifyErr));
+        }
+      }
+
+      res.json({
+        ok: true,
+        ct0Result,
+        graphqlOpsCount,
+        profile,
+        health: getXCookieHealth(repo),
+      });
+    } catch (err) {
+      res.status(400).json({ error: errorMessage(err) });
+    }
+  });
+
   router.post('/settings/x-cleaner/preview', async (req, res) => {
     try {
       const body = xCleanerFilterSchema.parse(req.body ?? {});
-      const settings = repo.getSettings();
-      const preview = await xCleaner.preview(settings, body);
+      const preview = await withXSessionHealing(
+        repo,
+        (liveSettings) => xCleaner.preview(liveSettings, body),
+        { context: 'x-cleaner:preview', bypassGuards: true }
+      );
       res.json({ preview, status: xCleaner.getStatus() });
     } catch (err) {
       res.status(400).json({ error: errorMessage(err) });
@@ -2360,8 +2585,11 @@ export function createApiRouter(deps: {
           confirmText: z.string().trim().min(1),
         })
         .parse(req.body ?? {});
-      const settings = repo.getSettings();
-      const status = await xCleaner.startCleanup(settings, body);
+      const status = await withXSessionHealing(
+        repo,
+        (liveSettings) => xCleaner.startCleanup(liveSettings, body),
+        { context: 'x-cleaner:start', bypassGuards: true }
+      );
       res.status(202).json({ status });
     } catch (err) {
       res.status(400).json({ error: errorMessage(err) });
@@ -2389,25 +2617,40 @@ export function createApiRouter(deps: {
       }
 
       const apiKey = buildRettiwtApiKey(authToken, ct0, twid);
+      const matchesSaved =
+        Boolean(apiKey) &&
+        authToken.trim() === current.xAuthToken.trim() &&
+        ct0.trim() === current.xCt0.trim();
+
       const profile = apiKey
-        ? await resolveXAccountProfile({ authToken, ct0, twid, proxyUrl })
+        ? matchesSaved
+          ? await withXSessionHealing(
+              repo,
+              (liveSettings) =>
+                resolveXAccountProfile({
+                  authToken: liveSettings.xAuthToken,
+                  ct0: liveSettings.xCt0,
+                  twid: liveSettings.xTwid,
+                  proxyUrl: proxyUrl || liveSettings.xProxyUrl,
+                  repo,
+                }),
+              { context: 'test-x', bypassGuards: true }
+            )
+          : await resolveXAccountProfile({ authToken, ct0, twid, proxyUrl })
         : null;
 
       let probeName = profile?.userName ?? '';
       if (!profile) {
         const probe = await withXRetry((attempt) =>
           createRettiwtClient(apiKey, {
-            useFetchAdapter: attempt > 0,
+            useFetchAdapter: attempt > 0 || matchesSaved,
             proxyUrl: proxyUrl || undefined,
+            ...(matchesSaved ? { fetchImpl: createXSessionFetch(repo, 'test-x') } : {}),
           }).user.details('X')
         );
         probeName = probe?.userName ?? '';
       }
 
-      const matchesSaved =
-        Boolean(apiKey) &&
-        authToken.trim() === current.xAuthToken.trim() &&
-        ct0.trim() === current.xCt0.trim();
       const health = matchesSaved
         ? recordXVerificationSuccess(repo, profile)
         : getXCookieHealth(repo);

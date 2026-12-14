@@ -227,25 +227,53 @@ export function OverviewTab({
 
   async function handleQuickSaveCookie(e: FormEvent) {
     e.preventDefault();
-    if (!parsedCookie.authToken || !parsedCookie.ct0) {
-      onNotify('Belum terdeteksi auth_token dan ct0. Tempel Export JSON Cookie-Editor atau Copy as cURL.', true);
+    const raw = rawCookiePaste.trim();
+    if (!parsedCookie.authToken && !/^[a-f0-9]{32,64}$/i.test(raw)) {
+      onNotify('Belum terdeteksi auth_token. Tempel Export JSON Cookie-Editor, Copy as cURL, atau auth_token.', true);
       return;
     }
     setSavingCookie(true);
     try {
-      await api.updateSettings({
-        xAuthToken: parsedCookie.authToken,
-        xCt0: parsedCookie.ct0,
-        ...(parsedCookie.twid ? { xTwid: parsedCookie.twid } : {}),
-      });
-      const test = await api.testXConnection({
-        xAuthToken: parsedCookie.authToken,
-        xCt0: parsedCookie.ct0,
-        xTwid: parsedCookie.twid,
+      const res = await api.syncXCookie({
+        raw,
+        source: 'manual',
+        verify: true,
       });
       setRawCookiePaste('');
       setCookieDrawerOpen(false);
-      onNotify(`Cookie X tersimpan & aktif (${test.mode}): ${test.detail}`);
+      const handle = res.profile ? `@${res.profile.userName}` : 'sesi aktif';
+      const note = res.ct0Bootstrapped ? ' (ct0 diambil otomatis)' : '';
+      onNotify(`Cookie X tersimpan & aktif (${handle})${note}.`);
+      await onRefresh();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setSavingCookie(false);
+    }
+  }
+
+  async function handleQuickClipboardCookie() {
+    if (!navigator.clipboard?.readText) {
+      onNotify('Browser tidak mendukung baca clipboard langsung. Tempel manual ke kotak di bawah.', true);
+      return;
+    }
+    setSavingCookie(true);
+    try {
+      const clipText = (await navigator.clipboard.readText()).trim();
+      if (!clipText) {
+        onNotify('Clipboard kosong. Salin cookie dari x.com dulu lalu klik lagi.', true);
+        return;
+      }
+      const res = await api.syncXCookie({
+        raw: clipText,
+        source: 'clipboard',
+        verify: true,
+      });
+      setRawCookiePaste('');
+      setCookieDrawerOpen(false);
+      const handle = res.profile ? `@${res.profile.userName}` : 'sesi aktif';
+      const note = res.ct0Bootstrapped ? ' (ct0 otomatis)' : '';
+      onNotify(`Cookie X tersinkron dari clipboard (${handle})${note}.`);
       await onRefresh();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
@@ -1137,6 +1165,7 @@ export function OverviewTab({
                         style={
                           xConfigured &&
                           overview.xAuth.health?.status !== 'expired' &&
+                          overview.xAuth.health?.status !== 'locked' &&
                           overview.xAuth.health?.status !== 'error' &&
                           overview.xAuth.health?.status !== 'rate_limited'
                             ? {
@@ -1151,6 +1180,7 @@ export function OverviewTab({
                                   borderColor: 'var(--signal-warn-border)',
                                 }
                               : overview.xAuth.health?.status === 'expired' ||
+                                  overview.xAuth.health?.status === 'locked' ||
                                   overview.xAuth.health?.status === 'error'
                                 ? {
                                     color: 'var(--signal-err)',
@@ -1170,6 +1200,7 @@ export function OverviewTab({
                             !xConfigured
                               ? 'bg-[var(--fg-secondary)]'
                               : overview.xAuth.health?.status === 'expired' ||
+                                  overview.xAuth.health?.status === 'locked' ||
                                   overview.xAuth.health?.status === 'error'
                                 ? 'bg-[var(--signal-err)]'
                                 : overview.xAuth.health?.status === 'rate_limited'
@@ -1179,13 +1210,15 @@ export function OverviewTab({
                         />
                         {!xConfigured
                           ? 'Guest Mode'
-                          : overview.xAuth.health?.status === 'expired'
-                            ? 'Expired'
-                            : overview.xAuth.health?.status === 'rate_limited'
-                              ? 'Rate-Limit'
-                              : overview.xAuth.health?.status === 'error'
-                                ? 'Error'
-                                : 'Cookie Aktif'}
+                          : overview.xAuth.health?.status === 'locked'
+                            ? 'Safety Fuse'
+                            : overview.xAuth.health?.status === 'expired'
+                              ? 'Expired'
+                              : overview.xAuth.health?.status === 'rate_limited'
+                                ? 'Rate-Limit'
+                                : overview.xAuth.health?.status === 'error'
+                                  ? 'Error'
+                                  : 'Auto-Heal Aktif'}
                       </span>
                     </div>
                     <p className="mt-0.5 font-mono text-xs text-[var(--fg-secondary)]">
@@ -1317,26 +1350,50 @@ export function OverviewTab({
         subtitle="Tempel Export JSON Cookie-Editor atau Copy as cURL dari x.com. Otomatis diekstrak, disimpan, dan dites."
       >
         <form onSubmit={handleQuickSaveCookie} className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2.5">
+            <span className="text-xs text-[var(--fg-secondary)]">
+              Sudah salin cookie atau <code className="font-mono text-[var(--fg-primary)]">auth_token</code>?
+            </span>
+            <button
+              type="button"
+              disabled={savingCookie}
+              onClick={() => void handleQuickClipboardCookie()}
+              className="btn-secondary !min-h-8 !px-3 !text-xs"
+            >
+              <ClipboardPaste className="h-3.5 w-3.5" />
+              {savingCookie ? 'Menyinkronkan...' : 'Tempel 1-Klik dari Clipboard'}
+            </button>
+          </div>
+
           <div>
             <label htmlFor="overview-x-cookie" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
-              Tempel Cookie X (JSON / cURL / Header Cookie)
+              Atau tempel manual (JSON / cURL / Header Cookie / auth_token saja)
             </label>
             <textarea
               id="overview-x-cookie"
               rows={5}
               value={rawCookiePaste}
               onChange={(e) => setRawCookiePaste(e.target.value)}
-              placeholder='[{"name":"auth_token","value":"..."},{"name":"ct0","value":"..."}]'
+              placeholder='[{"name":"auth_token","value":"..."},{"name":"ct0","value":"..."}] atau cukup auth_token'
               className="field-input font-mono text-xs"
             />
           </div>
 
           <div className="flex flex-wrap items-center gap-3 font-mono text-xs">
-            <span className={parsedCookie.authToken ? 'text-[var(--signal-live)]' : 'text-[var(--fg-secondary)]'}>
-              auth_token {parsedCookie.authToken ? 'terdeteksi' : 'menunggu'}
+            <span
+              className={
+                parsedCookie.authToken || /^[a-f0-9]{32,64}$/i.test(rawCookiePaste.trim())
+                  ? 'text-[var(--signal-live)]'
+                  : 'text-[var(--fg-secondary)]'
+              }
+            >
+              auth_token{' '}
+              {parsedCookie.authToken || /^[a-f0-9]{32,64}$/i.test(rawCookiePaste.trim())
+                ? 'terdeteksi'
+                : 'menunggu'}
             </span>
             <span className={parsedCookie.ct0 ? 'text-[var(--signal-live)]' : 'text-[var(--fg-secondary)]'}>
-              ct0 {parsedCookie.ct0 ? 'terdeteksi' : 'menunggu'}
+              ct0 {parsedCookie.ct0 ? 'terdeteksi' : 'otomatis jika kosong'}
             </span>
           </div>
 
@@ -1346,7 +1403,10 @@ export function OverviewTab({
             </button>
             <button
               type="submit"
-              disabled={savingCookie || !parsedCookie.authToken || !parsedCookie.ct0}
+              disabled={
+                savingCookie ||
+                (!parsedCookie.authToken && !/^[a-f0-9]{32,64}$/i.test(rawCookiePaste.trim()))
+              }
               className="btn-primary"
             >
               <Check className="h-3.5 w-3.5" />
