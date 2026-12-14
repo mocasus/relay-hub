@@ -65,6 +65,24 @@ export function invalidateTikTokAuthorEmbedCache(author: string): void {
   embedAuthorCache.delete(author.toLowerCase());
 }
 
+export function primeTikTokAuthorEmbedCache(
+  author: string,
+  cookies: string,
+  videos: Map<string, string>
+): void {
+  if (!author || videos.size === 0) return;
+  const key = author.toLowerCase();
+  if (embedAuthorCache.size >= EMBED_CACHE_MAX_AUTHORS && !embedAuthorCache.has(key)) {
+    const oldest = embedAuthorCache.keys().next().value;
+    if (oldest) embedAuthorCache.delete(oldest);
+  }
+  embedAuthorCache.set(key, {
+    expiresAt: Date.now() + EMBED_CACHE_TTL_MS,
+    cookies,
+    videos,
+  });
+}
+
 function getCached(key: string): ResolvedTikTokMedia | null {
   const entry = resolvedCache.get(key);
   if (!entry) return null;
@@ -312,74 +330,83 @@ async function loadAuthorEmbed(
   }
 
   const promise = (async (): Promise<EmbedAuthorCacheEntry | null> => {
-    try {
-      const res = await fetchImpl(`https://www.tiktok.com/embed/@${encodeURIComponent(author)}`, {
-        headers: {
-          'User-Agent': DEFAULT_UA,
-          Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-          'Accept-Language': 'id-ID,id;q=0.9,en;q=0.8',
-        },
-        signal: AbortSignal.timeout(12_000),
-      });
-      if (!res.ok) return null;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        const res = await fetchImpl(`https://www.tiktok.com/embed/@${encodeURIComponent(author)}`, {
+          headers: {
+            'User-Agent': DEFAULT_UA,
+            Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+            'Accept-Language': 'id-ID,id;q=0.9,en;q=0.8',
+          },
+          signal: AbortSignal.timeout(12_000),
+        });
+        if (!res.ok) {
+          if (res.status >= 500 && attempt < 2) {
+            await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
+            continue;
+          }
+          return null;
+        }
 
-      const getSetCookie = (res.headers as Headers & { getSetCookie?: () => string[] }).getSetCookie;
-      const cookies =
-        typeof getSetCookie === 'function'
-          ? getSetCookie
-              .call(res.headers)
-              .map((c) => c.split(';')[0])
-              .filter(Boolean)
-              .join('; ')
-          : '';
+        const getSetCookie = (res.headers as Headers & { getSetCookie?: () => string[] }).getSetCookie;
+        const cookies =
+          typeof getSetCookie === 'function'
+            ? getSetCookie
+                .call(res.headers)
+                .map((c) => c.split(';')[0])
+                .filter(Boolean)
+                .join('; ')
+            : '';
 
-      const html = await res.text();
-      const match = html.match(
-        /<script id="__FRONTITY_CONNECT_STATE__"[^>]*>([\s\S]*?)<\/script>/
-      );
-      if (!match) return null;
+        const html = await res.text();
+        const match = html.match(
+          /<script id="__FRONTITY_CONNECT_STATE__"[^>]*>([\s\S]*?)<\/script>/
+        );
+        if (!match) return null;
 
-      const state = JSON.parse(match[1]) as {
-        source?: {
-          data?: Record<
-            string,
-            {
-              videoList?: Array<{
-                id?: string;
-                playAddr?: string;
-              }>;
-            }
-          >;
+        const state = JSON.parse(match[1]) as {
+          source?: {
+            data?: Record<
+              string,
+              {
+                videoList?: Array<{
+                  id?: string;
+                  playAddr?: string;
+                }>;
+              }
+            >;
+          };
         };
-      };
 
-      const entry = Object.values(state.source?.data ?? {}).find((v) => Array.isArray(v?.videoList));
-      const videos = new Map<string, string>();
-      for (const item of entry?.videoList ?? []) {
-        const id = String(item?.id ?? '').trim();
-        const playAddr = item?.playAddr?.trim();
-        if (id && playAddr && /^https?:\/\//i.test(playAddr)) {
-          videos.set(id, playAddr);
+        const entry = Object.values(state.source?.data ?? {}).find((v) => Array.isArray(v?.videoList));
+        const videos = new Map<string, string>();
+        for (const item of entry?.videoList ?? []) {
+          const id = String(item?.id ?? '').trim();
+          const playAddr = item?.playAddr?.trim();
+          if (id && playAddr && /^https?:\/\//i.test(playAddr)) {
+            videos.set(id, playAddr);
+          }
         }
-      }
-      if (videos.size === 0) return null;
+        if (videos.size === 0) return null;
 
-      const record: EmbedAuthorCacheEntry = {
-        expiresAt: Date.now() + EMBED_CACHE_TTL_MS,
-        cookies,
-        videos,
-      };
-      if (!bypassCache) {
-        if (embedAuthorCache.size >= EMBED_CACHE_MAX_AUTHORS) {
-          const oldest = embedAuthorCache.keys().next().value;
-          if (oldest) embedAuthorCache.delete(oldest);
+        const record: EmbedAuthorCacheEntry = {
+          expiresAt: Date.now() + EMBED_CACHE_TTL_MS,
+          cookies,
+          videos,
+        };
+        if (!bypassCache) {
+          primeTikTokAuthorEmbedCache(author, cookies, videos);
         }
-        embedAuthorCache.set(key, record);
+        return record;
+      } catch {
+        if (attempt < 2) {
+          await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
+          continue;
+        }
+        return null;
       }
-      return record;
-    } catch {
-      return null;
     }
+    return null;
   })();
 
   if (!bypassCache) {

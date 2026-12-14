@@ -420,4 +420,75 @@ describe('TikTok automatic video resolver & delivery pipeline', () => {
     expect(repo.getItem(first.item.id)?.media[0].type).toBe('video');
     db.close();
   });
+
+  it('retries transient fetch failed on TikTok embed and primes stream cache', async () => {
+    const origFetch = globalThis.fetch;
+    let attempts = 0;
+
+    globalThis.fetch = (async () => {
+      attempts += 1;
+      if (attempts === 1) {
+        throw new TypeError('fetch failed');
+      }
+      const state = {
+        source: {
+          data: {
+            profile: {
+              userInfo: { uniqueId: 'hannachanml', nickname: 'Hanna' },
+              videoList: [
+                {
+                  id: '7718772189842918676',
+                  desc: 'MLBB video',
+                  coverUrl: 'https://p16-sign.tiktokcdn.com/c.jpg',
+                  playAddr: 'https://v3.tiktokcdn.com/cached-play.mp4',
+                  authorUniqueId: 'hannachanml',
+                  createTime: 1765600000,
+                },
+              ],
+            },
+          },
+        },
+      };
+      const headers = new Headers({ 'Content-Type': 'text/html' });
+      headers.append('set-cookie', 'tt_chain_token=primed; Path=/');
+      return new Response(
+        `<script id="__FRONTITY_CONNECT_STATE__">${JSON.stringify(state)}</script>`,
+        { status: 200, headers }
+      );
+    }) as typeof fetch;
+
+    try {
+      const source: SourceRecord = {
+        id: 'src-retry',
+        workspaceId: 'default',
+        type: 'tiktok',
+        name: 'TikTok Hanna',
+        config: { username: 'hannachanml' },
+        pollIntervalSec: 300,
+        enabled: true,
+        seeded: true,
+        lastPolledAt: null,
+        lastError: null,
+        createdAt: '',
+      };
+      const posts = await tiktokAdapter.fetchLatest(source, {
+        settings: {} as never,
+        updateSourceConfig: () => {},
+      });
+      expect(attempts).toBe(2);
+      expect(posts).toHaveLength(1);
+
+      // Stream target should now resolve straight from primed cache without calling fetch again
+      const streamTarget = await resolveTikTokStreamTarget(
+        'https://www.tiktok.com/@hannachanml/video/7718772189842918676',
+        (async () => {
+          throw new Error('should not fetch when cache is primed');
+        }) as typeof fetch
+      );
+      expect(streamTarget?.url).toBe('https://v3.tiktokcdn.com/cached-play.mp4');
+      expect(streamTarget?.headers.Cookie).toContain('tt_chain_token=primed');
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
 });

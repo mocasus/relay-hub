@@ -6,7 +6,45 @@ import type {
 } from '../../../shared/types.js';
 import type { SourceAdapter } from './types.js';
 import { parseRssFeedXml } from './rss.js';
-import { extractTikTokVideoId, isTikTokVideoUrl } from '../../engine/tiktok-media.js';
+import {
+  extractTikTokVideoId,
+  isTikTokVideoUrl,
+  primeTikTokAuthorEmbedCache,
+} from '../../engine/tiktok-media.js';
+
+function formatFetchError(err: unknown): string {
+  if (!(err instanceof Error)) return String(err);
+  const cause = (err as Error & { cause?: { code?: string; message?: string } }).cause;
+  const causeDetail = cause?.code || cause?.message;
+  return causeDetail ? `${err.message} (${causeDetail})` : err.message;
+}
+
+async function fetchWithRetry(
+  url: string,
+  init: RequestInit,
+  opts?: { attempts?: number; baseDelayMs?: number }
+): Promise<Response> {
+  const attempts = opts?.attempts ?? 3;
+  const baseDelayMs = opts?.baseDelayMs ?? 450;
+  let lastErr: unknown;
+
+  for (let i = 0; i < attempts; i += 1) {
+    try {
+      const res = await fetch(url, init);
+      if (res.status >= 500 && i < attempts - 1) {
+        await new Promise((r) => setTimeout(r, baseDelayMs * (i + 1)));
+        continue;
+      }
+      return res;
+    } catch (err) {
+      lastErr = err;
+      if (i < attempts - 1) {
+        await new Promise((r) => setTimeout(r, baseDelayMs * (i + 1)));
+      }
+    }
+  }
+  throw lastErr;
+}
 
 export function cleanTikTokUsername(raw: string): string {
   return (
@@ -65,16 +103,29 @@ function decodeTikTokSnowflakeIso(id: string): string {
 }
 
 async function fetchViaOfficialEmbed(username: string): Promise<NormalizedPost[]> {
-  const res = await fetch(`https://www.tiktok.com/embed/@${encodeURIComponent(username)}`, {
-    headers: {
-      'User-Agent':
-        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-      Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-      'Accept-Language': 'id-ID,id;q=0.9,en;q=0.8',
-    },
-    signal: AbortSignal.timeout(15_000),
-  });
+  const res = await fetchWithRetry(
+    `https://www.tiktok.com/embed/@${encodeURIComponent(username)}`,
+    {
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'id-ID,id;q=0.9,en;q=0.8',
+      },
+      signal: AbortSignal.timeout(15_000),
+    }
+  );
   if (!res.ok) throw new Error(`TikTok Embed HTTP ${res.status}`);
+
+  const getSetCookie = (res.headers as Headers & { getSetCookie?: () => string[] }).getSetCookie;
+  const cookies =
+    typeof getSetCookie === 'function'
+      ? getSetCookie
+          .call(res.headers)
+          .map((c) => c.split(';')[0])
+          .filter(Boolean)
+          .join('; ')
+      : '';
 
   const html = await res.text();
   const match = html.match(
@@ -93,6 +144,7 @@ async function fetchViaOfficialEmbed(username: string): Promise<NormalizedPost[]
             desc?: string;
             coverUrl?: string;
             originCoverUrl?: string;
+            playAddr?: string;
             authorUniqueId?: string;
             createTime?: number;
           }>;
@@ -106,6 +158,22 @@ async function fetchViaOfficialEmbed(username: string): Promise<NormalizedPost[]
 
   const handle = entry.userInfo?.uniqueId || username;
   const authorName = entry.userInfo?.nickname || `@${handle}`;
+
+  // Prime video stream cache so Preview playback & immediate publishing need zero extra embed request
+  const playMap = new Map<string, string>();
+  for (const item of entry.videoList) {
+    const id = String(item?.id ?? '').trim();
+    const playAddr = item?.playAddr?.trim();
+    if (id && playAddr && /^https?:\/\//i.test(playAddr)) {
+      playMap.set(id, playAddr);
+    }
+  }
+  if (playMap.size > 0) {
+    primeTikTokAuthorEmbedCache(handle, cookies, playMap);
+    if (handle.toLowerCase() !== username.toLowerCase()) {
+      primeTikTokAuthorEmbedCache(username, cookies, playMap);
+    }
+  }
 
   return entry.videoList
     .filter((item): item is NonNullable<typeof item> & { id: string } => Boolean(item?.id))
@@ -242,11 +310,12 @@ export const tiktokAdapter: SourceAdapter = {
       return fetchViaRssBridge(cfg.bridgeUrl.trim(), username);
     }
 
+    let embedError: string | null = null;
     try {
       const embedPosts = await fetchViaOfficialEmbed(username);
       if (embedPosts.length > 0) return embedPosts;
-    } catch {
-      // Fallback to profile HTML or bridge
+    } catch (err) {
+      embedError = formatFetchError(err);
     }
 
     try {
@@ -262,9 +331,9 @@ export const tiktokAdapter: SourceAdapter = {
         username
       );
     } catch (err) {
-      const detail = err instanceof Error ? err.message : String(err);
+      const detail = embedError ?? formatFetchError(err);
       throw new Error(
-        `TikTok tidak mengembalikan video publik untuk @${username} (${detail}). Pastikan akun bersifat publik atau isi URL Bridge RSSHub kustom.`
+        `TikTok tidak mengembalikan video publik untuk @${username} (${detail}). Pastikan koneksi stabil & akun bersifat publik, atau isi URL Bridge RSSHub kustom.`
       );
     }
   },
