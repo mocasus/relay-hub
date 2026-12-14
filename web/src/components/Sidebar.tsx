@@ -16,7 +16,6 @@ import {
   GitBranch,
   ListChecks,
   LogOut,
-  Moon,
   PanelLeftClose,
   PanelLeftOpen,
   PauseCircle,
@@ -28,12 +27,11 @@ import {
   Settings,
   ShieldCheck,
   Star,
-  Sun,
 } from 'lucide-react';
 import type { RelayMode, WorkspaceRecord } from '../../../src/shared/types';
 import type { TabKey, ThemeMode } from '../App';
-import { RelayHubLogo } from './RelayHubLogo';
 import { WorkspaceSwitcher } from './WorkspaceSwitcher';
+import { ThemeIconSwap } from './ThemeIconSwap';
 import { TrakteerMark } from './trakteer-shared';
 
 interface NavBadge {
@@ -67,12 +65,11 @@ interface SidebarProps {
 
 const NAV_GROUPS: Array<{
   id: string;
-  label: string;
+  label?: string;
   items: Array<{ key: TabKey; label: string; shortcut: string; icon: typeof Activity }>;
 }> = [
   {
     id: 'main',
-    label: 'Utama',
     items: [
       { key: 'overview', label: 'Overview', shortcut: '1', icon: Activity },
       { key: 'compose', label: 'Compose', shortcut: '2', icon: PenSquare },
@@ -101,7 +98,6 @@ const NAV_GROUPS: Array<{
 const ENGINE_MODES: Array<{
   key: RelayMode;
   label: string;
-  shortTag: string;
   shortDesc: string;
   dotColor: string;
   icon: typeof PlayCircle;
@@ -109,7 +105,6 @@ const ENGINE_MODES: Array<{
   {
     key: 'autopilot',
     label: 'Autopilot',
-    shortTag: 'Auto',
     shortDesc: 'Terbit otomatis',
     dotColor: 'var(--signal-live)',
     icon: PlayCircle,
@@ -117,7 +112,6 @@ const ENGINE_MODES: Array<{
   {
     key: 'review',
     label: 'Kurasi',
-    shortTag: 'Draft',
     shortDesc: 'Masuk Draft dulu',
     dotColor: 'var(--signal-warn)',
     icon: ShieldCheck,
@@ -125,7 +119,6 @@ const ENGINE_MODES: Array<{
   {
     key: 'paused',
     label: 'Standby',
-    shortTag: 'Jeda',
     shortDesc: 'Polling dijeda',
     dotColor: 'var(--fg-secondary)',
     icon: PauseCircle,
@@ -136,19 +129,21 @@ function RailTooltip({
   label,
   shortcut,
   enabled,
+  side = 'right',
   children,
 }: {
   label: string;
   shortcut?: string;
   enabled: boolean;
+  side?: 'right' | 'top' | 'bottom';
   children: ReactNode;
 }) {
   if (!enabled) return <>{children}</>;
   return (
     <Tooltip.Root>
-      <Tooltip.Trigger render={<span className="block w-full" />}>{children}</Tooltip.Trigger>
+      <Tooltip.Trigger render={<span className="inline-flex w-full" />}>{children}</Tooltip.Trigger>
       <Tooltip.Portal>
-        <Tooltip.Positioner side="right" sideOffset={10} className="z-50">
+        <Tooltip.Positioner side={side} sideOffset={10} className="z-50">
           <Tooltip.Popup className="base-tooltip">
             <span>{label}</span>
             {shortcut && <kbd className="kbd-cap ml-2">{shortcut}</kbd>}
@@ -188,70 +183,24 @@ export function Sidebar({
 
   return (
     <ReducedMotionConfig>
-      <Tooltip.Provider delay={180} closeDelay={70}>
+      <Tooltip.Provider delay={160} closeDelay={60}>
         <aside
           data-collapsed={collapsed ? 'true' : 'false'}
-          className={`sidebar-shell hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-40 lg:flex lg:flex-col lg:border-r lg:border-[var(--border-hairline)] lg:bg-[var(--bg-rail)] ${
-            collapsed ? 'lg:w-[68px]' : 'lg:w-[248px]'
+          className={`sidebar-shell hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-40 lg:flex lg:flex-col lg:bg-[var(--bg-rail)] ${
+            collapsed ? 'lg:w-[68px]' : 'lg:w-[244px]'
           }`}
         >
-          {/* Brand Header + Collapse Toggle */}
+          {/* Linear-style Unified Brand + Workspace Header Row (Zero Box Clutter) */}
           <div
-            className={`flex h-14 shrink-0 items-center border-b border-[var(--border-hairline)] ${
-              collapsed ? 'justify-center px-2' : 'justify-between px-4'
+            className={`flex shrink-0 items-center pt-3 pb-2 ${
+              collapsed ? 'flex-col gap-1.5 px-2' : 'justify-between gap-1 px-3'
             }`}
           >
-            {collapsed ? (
-              <RailTooltip label="Perluas Sidebar" shortcut="[" enabled>
-                <button
-                  type="button"
-                  onClick={onToggleCollapse}
-                  aria-label="Perluas sidebar"
-                  className="mx-auto flex h-9 w-9 items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)]"
-                >
-                  <RelayHubLogo size={22} withWordmark={false} mode={relayMode} />
-                </button>
-              </RailTooltip>
-            ) : (
-              <>
-                <div className="flex min-w-0 items-center gap-2">
-                  <RelayHubLogo size={22} mode={relayMode} />
-                  <span className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--fg-secondary)]">
-                    v2.2
-                  </span>
-                </div>
-
-                <Tooltip.Root>
-                  <Tooltip.Trigger
-                    aria-label="Ciutkan sidebar"
-                    onClick={onToggleCollapse}
-                    className="btn-ghost !min-h-7 !px-1.5"
-                  >
-                    <PanelLeftClose className="h-3.5 w-3.5" />
-                  </Tooltip.Trigger>
-                  <Tooltip.Portal>
-                    <Tooltip.Positioner side="right" sideOffset={8} className="z-50">
-                      <Tooltip.Popup className="base-tooltip">
-                        <span>Ciutkan sidebar</span>
-                        <kbd className="kbd-cap ml-2">[</kbd>
-                      </Tooltip.Popup>
-                    </Tooltip.Positioner>
-                  </Tooltip.Portal>
-                </Tooltip.Root>
-              </>
-            )}
-          </div>
-
-          {/* Workspace Switcher (Base UI Popover) + Command Palette Trigger */}
-          <div
-            className={`space-y-2 border-b border-[var(--border-hairline)] py-2.5 ${
-              collapsed ? 'px-2' : 'px-3'
-            }`}
-          >
-            <RailTooltip label="Ganti Workspace" enabled={collapsed}>
+            <RailTooltip label="RelayHub · Ganti Workspace" enabled={collapsed}>
               <WorkspaceSwitcher
                 workspaces={workspaces}
                 activeId={workspaceId}
+                relayMode={relayMode}
                 collapsed={collapsed}
                 onSelect={onSelectWorkspace}
                 onChanged={onWorkspaceChanged}
@@ -259,57 +208,87 @@ export function Sidebar({
               />
             </RailTooltip>
 
-            <RailTooltip
-              label="Command Palette"
-              shortcut={isMac ? '⌘K' : 'Ctrl K'}
-              enabled={collapsed}
-            >
-              <motion.button
-                type="button"
-                whileTap={prefersReducedMotion ? undefined : { scale: scale.press }}
-                transition={spring.press}
-                onClick={onOpenCommandPalette}
-                aria-label="Buka Command Palette (Ctrl+K)"
-                className={
-                  collapsed
-                    ? 'mx-auto flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--fg-secondary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-elevated)] hover:text-[var(--fg-primary)]'
-                    : 'group flex min-h-8 w-full items-center justify-between gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--fg-secondary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-elevated)] hover:text-[var(--fg-primary)]'
-                }
+            {!collapsed && (
+              <div className="flex shrink-0 items-center gap-0.5">
+                <Tooltip.Root>
+                  <Tooltip.Trigger
+                    aria-label="Cari perintah"
+                    onClick={onOpenCommandPalette}
+                    className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]"
+                  >
+                    <Search className="h-3.5 w-3.5" strokeWidth={1.8} />
+                  </Tooltip.Trigger>
+                  <Tooltip.Portal>
+                    <Tooltip.Positioner side="bottom" sideOffset={6} className="z-50">
+                      <Tooltip.Popup className="base-tooltip">
+                        <span>Command Palette</span>
+                        <kbd className="kbd-cap ml-2">{isMac ? '⌘K' : 'Ctrl K'}</kbd>
+                      </Tooltip.Popup>
+                    </Tooltip.Positioner>
+                  </Tooltip.Portal>
+                </Tooltip.Root>
+
+                <Tooltip.Root>
+                  <Tooltip.Trigger
+                    aria-label="Ciutkan sidebar"
+                    onClick={onToggleCollapse}
+                    className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]"
+                  >
+                    <PanelLeftClose className="h-3.5 w-3.5" strokeWidth={1.8} />
+                  </Tooltip.Trigger>
+                  <Tooltip.Portal>
+                    <Tooltip.Positioner side="bottom" sideOffset={6} className="z-50">
+                      <Tooltip.Popup className="base-tooltip">
+                        <span>Ciutkan sidebar</span>
+                        <kbd className="kbd-cap ml-2">[</kbd>
+                      </Tooltip.Popup>
+                    </Tooltip.Positioner>
+                  </Tooltip.Portal>
+                </Tooltip.Root>
+              </div>
+            )}
+
+            {collapsed && (
+              <RailTooltip
+                label="Command Palette"
+                shortcut={isMac ? '⌘K' : 'Ctrl K'}
+                enabled
               >
-                {collapsed ? (
+                <button
+                  type="button"
+                  onClick={onOpenCommandPalette}
+                  aria-label="Buka Command Palette"
+                  className="mx-auto flex h-8 w-9 items-center justify-center rounded-lg text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]"
+                >
                   <Search className="h-3.5 w-3.5" strokeWidth={1.8} />
-                ) : (
-                  <>
-                    <span className="flex min-w-0 items-center gap-2">
-                      <Search className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
-                      <span className="truncate">Cari perintah...</span>
-                    </span>
-                    <kbd className="kbd-cap shrink-0">{isMac ? '⌘K' : 'Ctrl K'}</kbd>
-                  </>
-                )}
-              </motion.button>
-            </RailTooltip>
+                </button>
+              </RailTooltip>
+            )}
           </div>
 
-          {/* Grouped Navigation with Animate UI Spring Active Pill */}
+          {/* Airy Borderless Navigation List */}
           <nav
             aria-label="Navigasi utama"
-            className={`no-scrollbar flex-1 overflow-y-auto py-3 ${collapsed ? 'px-2' : 'px-3'}`}
+            className={`no-scrollbar flex-1 overflow-y-auto pt-2 pb-4 ${
+              collapsed ? 'px-2.5' : 'px-3'
+            }`}
           >
-            <div className="space-y-4">
+            <div className="space-y-5">
               {NAV_GROUPS.map((group, groupIdx) => (
                 <div key={group.id}>
                   {collapsed ? (
                     groupIdx > 0 && (
                       <div
                         aria-hidden="true"
-                        className="mx-auto mb-2.5 h-px w-6 bg-[var(--border-hairline)]"
+                        className="mx-auto mb-2.5 h-px w-5 bg-[var(--border-hairline)]"
                       />
                     )
                   ) : (
-                    <p className="mb-1.5 px-2.5 font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--fg-secondary)]/80">
-                      {group.label}
-                    </p>
+                    group.label && (
+                      <p className="mb-1.5 px-2.5 text-[11px] font-medium text-[var(--fg-secondary)]/70">
+                        {group.label}
+                      </p>
+                    )
                   )}
 
                   <div className="space-y-0.5">
@@ -319,7 +298,7 @@ export function Sidebar({
                       return (
                         <RailTooltip
                           key={key}
-                          label={badge ? `${label} (${badge.text})` : label}
+                          label={badge ? `${label} · ${badge.text}` : label}
                           shortcut={shortcut}
                           enabled={collapsed}
                         >
@@ -329,12 +308,12 @@ export function Sidebar({
                             transition={spring.press}
                             onClick={() => onSelectTab(key)}
                             aria-current={active ? 'page' : undefined}
-                            className={`group relative flex h-9 w-full items-center rounded-lg text-[13px] font-medium transition-colors ${
+                            className={`group relative flex h-9 w-full items-center rounded-[10px] text-[13.5px] transition-colors ${
                               collapsed ? 'justify-center px-0' : 'justify-between px-2.5'
                             } ${
                               active
-                                ? 'text-[var(--fg-primary)]'
-                                : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
+                                ? 'font-medium text-[var(--fg-primary)]'
+                                : 'font-normal text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
                             }`}
                           >
                             {active && (
@@ -354,22 +333,24 @@ export function Sidebar({
                               }`}
                             >
                               <Icon
-                                className={`h-4 w-4 shrink-0 transition-colors ${
-                                  active ? 'text-[var(--signal-live)]' : ''
+                                className={`h-[15px] w-[15px] shrink-0 transition-colors ${
+                                  active
+                                    ? 'text-[var(--fg-primary)]'
+                                    : 'text-[var(--fg-secondary)] group-hover:text-[var(--fg-primary)]'
                                 }`}
-                                strokeWidth={1.75}
+                                strokeWidth={active ? 2 : 1.7}
                               />
                               {!collapsed && <span className="truncate">{label}</span>}
                             </span>
 
                             {!collapsed && badge && (
                               <span
-                                className={`relative z-10 rounded-md px-1.5 py-0.5 font-mono text-[10px] tabular-nums ${
+                                className={`relative z-10 rounded-full px-1.5 py-0.5 font-mono text-[10px] leading-none tabular-nums ${
                                   badge.danger
                                     ? 'bg-[var(--signal-err-bg)] text-[var(--signal-err)]'
                                     : active
-                                      ? 'bg-[var(--bg-surface)] text-[var(--fg-primary)]'
-                                      : 'text-[var(--fg-secondary)]'
+                                      ? 'bg-[var(--bg-elevated)] text-[var(--fg-primary)]'
+                                      : 'text-[var(--fg-secondary)]/85'
                                 }`}
                               >
                                 {badge.text}
@@ -394,18 +375,8 @@ export function Sidebar({
             </div>
           </nav>
 
-          {/* Engine Mode Selector — Real Base UI Accessible Menu */}
-          <div
-            className={`border-t border-[var(--border-hairline)] pt-3 pb-2 ${
-              collapsed ? 'px-2' : 'px-3'
-            }`}
-          >
-            {!collapsed && (
-              <p className="mb-1.5 px-1 font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--fg-secondary)]/80">
-                Mode Operasi
-              </p>
-            )}
-
+          {/* Calm Bottom Dock: Single Mode Selector + Minimal Utility Row */}
+          <div className={`shrink-0 space-y-2 pb-3 ${collapsed ? 'px-2.5' : 'px-3'}`}>
             <Menu.Root>
               <RailTooltip
                 label={`Mode: ${activeModeMeta.label} (${activeModeMeta.shortDesc})`}
@@ -416,8 +387,8 @@ export function Sidebar({
                   aria-label={`Mode Operasi: ${activeModeMeta.label}`}
                   className={
                     collapsed
-                      ? 'mx-auto flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-elevated)] data-[popup-open]:border-[var(--border-strong)] data-[popup-open]:bg-[var(--bg-elevated)]'
-                      : 'group flex min-h-9 w-full items-center justify-between gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-left transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-elevated)] data-[popup-open]:border-[var(--border-strong)] data-[popup-open]:bg-[var(--bg-elevated)]'
+                      ? 'mx-auto flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--bg-surface)]/80 transition-colors hover:bg-[var(--bg-hover)] data-[popup-open]:bg-[var(--bg-active)]'
+                      : 'group flex min-h-10 w-full items-center justify-between gap-2 rounded-xl bg-[var(--bg-surface)]/75 px-3 py-2 text-left transition-colors hover:bg-[var(--bg-surface)] data-[popup-open]:bg-[var(--bg-surface)]'
                   }
                 >
                   {collapsed ? (
@@ -428,22 +399,22 @@ export function Sidebar({
                     />
                   ) : (
                     <>
-                      <span className="flex min-w-0 items-center gap-2">
+                      <span className="flex min-w-0 items-center gap-2.5">
                         <span
                           aria-hidden="true"
                           className={`h-2 w-2 shrink-0 rounded-full ${relayMode === 'autopilot' ? 'live-dot' : ''}`}
                           style={{ backgroundColor: activeModeMeta.dotColor }}
                         />
-                        <span className="truncate text-xs font-medium text-[var(--fg-primary)]">
-                          {activeModeMeta.label}
+                        <span className="min-w-0">
+                          <span className="block truncate text-xs font-medium text-[var(--fg-primary)]">
+                            {activeModeMeta.label}
+                          </span>
+                          <span className="block truncate text-[10.5px] leading-tight text-[var(--fg-secondary)]">
+                            {activeModeMeta.shortDesc}
+                          </span>
                         </span>
                       </span>
-                      <span className="flex shrink-0 items-center gap-1.5">
-                        <span className="font-mono text-[10px] text-[var(--fg-secondary)]">
-                          {activeModeMeta.shortTag}
-                        </span>
-                        <ChevronsUpDown className="h-3.5 w-3.5 text-[var(--fg-secondary)] transition-colors group-hover:text-[var(--fg-primary)]" />
-                      </span>
+                      <ChevronsUpDown className="h-3.5 w-3.5 shrink-0 text-[var(--fg-secondary)] transition-colors group-hover:text-[var(--fg-primary)]" />
                     </>
                   )}
                 </Menu.Trigger>
@@ -453,13 +424,13 @@ export function Sidebar({
                 <Menu.Positioner
                   side={collapsed ? 'right' : 'top'}
                   align={collapsed ? 'end' : 'start'}
-                  sideOffset={collapsed ? 10 : 8}
+                  sideOffset={collapsed ? 12 : 8}
                   className="z-50"
                 >
                   <Menu.Popup className="base-popup w-56 p-1.5">
                     <Menu.Group>
-                      <Menu.GroupLabel className="px-2.5 pt-1 pb-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--fg-secondary)]">
-                        Pilih Mode Operasi
+                      <Menu.GroupLabel className="px-2.5 pt-1 pb-1.5 text-[11px] font-medium text-[var(--fg-secondary)]">
+                        Mode Operasi
                       </Menu.GroupLabel>
                       <Menu.RadioGroup
                         value={relayMode}
@@ -471,11 +442,7 @@ export function Sidebar({
                         className="space-y-0.5"
                       >
                         {ENGINE_MODES.map(({ key, label, shortDesc, dotColor, icon: ModeIcon }) => (
-                          <Menu.RadioItem
-                            key={key}
-                            value={key}
-                            className="base-menu-item"
-                          >
+                          <Menu.RadioItem key={key} value={key} className="base-menu-item">
                             <span className="flex min-w-0 items-center gap-2.5">
                               <ModeIcon
                                 className="h-3.5 w-3.5 shrink-0"
@@ -502,151 +469,136 @@ export function Sidebar({
                 </Menu.Positioner>
               </Menu.Portal>
             </Menu.Root>
-          </div>
 
-          {/* Support Trakteer */}
-          <div className={collapsed ? 'px-2 pb-2.5' : 'px-3 pb-2.5'}>
-            <RailTooltip label="Dukung RelayHub di Trakteer" enabled={collapsed}>
-              <button
-                type="button"
-                onClick={onOpenTrakteer}
-                aria-label="Dukung pengembangan RelayHub di Trakteer"
-                className={
-                  collapsed
-                    ? 'mx-auto flex h-8 w-9 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-elevated)]'
-                    : 'flex min-h-8 w-full items-center justify-between gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-left transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-elevated)]'
-                }
-              >
-                <span className="flex min-w-0 items-center gap-2">
-                  <TrakteerMark size="xs" />
-                  {!collapsed && (
-                    <span className="truncate text-xs font-medium text-[var(--fg-primary)]">
-                      Dukung
-                    </span>
-                  )}
-                </span>
-                {!collapsed && (
-                  <span className="shrink-0 font-mono text-[10px] text-[var(--fg-secondary)]">
-                    Trakteer
-                  </span>
-                )}
-              </button>
-            </RailTooltip>
-          </div>
-
-          {/* Footer Utilities */}
-          <div
-            className={`border-t border-[var(--border-hairline)] py-2.5 ${
-              collapsed
-                ? 'flex flex-col items-center gap-1.5 px-2'
-                : 'flex items-center justify-between gap-2 px-3.5'
-            }`}
-          >
-            {collapsed ? (
-              <>
-                <RailTooltip label="Perluas Sidebar" shortcut="[" enabled>
-                  <button
-                    type="button"
-                    onClick={onToggleCollapse}
-                    aria-label="Perluas sidebar"
-                    className="btn-ghost mx-auto !min-h-8 !w-9 !px-0"
-                  >
-                    <PanelLeftOpen className="h-3.5 w-3.5" />
-                  </button>
-                </RailTooltip>
-
-                <RailTooltip
-                  label={theme === 'dark' ? 'Ganti ke Mode Terang' : 'Ganti ke Mode Gelap'}
-                  enabled
-                >
-                  <button
-                    type="button"
-                    onClick={onToggleTheme}
-                    aria-label={theme === 'dark' ? 'Ganti ke tema terang' : 'Ganti ke tema gelap'}
-                    className="btn-ghost mx-auto !min-h-8 !w-9 !px-0"
-                  >
-                    {theme === 'dark' ? (
-                      <Sun className="h-3.5 w-3.5" />
-                    ) : (
-                      <Moon className="h-3.5 w-3.5" />
-                    )}
-                  </button>
-                </RailTooltip>
-
-                {authEnabled && (
-                  <RailTooltip label="Kunci Dashboard" enabled>
+            {/* Minimal Icon Utility Dock */}
+            <div
+              className={
+                collapsed
+                  ? 'flex flex-col items-center gap-1 pt-1'
+                  : 'flex items-center justify-between gap-1 px-0.5 pt-0.5'
+              }
+            >
+              {collapsed ? (
+                <>
+                  <RailTooltip label="Perluas sidebar" shortcut="[" enabled>
                     <button
                       type="button"
-                      onClick={onLockNow}
-                      aria-label="Kunci dashboard"
-                      className="btn-ghost mx-auto !min-h-8 !w-9 !px-0"
+                      onClick={onToggleCollapse}
+                      aria-label="Perluas sidebar"
+                      className="mx-auto flex h-8 w-9 items-center justify-center rounded-lg text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]"
                     >
-                      <LogOut className="h-3.5 w-3.5" />
+                      <PanelLeftOpen className="h-3.5 w-3.5" />
                     </button>
                   </RailTooltip>
-                )}
-              </>
-            ) : (
-              <>
-                <a
-                  href={githubStats.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex min-w-0 items-center gap-1.5 truncate font-mono text-[11px] text-[var(--fg-secondary)] transition-colors hover:text-[var(--fg-primary)]"
-                >
-                  <svg viewBox="0 0 24 24" aria-hidden="true" className="h-3.5 w-3.5 shrink-0 fill-current">
-                    <path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.02 10.02 0 0 0 22 12.017C22 6.484 17.522 2 12 2Z" />
-                  </svg>
-                  <span className="truncate">relay-hub</span>
-                  {githubStats.stars !== null && (
-                    <span className="inline-flex shrink-0 items-center gap-0.5 text-[10px] tabular-nums text-[var(--fg-secondary)]">
-                      <Star className="h-2.5 w-2.5 text-[var(--signal-warn)]" />
-                      {githubStats.stars.toLocaleString('id-ID')}
-                    </span>
-                  )}
-                </a>
-
-                <div className="flex items-center gap-0.5">
+                  <RailTooltip label="Dukung di Trakteer" enabled>
+                    <button
+                      type="button"
+                      onClick={onOpenTrakteer}
+                      aria-label="Dukung RelayHub di Trakteer"
+                      className="mx-auto flex h-8 w-9 items-center justify-center rounded-lg text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]"
+                    >
+                      <TrakteerMark size="xs" />
+                    </button>
+                  </RailTooltip>
+                  <RailTooltip
+                    label={theme === 'dark' ? 'Mode Terang' : 'Mode Gelap'}
+                    enabled
+                  >
+                    <button
+                      type="button"
+                      onClick={onToggleTheme}
+                      aria-label={theme === 'dark' ? 'Ganti ke tema terang' : 'Ganti ke tema gelap'}
+                      className="mx-auto flex h-8 w-9 items-center justify-center rounded-lg text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]"
+                    >
+                      <ThemeIconSwap theme={theme} className="h-3.5 w-3.5" />
+                    </button>
+                  </RailTooltip>
                   {authEnabled && (
-                    <Tooltip.Root>
-                      <Tooltip.Trigger
-                        aria-label="Kunci dashboard"
+                    <RailTooltip label="Kunci Dashboard" enabled>
+                      <button
+                        type="button"
                         onClick={onLockNow}
-                        className="btn-ghost !min-h-7 !px-1.5"
+                        aria-label="Kunci dashboard"
+                        className="mx-auto flex h-8 w-9 items-center justify-center rounded-lg text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]"
                       >
                         <LogOut className="h-3.5 w-3.5" />
+                      </button>
+                    </RailTooltip>
+                  )}
+                </>
+              ) : (
+                <>
+                  <a
+                    href={githubStats.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex min-w-0 items-center gap-1.5 rounded-lg px-2 py-1.5 font-mono text-[11px] text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]"
+                  >
+                    <svg viewBox="0 0 24 24" aria-hidden="true" className="h-3.5 w-3.5 shrink-0 fill-current">
+                      <path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.02 10.02 0 0 0 22 12.017C22 6.484 17.522 2 12 2Z" />
+                    </svg>
+                    <span className="truncate">v2.2</span>
+                    {githubStats.stars !== null && (
+                      <span className="inline-flex shrink-0 items-center gap-0.5 text-[10px] tabular-nums">
+                        <Star className="h-2.5 w-2.5 text-[var(--signal-warn)]" />
+                        {githubStats.stars.toLocaleString('id-ID')}
+                      </span>
+                    )}
+                  </a>
+
+                  <div className="flex items-center gap-0.5">
+                    <Tooltip.Root>
+                      <Tooltip.Trigger
+                        aria-label="Dukung RelayHub di Trakteer"
+                        onClick={onOpenTrakteer}
+                        className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]"
+                      >
+                        <TrakteerMark size="xs" />
                       </Tooltip.Trigger>
                       <Tooltip.Portal>
                         <Tooltip.Positioner side="top" sideOffset={8} className="z-50">
-                          <Tooltip.Popup className="base-tooltip">Kunci dashboard</Tooltip.Popup>
+                          <Tooltip.Popup className="base-tooltip">Dukung di Trakteer</Tooltip.Popup>
                         </Tooltip.Positioner>
                       </Tooltip.Portal>
                     </Tooltip.Root>
-                  )}
 
-                  <Tooltip.Root>
-                    <Tooltip.Trigger
-                      aria-label={theme === 'dark' ? 'Ganti ke tema terang' : 'Ganti ke tema gelap'}
-                      onClick={onToggleTheme}
-                      className="btn-ghost !min-h-7 !px-1.5"
-                    >
-                      {theme === 'dark' ? (
-                        <Sun className="h-3.5 w-3.5" />
-                      ) : (
-                        <Moon className="h-3.5 w-3.5" />
-                      )}
-                    </Tooltip.Trigger>
-                    <Tooltip.Portal>
-                      <Tooltip.Positioner side="top" sideOffset={8} className="z-50">
-                        <Tooltip.Popup className="base-tooltip">
-                          {theme === 'dark' ? 'Mode Terang' : 'Mode Gelap'}
-                        </Tooltip.Popup>
-                      </Tooltip.Positioner>
-                    </Tooltip.Portal>
-                  </Tooltip.Root>
-                </div>
-              </>
-            )}
+                    {authEnabled && (
+                      <Tooltip.Root>
+                        <Tooltip.Trigger
+                          aria-label="Kunci dashboard"
+                          onClick={onLockNow}
+                          className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]"
+                        >
+                          <LogOut className="h-3.5 w-3.5" />
+                        </Tooltip.Trigger>
+                        <Tooltip.Portal>
+                          <Tooltip.Positioner side="top" sideOffset={8} className="z-50">
+                            <Tooltip.Popup className="base-tooltip">Kunci dashboard</Tooltip.Popup>
+                          </Tooltip.Positioner>
+                        </Tooltip.Portal>
+                      </Tooltip.Root>
+                    )}
+
+                    <Tooltip.Root>
+                      <Tooltip.Trigger
+                        aria-label={theme === 'dark' ? 'Ganti ke tema terang' : 'Ganti ke tema gelap'}
+                        onClick={onToggleTheme}
+                        className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]"
+                      >
+                        <ThemeIconSwap theme={theme} className="h-3.5 w-3.5" />
+                      </Tooltip.Trigger>
+                      <Tooltip.Portal>
+                        <Tooltip.Positioner side="top" sideOffset={8} className="z-50">
+                          <Tooltip.Popup className="base-tooltip">
+                            {theme === 'dark' ? 'Mode Terang' : 'Mode Gelap'}
+                          </Tooltip.Popup>
+                        </Tooltip.Positioner>
+                      </Tooltip.Portal>
+                    </Tooltip.Root>
+                  </div>
+                </>
+              )}
+            </div>
           </div>
         </aside>
       </Tooltip.Provider>

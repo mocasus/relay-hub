@@ -1,6 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { ThemeToggler } from '@animate-ui/react/primitives/effects/theme-toggler';
 import {
   Activity,
   AlertTriangle,
@@ -13,7 +14,6 @@ import {
   GitBranch,
   ListChecks,
   LogOut,
-  Moon,
   PauseCircle,
   PenSquare,
   PlayCircle,
@@ -22,7 +22,6 @@ import {
   Send,
   Settings,
   ShieldCheck,
-  Sun,
   X,
 } from 'lucide-react';
 import type {
@@ -40,6 +39,7 @@ import { api, getActiveWorkspaceId, setActiveWorkspaceId } from './api';
 import { applyModeFavicon } from './utils/modeFavicon';
 import { RelayHubLogo } from './components/RelayHubLogo';
 import { Sidebar } from './components/Sidebar';
+import { ThemeIconSwap } from './components/ThemeIconSwap';
 import { PlatformIcon } from './components/PlatformIcon';
 import { PrivacyValue } from './components/PrivacyValue';
 import { RefreshButton } from './components/RefreshButton';
@@ -581,56 +581,70 @@ export function App() {
     );
   }
 
-  if (authStatus.enabled && !authStatus.authenticated) {
-    return (
-      <LoginGate
-        theme={theme}
-        onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-        onUnlocked={() =>
-          setAuthStatus((prev) => ({ ...prev, checked: true, enabled: true, authenticated: true }))
-        }
-      />
-    );
-  }
-
   return (
-    <div className="min-h-dvh bg-[var(--bg-canvas)] text-[var(--fg-primary)]">
-      {/* Collapsible Architectural Left Navigation Rail (Base UI Menu/Popover/Tooltip + Motion) */}
-      <Sidebar
-        tab={tab}
-        onSelectTab={setTab}
-        getCount={getCount}
-        collapsed={sidebarCollapsed}
-        onToggleCollapse={() => setSidebarCollapsed((v) => !v)}
-        relayMode={relayMode}
-        switchingMode={switchingMode}
-        onSelectMode={(mode) => void handleModeChange(mode)}
-        workspaces={workspaces}
-        workspaceId={workspaceId}
-        onSelectWorkspace={handleSelectWorkspace}
-        onWorkspaceChanged={() => void loadAll()}
-        onOpenCommandPalette={() => {
-          setCmdInstant(false);
-          setCmdOpen(true);
-        }}
-        onOpenTrakteer={() => setTrakteerOpen(true)}
-        githubStats={githubStats}
-        authEnabled={authStatus.enabled}
-        onLockNow={() => void handleLogout()}
-        theme={theme}
-        onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-        isMac={isMac}
-        onNotify={notify}
-      />
+    <ThemeToggler
+      theme={theme}
+      resolvedTheme={theme}
+      direction="ltr"
+      setTheme={(next) => setTheme(next === 'light' ? 'light' : 'dark')}
+    >
+      {({ resolved, toggleTheme }) => {
+        const activeTheme: ThemeMode = resolved === 'light' ? 'light' : 'dark';
+        const handleToggleTheme = () => {
+          toggleTheme(activeTheme === 'dark' ? 'light' : 'dark');
+        };
 
-      {/* Main Column */}
+        if (authStatus.enabled && !authStatus.authenticated) {
+          return (
+            <LoginGate
+              theme={activeTheme}
+              onToggleTheme={handleToggleTheme}
+              onUnlocked={() =>
+                setAuthStatus((prev) => ({ ...prev, checked: true, enabled: true, authenticated: true }))
+              }
+            />
+          );
+        }
+
+        return (
+          <div className="min-h-dvh bg-[var(--bg-rail)] text-[var(--fg-primary)]">
+            {/* Collapsible Architectural Left Navigation Rail (Base UI Menu/Popover/Tooltip + Motion) */}
+            <Sidebar
+              tab={tab}
+              onSelectTab={setTab}
+              getCount={getCount}
+              collapsed={sidebarCollapsed}
+              onToggleCollapse={() => setSidebarCollapsed((v) => !v)}
+              relayMode={relayMode}
+              switchingMode={switchingMode}
+              onSelectMode={(mode) => void handleModeChange(mode)}
+              workspaces={workspaces}
+              workspaceId={workspaceId}
+              onSelectWorkspace={handleSelectWorkspace}
+              onWorkspaceChanged={() => void loadAll()}
+              onOpenCommandPalette={() => {
+                setCmdInstant(false);
+                setCmdOpen(true);
+              }}
+              onOpenTrakteer={() => setTrakteerOpen(true)}
+              githubStats={githubStats}
+              authEnabled={authStatus.enabled}
+              onLockNow={() => void handleLogout()}
+              theme={activeTheme}
+              onToggleTheme={handleToggleTheme}
+              isMac={isMac}
+              onNotify={notify}
+            />
+
+      {/* Inset Workspace Surface (Linear / macOS Desktop Craft) */}
       <div
-        className={`main-stage sidebar-main flex min-h-dvh min-w-0 flex-1 flex-col ${
-          sidebarCollapsed ? 'lg:pl-[68px]' : 'lg:pl-[248px]'
+        className={`sidebar-main flex min-h-dvh min-w-0 flex-1 flex-col lg:py-2 lg:pr-2 ${
+          sidebarCollapsed ? 'lg:pl-[68px]' : 'lg:pl-[244px]'
         }`}
       >
+        <div className="main-stage flex min-h-dvh flex-1 flex-col bg-[var(--bg-canvas)] lg:min-h-[calc(100dvh-16px)] lg:rounded-2xl lg:border lg:border-[var(--border-hairline)] lg:shadow-[0_1px_3px_rgba(0,0,0,0.22)]">
         {/* Frosted Architectural Top Bar */}
-        <header className="sticky top-0 z-30 border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)]/78 backdrop-blur-md">
+        <header className="sticky top-0 z-30 border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)]/78 backdrop-blur-md lg:rounded-t-2xl">
           <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-2 px-4 sm:gap-3 sm:px-8">
             <div className="flex min-w-0 items-center gap-3">
               <span className="shrink-0 sm:hidden">
@@ -827,11 +841,11 @@ export function App() {
               )}
               <button
                 type="button"
-                onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+                onClick={handleToggleTheme}
                 className="btn-ghost !min-h-8 !px-2 lg:hidden"
-                aria-label={theme === 'dark' ? 'Ganti ke tema terang' : 'Ganti ke tema gelap'}
+                aria-label={activeTheme === 'dark' ? 'Ganti ke tema terang' : 'Ganti ke tema gelap'}
               >
-                {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+                <ThemeIconSwap theme={activeTheme} className="h-4 w-4" />
               </button>
             </div>
           </div>
@@ -970,7 +984,7 @@ export function App() {
                   key={workspaceId}
                   whatsappStatus={wa ?? null}
                   waAccounts={waAccounts}
-                  theme={theme}
+                  theme={activeTheme}
                   privacyHidden={privacyHidden}
                   autoPrivacy={autoPrivacy}
                   density={density}
@@ -986,7 +1000,7 @@ export function App() {
                     })
                   }
                   onLockNow={() => void handleLogout()}
-                  onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+                  onToggleTheme={handleToggleTheme}
                   onTogglePrivacy={() => setPrivacyHidden((v) => !v)}
                   onToggleAutoPrivacy={() => setAutoPrivacy((v) => !v)}
                   onChangeDensity={setDensity}
@@ -999,6 +1013,7 @@ export function App() {
             </Suspense>
           </div>
         </main>
+        </div>
       </div>
 
       {/* Sonner-style Floating Toast with Motion Enter/Exit & Pause-on-Hover Progress Bar */}
@@ -1059,7 +1074,7 @@ export function App() {
             instant={cmdInstant}
             activeTab={tab}
             relayMode={relayMode}
-            theme={theme}
+            theme={activeTheme}
             density={density}
             accent={accent}
             privacyHidden={privacyHidden}
@@ -1073,7 +1088,7 @@ export function App() {
             onSelectMode={(mode) => void handleModeChange(mode)}
             onSelectWorkspace={handleSelectWorkspace}
             onSyncSource={(src) => void handleSyncSourceFromCmd(src)}
-            onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+            onToggleTheme={handleToggleTheme}
             onChangeDensity={setDensity}
             onChangeAccent={setAccent}
             onTogglePrivacy={() => setPrivacyHidden((v) => !v)}
@@ -1109,5 +1124,8 @@ export function App() {
         </Suspense>
       )}
     </div>
+        );
+      }}
+    </ThemeToggler>
   );
 }

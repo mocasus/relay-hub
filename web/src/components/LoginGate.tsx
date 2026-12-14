@@ -6,14 +6,13 @@ import {
   Eye,
   EyeOff,
   Lock,
-  Moon,
   ShieldCheck,
-  Sun,
 } from 'lucide-react';
 import { api } from '../api';
 import type { ThemeMode } from '../App';
 import { RelayHubLogo } from './RelayHubLogo';
 import { SpotlightCard } from './SpotlightCard';
+import { ThemeIconSwap } from './ThemeIconSwap';
 
 interface LoginGateProps {
   theme: ThemeMode;
@@ -79,7 +78,7 @@ export function LoginGate({ theme, onToggleTheme, onUnlocked }: LoginGateProps) 
         <div className="flex items-center gap-2.5">
           <RelayHubLogo size={22} mode="autopilot" />
           <span className="hidden rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-0.5 font-mono text-[10px] text-[var(--fg-secondary)] sm:inline-block">
-            v2.1
+            v2.2
           </span>
         </div>
 
@@ -89,7 +88,7 @@ export function LoginGate({ theme, onToggleTheme, onUnlocked }: LoginGateProps) 
           className="btn-secondary !min-h-8 !px-2.5 !text-xs"
           aria-label={theme === 'dark' ? 'Ganti ke tema terang' : 'Ganti ke tema gelap'}
         >
-          {theme === 'dark' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+          <ThemeIconSwap theme={theme} className="h-3.5 w-3.5" />
           <span className="hidden sm:inline">{theme === 'dark' ? 'Terang' : 'Gelap'}</span>
         </button>
       </header>

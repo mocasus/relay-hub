@@ -58,6 +58,7 @@ import { PlatformIcon } from './PlatformIcon';
 import { PrivacyValue } from './PrivacyValue';
 import { RefreshButton } from './RefreshButton';
 import { TabSkeleton } from './TabSkeleton';
+import { ThemeIconSwap } from './ThemeIconSwap';
 import { TrakteerSupportRow } from './trakteer-shared';
 import { XDeleteTweetsModal } from './XDeleteTweetsModal';
 import { WatermarkStudio } from './WatermarkStudio';
@@ -2627,7 +2628,7 @@ export function SettingsTab({
             <div className="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between">
               <div className="flex min-w-0 items-start gap-3">
                 <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--fg-primary)]">
-                  {theme === 'dark' ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
+                  <ThemeIconSwap theme={theme} className="h-4 w-4" />
                 </div>
                 <div className="min-w-0">
                   <p className="text-sm font-medium text-[var(--fg-primary)]">Tema Antarmuka</p>

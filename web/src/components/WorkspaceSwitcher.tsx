@@ -1,12 +1,14 @@
 import { useState, type FormEvent } from 'react';
 import { Popover } from '@animate-ui/react/primitives/base-ui/popover';
-import { Check, ChevronsUpDown, Layers, Plus, Trash2 } from 'lucide-react';
-import type { WorkspaceRecord } from '../../../src/shared/types';
+import { Check, ChevronDown, Plus, Trash2 } from 'lucide-react';
+import type { RelayMode, WorkspaceRecord } from '../../../src/shared/types';
 import { api } from '../api';
+import { RelayHubLogo } from './RelayHubLogo';
 
 interface WorkspaceSwitcherProps {
   workspaces: WorkspaceRecord[];
   activeId: string;
+  relayMode?: RelayMode;
   collapsed?: boolean;
   onSelect: (id: string) => void;
   onChanged: () => void;
@@ -16,6 +18,7 @@ interface WorkspaceSwitcherProps {
 export function WorkspaceSwitcher({
   workspaces,
   activeId,
+  relayMode = 'autopilot',
   collapsed = false,
   onSelect,
   onChanged,
@@ -28,13 +31,6 @@ export function WorkspaceSwitcher({
 
   const activeWs = workspaces.find((w) => w.id === activeId) ?? workspaces[0];
   const activeName = activeWs?.name || 'Default Workspace';
-  const activeInitial = activeName.trim().slice(0, 1).toUpperCase() || 'W';
-  const activeDotColor =
-    activeWs?.relayMode === 'autopilot'
-      ? 'var(--signal-live)'
-      : activeWs?.relayMode === 'review'
-        ? 'var(--signal-warn)'
-        : 'var(--fg-secondary)';
 
   async function handleCreate(e: FormEvent) {
     e.preventDefault();
@@ -76,32 +72,26 @@ export function WorkspaceSwitcher({
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger
-        aria-label={`Workspace aktif: ${activeName}`}
+        aria-label={`RelayHub · Workspace ${activeName}`}
         className={
           collapsed
-            ? 'group relative mx-auto flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--fg-primary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-elevated)] data-[popup-open]:border-[var(--border-strong)] data-[popup-open]:bg-[var(--bg-elevated)]'
-            : 'group flex min-h-9 w-full items-center justify-between gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-left text-xs font-medium text-[var(--fg-primary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-elevated)] data-[popup-open]:border-[var(--border-strong)] data-[popup-open]:bg-[var(--bg-elevated)]'
+            ? 'mx-auto flex h-9 w-9 items-center justify-center rounded-xl transition-colors hover:bg-[var(--bg-hover)] data-[popup-open]:bg-[var(--bg-active)]'
+            : 'group flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-xl px-2 py-1 text-left transition-colors hover:bg-[var(--bg-hover)] data-[popup-open]:bg-[var(--bg-active)]'
         }
       >
-        {collapsed ? (
-          <>
-            <span className="font-mono text-xs">{activeInitial}</span>
-            <span
-              aria-hidden="true"
-              className="absolute right-1 bottom-1 h-1.5 w-1.5 rounded-full"
-              style={{ backgroundColor: activeDotColor }}
-            />
-          </>
-        ) : (
-          <>
-            <span className="flex min-w-0 items-center gap-2">
-              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md border border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--signal-live)]">
-                <Layers className="h-3 w-3" />
+        <RelayHubLogo size={20} withWordmark={false} mode={relayMode} />
+        {!collapsed && (
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1">
+              <span className="truncate text-[13.5px] font-semibold tracking-[-0.02em] text-[var(--fg-primary)]">
+                RelayHub
               </span>
-              <span className="truncate">{activeName}</span>
+              <ChevronDown className="h-3 w-3 shrink-0 text-[var(--fg-secondary)] transition-transform duration-150 group-data-[popup-open]:rotate-180 group-hover:text-[var(--fg-primary)]" />
+            </div>
+            <span className="block truncate text-[11px] leading-tight text-[var(--fg-secondary)]">
+              {activeName}
             </span>
-            <ChevronsUpDown className="h-3.5 w-3.5 shrink-0 text-[var(--fg-secondary)] transition-colors group-hover:text-[var(--fg-primary)]" />
-          </>
+          </div>
         )}
       </Popover.Trigger>
 
@@ -109,15 +99,15 @@ export function WorkspaceSwitcher({
         <Popover.Positioner
           side={collapsed ? 'right' : 'bottom'}
           align="start"
-          sideOffset={collapsed ? 10 : 6}
+          sideOffset={collapsed ? 12 : 6}
           className="z-50"
         >
           <Popover.Popup className="base-popup w-64 space-y-2 p-2">
             <div className="flex items-center justify-between px-2 pt-1">
-              <span className="font-mono text-[10px] font-medium uppercase tracking-[0.07em] text-[var(--fg-secondary)]">
-                Workspaces
+              <span className="text-[11px] font-medium text-[var(--fg-secondary)]">
+                Workspace
               </span>
-              <span className="rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-[var(--fg-secondary)]">
+              <span className="rounded-md bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-[var(--fg-secondary)]">
                 {workspaces.length}
               </span>
             </div>
@@ -134,7 +124,7 @@ export function WorkspaceSwitcher({
                 return (
                   <div
                     key={ws.id}
-                    className={`flex items-center justify-between gap-1 rounded-md transition-colors ${
+                    className={`flex items-center justify-between gap-1 rounded-lg transition-colors ${
                       selected ? 'bg-[var(--bg-active)]' : 'hover:bg-[var(--bg-hover)]'
                     }`}
                   >
@@ -144,10 +134,10 @@ export function WorkspaceSwitcher({
                         onSelect(ws.id);
                         setOpen(false);
                       }}
-                      className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left text-xs text-[var(--fg-primary)]"
+                      className="flex min-w-0 flex-1 items-center gap-2.5 px-2.5 py-2 text-left text-xs text-[var(--fg-primary)]"
                     >
                       <span
-                        className="h-1.5 w-1.5 shrink-0 rounded-full"
+                        className="h-2 w-2 shrink-0 rounded-full"
                         style={{ backgroundColor: dotColor }}
                       />
                       <span className="truncate font-medium">{ws.name}</span>
@@ -162,7 +152,7 @@ export function WorkspaceSwitcher({
                         disabled={busyId === ws.id}
                         onClick={() => void handleDelete(ws)}
                         aria-label={`Hapus workspace ${ws.name}`}
-                        className="mr-1 rounded p-1 text-[var(--fg-secondary)] transition-colors hover:bg-[var(--signal-err-bg)] hover:text-[var(--signal-err)]"
+                        className="mr-1 rounded-md p-1 text-[var(--fg-secondary)] transition-colors hover:bg-[var(--signal-err-bg)] hover:text-[var(--signal-err)]"
                       >
                         <Trash2 className="h-3 w-3" />
                       </button>
@@ -181,7 +171,7 @@ export function WorkspaceSwitcher({
                 maxLength={60}
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
-                placeholder="Workspace baru..."
+                placeholder="Buat workspace baru..."
                 aria-label="Nama workspace baru"
                 className="field-input !min-h-8 flex-1 !px-2.5 !py-1 text-xs"
               />
