@@ -9,6 +9,7 @@ import { RelayRepository } from './db/repositories.js';
 import { SourcePoller } from './engine/poller.js';
 import { DeliveryWorker } from './engine/worker.js';
 import { BroadcastScheduler } from './engine/broadcast-scheduler.js';
+import { XTweetCleaner } from './engine/x-cleaner.js';
 import { attachSystemAlertListeners } from './engine/alerts.js';
 import { createApiRouter } from './api/routes.js';
 import { localBaileys } from './adapters/destinations/whatsapp-baileys.js';
@@ -20,6 +21,7 @@ export function createApp(opts?: {
   dashboardPassword?: string;
   serveGui?: boolean;
   internalToken?: string;
+  xCleaner?: XTweetCleaner;
 }) {
   const dataDir = opts?.dataDir ?? envConfig.dataDir;
   const dbPath = opts?.dbPath ?? path.join(dataDir, 'relayhub.db');
@@ -52,6 +54,7 @@ export function createApp(opts?: {
       repo,
       poller,
       scheduler,
+      xCleaner: opts?.xCleaner,
       dataDir,
       autoSeedOnCreate: opts?.startLoops !== false,
       dashboardPassword,

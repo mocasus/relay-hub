@@ -54,6 +54,7 @@ import {
   recordXVerificationSuccess,
   resolveXAccountProfile,
 } from '../engine/x-health.js';
+import { XTweetCleaner } from '../engine/x-cleaner.js';
 import { hubEvents, type HubEvent } from '../engine/events.js';
 import { renderTemplate } from '../engine/template.js';
 import { resolveEffectiveHashtagFilters } from '../../shared/types.js';
@@ -285,6 +286,7 @@ export function createApiRouter(deps: {
   repo: RelayRepository;
   poller: SourcePoller;
   scheduler?: BroadcastScheduler;
+  xCleaner?: XTweetCleaner;
   dataDir: string;
   autoSeedOnCreate?: boolean;
   dashboardPassword?: string;
@@ -301,6 +303,7 @@ export function createApiRouter(deps: {
     serveGui = true,
     internalToken = '',
   } = deps;
+  const xCleaner = deps.xCleaner ?? new XTweetCleaner();
   const router = express.Router();
 
   function getActiveAuthConfig(): {
@@ -2319,6 +2322,55 @@ export function createApiRouter(deps: {
     } catch (err) {
       res.status(400).json({ error: errorMessage(err) });
     }
+  });
+
+  // Dangerous Action: Bulk Delete All X Tweets Except Pinned
+  router.get('/settings/x-cleaner/status', (_req, res) => {
+    res.json({ status: xCleaner.getStatus() });
+  });
+
+  router.post('/settings/x-cleaner/preview', async (req, res) => {
+    try {
+      const body = z
+        .object({
+          includeReplies: z.boolean().optional(),
+          includeRetweets: z.boolean().optional(),
+        })
+        .parse(req.body ?? {});
+      const settings = repo.getSettings();
+      const preview = await xCleaner.preview(settings, {
+        includeReplies: body.includeReplies ?? true,
+        includeRetweets: body.includeRetweets ?? true,
+      });
+      res.json({ preview, status: xCleaner.getStatus() });
+    } catch (err) {
+      res.status(400).json({ error: errorMessage(err) });
+    }
+  });
+
+  router.post('/settings/x-cleaner/start', async (req, res) => {
+    try {
+      const body = z
+        .object({
+          confirmText: z.string().trim().min(1),
+          includeReplies: z.boolean().optional(),
+          includeRetweets: z.boolean().optional(),
+        })
+        .parse(req.body ?? {});
+      const settings = repo.getSettings();
+      const status = await xCleaner.startCleanup(settings, {
+        confirmText: body.confirmText,
+        includeReplies: body.includeReplies ?? true,
+        includeRetweets: body.includeRetweets ?? true,
+      });
+      res.status(202).json({ status });
+    } catch (err) {
+      res.status(400).json({ error: errorMessage(err) });
+    }
+  });
+
+  router.post('/settings/x-cleaner/cancel', (_req, res) => {
+    res.json({ status: xCleaner.cancel() });
   });
 
   router.post('/settings/test-x', async (req, res) => {

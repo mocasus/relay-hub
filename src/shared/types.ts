@@ -512,3 +512,61 @@ export interface AnalyticsResponse {
     count: number;
   }>;
 }
+
+export interface XTweetCleanupSample {
+  id: string;
+  text: string;
+  createdAt?: string;
+  isRetweet: boolean;
+  isReply: boolean;
+  url: string;
+}
+
+export interface XTweetCleanupPinnedItem {
+  id: string;
+  text: string;
+  createdAt?: string;
+  url: string;
+}
+
+export interface XTweetCleanupPreview {
+  user: {
+    id: string;
+    userName: string;
+    fullName: string;
+    statusesCount: number;
+    profileImage?: string;
+  };
+  pinnedTweetIds: string[];
+  pinnedTweets: XTweetCleanupPinnedItem[];
+  scannedCount: number;
+  deletableCount: number;
+  includeReplies: boolean;
+  includeRetweets: boolean;
+  sampleTargets: XTweetCleanupSample[];
+}
+
+export interface XTweetCleanupLogEntry {
+  time: string;
+  level: 'info' | 'warn' | 'error';
+  message: string;
+}
+
+export interface XTweetCleanupStatus {
+  jobId: string | null;
+  state: 'idle' | 'running' | 'completed' | 'cancelled' | 'failed';
+  userName: string | null;
+  pinnedTweetIds: string[];
+  includeReplies: boolean;
+  includeRetweets: boolean;
+  scanned: number;
+  deleted: number;
+  unretweeted: number;
+  skippedPinned: number;
+  failed: number;
+  rateLimited: boolean;
+  startedAt: string | null;
+  finishedAt: string | null;
+  lastError: string | null;
+  recentLogs: XTweetCleanupLogEntry[];
+}

@@ -29,6 +29,8 @@ import type {
   WorkspaceRecord,
   XAccountProfile,
   XCookieHealth,
+  XTweetCleanupPreview,
+  XTweetCleanupStatus,
 } from '../../src/shared/types';
 import type {
   CatalogRecommendation,
@@ -651,6 +653,29 @@ export const api = {
     }>('/api/settings/test-x', {
       method: 'POST',
       body: JSON.stringify(payload ?? {}),
+    }),
+  getXCleanerStatus: () =>
+    apiRequest<{ status: XTweetCleanupStatus }>('/api/settings/x-cleaner/status'),
+  previewXCleanup: (payload?: { includeReplies?: boolean; includeRetweets?: boolean }) =>
+    apiRequest<{ preview: XTweetCleanupPreview; status: XTweetCleanupStatus }>(
+      '/api/settings/x-cleaner/preview',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload ?? {}),
+      }
+    ),
+  startXCleanup: (payload: {
+    confirmText: string;
+    includeReplies?: boolean;
+    includeRetweets?: boolean;
+  }) =>
+    apiRequest<{ status: XTweetCleanupStatus }>('/api/settings/x-cleaner/start', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  cancelXCleanup: () =>
+    apiRequest<{ status: XTweetCleanupStatus }>('/api/settings/x-cleaner/cancel', {
+      method: 'POST',
     }),
   testWahaConnection: (payload?: { wahaBaseUrl?: string; wahaApiKey?: string; wahaSession?: string }) =>
     apiRequest<{ ok: boolean; status: WhatsAppSessionStatus }>('/api/settings/test-waha', {

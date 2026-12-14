@@ -23,6 +23,7 @@ import {
   QrCode,
   Save,
   Shield,
+  ShieldAlert,
   Sun,
   Terminal,
   Trash2,
@@ -43,6 +44,7 @@ import { PrivacyValue } from './PrivacyValue';
 import { RefreshButton } from './RefreshButton';
 import { TabSkeleton } from './TabSkeleton';
 import { TrakteerSupportRow } from './trakteer-shared';
+import { XDeleteTweetsModal } from './XDeleteTweetsModal';
 import { WatermarkStudio } from './WatermarkStudio';
 
 interface SettingsTabProps {
@@ -424,6 +426,7 @@ export function SettingsTab({
   const [loadingDiag, setLoadingDiag] = useState(false);
   const [xHealth, setXHealth] = useState<XCookieHealth | null>(null);
   const [xAvatarFailed, setXAvatarFailed] = useState(false);
+  const [xCleanerModalOpen, setXCleanerModalOpen] = useState(false);
   const [rawCookiePaste, setRawCookiePaste] = useState('');
   const [saving, setSaving] = useState(false);
   const [savingX, setSavingX] = useState(false);
@@ -1262,6 +1265,44 @@ export function SettingsTab({
             </div>
           </div>
         </details>
+
+        {hasSavedXCookie && (
+          <div className="rounded-xl border border-red-500/45 bg-red-950/25 p-4">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex min-w-0 items-start gap-2.5">
+                <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-semibold text-red-200">
+                      Zona Bahaya · Bersihkan Postingan Akun X
+                    </span>
+                    <span className="rounded bg-red-600/80 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase tracking-wider text-white">
+                      PERMANEN
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-red-200/75">
+                    Hapus massal seluruh tweet, reply, dan repost pada akun Cookie X aktif — tweet
+                    yang di-pin otomatis dilewati dan dilindungi.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setXCleanerModalOpen(true)}
+                className="inline-flex min-h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-red-500/60 bg-red-600/20 px-3 text-xs font-semibold text-red-200 transition-colors hover:bg-red-600 hover:text-white"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Hapus Semua Tweet (Kecuali Pin)
+              </button>
+            </div>
+          </div>
+        )}
+
+        <XDeleteTweetsModal
+          open={xCleanerModalOpen}
+          onClose={() => setXCleanerModalOpen(false)}
+          onNotify={onNotify}
+        />
       </section>
 
       {/* Section 2: WhatsApp, Anti-Spam, Retry & Alert Webhook */}

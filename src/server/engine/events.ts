@@ -1,7 +1,12 @@
 import { EventEmitter } from 'node:events';
 
 export interface HubEvent {
-  type: 'source.polled' | 'delivery.updated' | 'whatsapp.updated' | 'settings.updated';
+  type:
+    | 'source.polled'
+    | 'delivery.updated'
+    | 'whatsapp.updated'
+    | 'settings.updated'
+    | 'x-cleaner.updated';
   payload: Record<string, unknown>;
   at: string;
 }
