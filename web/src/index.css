@@ -878,7 +878,113 @@ html.light .vault-canvas {
   z-index: 1;
 }
 
-/* Gliding Sidebar Active Pill */
+/* Gliding Sidebar Active Pill & Collapsible Rail (Base UI + Motion) */
+.sidebar-shell {
+  transition: width 280ms var(--ease-in-out);
+}
+
+.sidebar-main {
+  transition: padding-left 280ms var(--ease-in-out);
+}
+
+.sidebar-active-pill {
+  position: absolute;
+  inset: 0;
+  border-radius: 0.5rem;
+  background-color: var(--bg-active);
+  border: 1px solid var(--border-hairline);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.055);
+  pointer-events: none;
+}
+
+.sidebar-active-pill::before {
+  content: '';
+  position: absolute;
+  left: -1px;
+  top: 7px;
+  bottom: 7px;
+  width: 2.5px;
+  border-radius: 0 9999px 9999px 0;
+  background-color: var(--signal-live);
+}
+
+html.light .sidebar-active-pill {
+  background-color: var(--bg-surface);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 1px 2px rgba(9, 9, 11, 0.06);
+}
+
+/* Base UI Accessible Popover, Menu & Tooltip Surfaces */
+.base-popup {
+  border-radius: 0.75rem;
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-surface);
+  color: var(--fg-primary);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 16px 36px -8px rgba(0, 0, 0, 0.55),
+    0 4px 12px -2px rgba(0, 0, 0, 0.32);
+  outline: none;
+}
+
+html.light .base-popup {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 14px 32px -8px rgba(9, 9, 11, 0.16),
+    0 4px 10px -2px rgba(9, 9, 11, 0.08);
+}
+
+.base-menu-item {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  border-radius: 0.5rem;
+  padding: 0.5rem 0.65rem;
+  text-align: left;
+  font-size: 0.75rem;
+  color: var(--fg-secondary);
+  cursor: pointer;
+  outline: none;
+  user-select: none;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.base-menu-item[data-highlighted] {
+  background-color: var(--bg-hover);
+  color: var(--fg-primary);
+}
+
+.base-menu-item[data-checked] {
+  background-color: var(--bg-active);
+  color: var(--fg-primary);
+}
+
+.base-tooltip {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 0.5rem;
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-elevated);
+  color: var(--fg-primary);
+  padding: 0.32rem 0.6rem;
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+  box-shadow:
+    0 10px 24px -6px rgba(0, 0, 0, 0.48),
+    0 2px 6px rgba(0, 0, 0, 0.28);
+}
+
+html.light .base-tooltip {
+  background-color: #18181B;
+  border-color: rgba(255, 255, 255, 0.14);
+  color: #FAFAFA;
+}
+
 .nav-rail-indicator {
   position: absolute;
   left: 0;

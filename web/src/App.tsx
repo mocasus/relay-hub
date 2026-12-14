@@ -8,7 +8,6 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
-  ChevronsUpDown,
   Eye,
   EyeOff,
   GitBranch,
@@ -23,7 +22,6 @@ import {
   Send,
   Settings,
   ShieldCheck,
-  Star,
   Sun,
   X,
 } from 'lucide-react';
@@ -41,7 +39,7 @@ import type {
 import { api, getActiveWorkspaceId, setActiveWorkspaceId } from './api';
 import { applyModeFavicon } from './utils/modeFavicon';
 import { RelayHubLogo } from './components/RelayHubLogo';
-import { WorkspaceSwitcher } from './components/WorkspaceSwitcher';
+import { Sidebar } from './components/Sidebar';
 import { PlatformIcon } from './components/PlatformIcon';
 import { PrivacyValue } from './components/PrivacyValue';
 import { RefreshButton } from './components/RefreshButton';
@@ -177,7 +175,10 @@ export function App() {
   const [switchingMode, setSwitchingMode] = useState(false);
   const [optimisticMode, setOptimisticMode] = useState<RelayMode | null>(null);
   const [modeMenuOpen, setModeMenuOpen] = useState(false);
-  const [sidebarModeOpen, setSidebarModeOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return window.localStorage.getItem('relayhub-sidebar-collapsed') === '1';
+  });
   const [qrTarget, setQrTarget] = useState<{ open: boolean; accountId: string; label: string }>({
     open: false,
     accountId: 'primary',
@@ -198,7 +199,6 @@ export function App() {
     source: 'env' | 'settings' | 'none';
   }>({ checked: false, enabled: false, authenticated: true, source: 'none' });
   const modeMenuRef = useRef<HTMLDivElement | null>(null);
-  const sidebarModeRef = useRef<HTMLDivElement | null>(null);
   const sseInFlightRef = useRef(false);
   const sseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const sseQueuedRef = useRef(false);
@@ -287,20 +287,20 @@ export function App() {
   }, [authStatus.checked, authStatus.authenticated]);
 
   useEffect(() => {
-    if (!modeMenuOpen && !sidebarModeOpen) return;
+    window.localStorage.setItem('relayhub-sidebar-collapsed', sidebarCollapsed ? '1' : '0');
+  }, [sidebarCollapsed]);
+
+  useEffect(() => {
+    if (!modeMenuOpen) return;
     function onClickOutside(e: MouseEvent) {
       const target = e.target as Node;
-      if (modeMenuOpen && modeMenuRef.current && !modeMenuRef.current.contains(target)) {
+      if (modeMenuRef.current && !modeMenuRef.current.contains(target)) {
         setModeMenuOpen(false);
-      }
-      if (sidebarModeOpen && sidebarModeRef.current && !sidebarModeRef.current.contains(target)) {
-        setSidebarModeOpen(false);
       }
     }
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === 'Escape') {
         setModeMenuOpen(false);
-        setSidebarModeOpen(false);
       }
     }
     document.addEventListener('mousedown', onClickOutside);
@@ -309,7 +309,7 @@ export function App() {
       document.removeEventListener('mousedown', onClickOutside);
       document.removeEventListener('keydown', onKeyDown);
     };
-  }, [modeMenuOpen, sidebarModeOpen]);
+  }, [modeMenuOpen]);
 
   const notify = useCallback((text: string, isError = false) => {
     setNotice({ id: Date.now(), text, isError });
@@ -502,6 +502,11 @@ export function App() {
         setTab(NAV_ITEMS[idx].key);
         return;
       }
+      if (e.key === '[') {
+        e.preventDefault();
+        setSidebarCollapsed((v) => !v);
+        return;
+      }
       if (e.key.toLowerCase() === 'p') {
         e.preventDefault();
         setPrivacyHidden((v) => !v);
@@ -535,7 +540,6 @@ export function App() {
   const handleModeChange = useCallback(
     async (mode: RelayMode) => {
       setModeMenuOpen(false);
-      setSidebarModeOpen(false);
       if (mode === relayMode || switchingMode) return;
       setOptimisticMode(mode);
       setSwitchingMode(true);
@@ -591,234 +595,40 @@ export function App() {
 
   return (
     <div className="min-h-dvh bg-[var(--bg-canvas)] text-[var(--fg-primary)]">
-      {/* Fixed Left Navigation Rail with Integrated Engine Mode */}
-      <aside className="hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-40 lg:flex lg:w-60 lg:flex-col lg:border-r lg:border-[var(--border-hairline)] lg:bg-[var(--bg-rail)]">
-        <div className="flex h-14 items-center justify-between border-b border-[var(--border-hairline)] px-4">
-          <RelayHubLogo size={22} mode={relayMode} />
-          <span className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--fg-secondary)]">
-            v2.2
-          </span>
-        </div>
-
-        {/* Multi-Workspace Switcher + Linear-Style Sidebar Command Trigger */}
-        <div className="space-y-2 border-b border-[var(--border-hairline)] px-3 py-2.5">
-          <WorkspaceSwitcher
-            workspaces={workspaces}
-            activeId={workspaceId}
-            onSelect={handleSelectWorkspace}
-            onChanged={() => void loadAll()}
-            onNotify={notify}
-          />
-          <button
-            type="button"
-            onClick={() => {
-              setCmdInstant(false);
-              setCmdOpen(true);
-            }}
-            className="group flex min-h-8 w-full items-center justify-between gap-2 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--fg-secondary)] transition-[border-color,background-color,color,transform] duration-150 hover:border-[var(--border-strong)] hover:bg-[var(--bg-elevated)] hover:text-[var(--fg-primary)] active:scale-[0.985]"
-            aria-label="Buka Command Palette (Ctrl+K)"
-            title="Cari perintah, sumber, atau workspace (Ctrl+K)"
-          >
-            <span className="flex min-w-0 items-center gap-2">
-              <Search className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
-              <span className="truncate">Cari perintah...</span>
-            </span>
-            <kbd className="kbd-cap shrink-0">{isMac ? '⌘K' : 'Ctrl K'}</kbd>
-          </button>
-        </div>
-
-        <nav aria-label="Navigasi utama" className="flex-1 px-3 py-3">
-          <div className="relative flex flex-col gap-0.5">
-            <span
-              aria-hidden="true"
-              className="nav-rail-indicator"
-              style={{ transform: `translateY(${activeNavIdx * 38}px)` }}
-            />
-            {NAV_ITEMS.map(({ key, label, icon: Icon }, navIdx) => {
-              const active = tab === key;
-              const badge = getCount(key);
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => setTab(key)}
-                  aria-current={active ? 'page' : undefined}
-                  title={`${label} (tombol ${navIdx + 1})`}
-                  className={`group relative z-10 flex h-9 w-full items-center justify-between rounded-md px-2.5 text-[13px] font-medium transition-colors ${
-                    active
-                      ? 'text-[var(--fg-primary)]'
-                      : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
-                  }`}
-                >
-                  <span className="flex items-center gap-2.5">
-                    <Icon
-                      className="h-4 w-4 transition-transform duration-150 group-hover:translate-x-0.5"
-                      strokeWidth={1.7}
-                    />
-                    <span>{label}</span>
-                  </span>
-                  {badge && (
-                    <span
-                      className={`font-mono text-[11px] tabular-nums ${
-                        badge.danger ? 'text-[var(--signal-err)]' : 'text-[var(--fg-secondary)]'
-                      }`}
-                    >
-                      {badge.text}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        </nav>
-
-        {/* Engine Mode Selector */}
-        <div ref={sidebarModeRef} className="relative border-t border-[var(--border-hairline)] px-3 pt-3 pb-2">
-          <p className="mb-1.5 px-1 font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--fg-secondary)]">
-            Mode Operasi
-          </p>
-          <button
-            type="button"
-            disabled={switchingMode}
-            aria-expanded={sidebarModeOpen}
-            aria-haspopup="menu"
-            onClick={() => setSidebarModeOpen((v) => !v)}
-            className={`group flex min-h-9 w-full items-center justify-between gap-2 rounded-lg border px-2.5 text-left transition-colors ${
-              sidebarModeOpen
-                ? 'border-[var(--border-strong)] bg-[var(--bg-hover)]'
-                : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]'
-            }`}
-            title={`Mode Operasi: ${activeModeMeta.label} (${activeModeMeta.shortDesc})`}
-          >
-            <span className="flex min-w-0 items-center gap-2">
-              <span
-                aria-hidden="true"
-                className={`h-2 w-2 shrink-0 rounded-full ${relayMode === 'autopilot' ? 'live-dot' : ''}`}
-                style={{ backgroundColor: activeModeMeta.dotColor }}
-              />
-              <span className="truncate text-xs font-medium text-[var(--fg-primary)]">
-                {activeModeMeta.label}
-              </span>
-            </span>
-            <span className="flex shrink-0 items-center gap-1.5">
-              <span className="font-mono text-[10px] text-[var(--fg-secondary)]">
-                {activeModeMeta.shortTag}
-              </span>
-              <ChevronsUpDown className="h-3.5 w-3.5 text-[var(--fg-secondary)] transition-colors group-hover:text-[var(--fg-primary)]" />
-            </span>
-          </button>
-
-          {sidebarModeOpen && (
-            <div
-              role="menu"
-              className="dropdown-menu dropdown-menu-up absolute right-3 bottom-full left-3 z-50 mb-1.5"
-            >
-              <p className="px-2.5 pt-1 pb-1.5 font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--fg-secondary)]">
-                Pilih Mode
-              </p>
-              <div className="space-y-0.5">
-                {ENGINE_MODES.map(({ key, label, shortDesc, dotColor, icon: ModeIcon }) => {
-                  const active = relayMode === key;
-                  return (
-                    <button
-                      key={key}
-                      type="button"
-                      role="menuitemradio"
-                      aria-checked={active}
-                      data-active={active}
-                      onClick={() => void handleModeChange(key)}
-                      className="dropdown-item"
-                    >
-                      <span className="flex min-w-0 items-center gap-2.5">
-                        <ModeIcon
-                          className="h-3.5 w-3.5 shrink-0"
-                          style={{ color: dotColor }}
-                          strokeWidth={1.9}
-                        />
-                        <span className="min-w-0">
-                          <span className="block truncate text-xs font-medium text-[var(--fg-primary)]">
-                            {label}
-                          </span>
-                          <span className="block truncate text-[11px] text-[var(--fg-secondary)]">
-                            {shortDesc}
-                          </span>
-                        </span>
-                      </span>
-                      {active && (
-                        <Check
-                          className="h-3.5 w-3.5 shrink-0"
-                          style={{ color: dotColor }}
-                        />
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-        </div>
-
-        <div className="px-3 pb-2.5">
-          <button
-            type="button"
-            onClick={() => setTrakteerOpen(true)}
-            className="flex min-h-8 w-full items-center justify-between gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-left transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]"
-            title="Dukung pengembangan RelayHub di Trakteer.id"
-          >
-            <span className="flex min-w-0 items-center gap-2">
-              <TrakteerMark size="xs" />
-              <span className="truncate text-xs font-medium text-[var(--fg-primary)]">Dukung</span>
-            </span>
-            <span className="shrink-0 font-mono text-[10px] text-[var(--fg-secondary)]">Trakteer</span>
-          </button>
-        </div>
-
-        <div className="flex items-center justify-between gap-2 border-t border-[var(--border-hairline)] px-4 py-3">
-          <a
-            href={githubStats.url}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex min-w-0 items-center gap-1.5 truncate font-mono text-[11px] text-[var(--fg-secondary)] transition-colors hover:text-[var(--fg-primary)]"
-            title="Buka repositori mocasus/relay-hub di GitHub"
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true" className="h-3.5 w-3.5 shrink-0 fill-current">
-              <path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.02 10.02 0 0 0 22 12.017C22 6.484 17.522 2 12 2Z" />
-            </svg>
-            <span className="truncate">relay-hub</span>
-            {githubStats.stars !== null && (
-              <span className="inline-flex shrink-0 items-center gap-0.5 text-[10px] tabular-nums text-[var(--fg-secondary)]">
-                <Star className="h-2.5 w-2.5 text-[var(--signal-warn)]" />
-                {githubStats.stars.toLocaleString('id-ID')}
-              </span>
-            )}
-          </a>
-          <div className="flex items-center gap-1">
-            {authStatus.enabled && (
-              <button
-                type="button"
-                onClick={() => void handleLogout()}
-                className="btn-ghost !min-h-7 !px-1.5"
-                aria-label="Kunci dashboard"
-                title="Kunci dashboard"
-              >
-                <LogOut className="h-3.5 w-3.5" />
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-              className="btn-ghost !min-h-7 !px-1.5"
-              aria-label={theme === 'dark' ? 'Ganti ke tema terang' : 'Ganti ke tema gelap'}
-              title={theme === 'dark' ? 'Mode Terang' : 'Mode Gelap'}
-            >
-              {theme === 'dark' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-            </button>
-          </div>
-        </div>
-      </aside>
+      {/* Collapsible Architectural Left Navigation Rail (Base UI Menu/Popover/Tooltip + Motion) */}
+      <Sidebar
+        tab={tab}
+        onSelectTab={setTab}
+        getCount={getCount}
+        collapsed={sidebarCollapsed}
+        onToggleCollapse={() => setSidebarCollapsed((v) => !v)}
+        relayMode={relayMode}
+        switchingMode={switchingMode}
+        onSelectMode={(mode) => void handleModeChange(mode)}
+        workspaces={workspaces}
+        workspaceId={workspaceId}
+        onSelectWorkspace={handleSelectWorkspace}
+        onWorkspaceChanged={() => void loadAll()}
+        onOpenCommandPalette={() => {
+          setCmdInstant(false);
+          setCmdOpen(true);
+        }}
+        onOpenTrakteer={() => setTrakteerOpen(true)}
+        githubStats={githubStats}
+        authEnabled={authStatus.enabled}
+        onLockNow={() => void handleLogout()}
+        theme={theme}
+        onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+        isMac={isMac}
+        onNotify={notify}
+      />
 
       {/* Main Column */}
-      <div className="main-stage flex min-h-dvh min-w-0 flex-1 flex-col lg:pl-60">
+      <div
+        className={`main-stage sidebar-main flex min-h-dvh min-w-0 flex-1 flex-col ${
+          sidebarCollapsed ? 'lg:pl-[68px]' : 'lg:pl-[248px]'
+        }`}
+      >
         {/* Frosted Architectural Top Bar */}
         <header className="sticky top-0 z-30 border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)]/78 backdrop-blur-md">
           <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-2 px-4 sm:gap-3 sm:px-8">
