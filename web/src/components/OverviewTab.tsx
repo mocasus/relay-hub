@@ -1,5 +1,12 @@
 import { useMemo, useState, type FormEvent } from 'react';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
+import {
+  ReducedMotionConfig,
+  blur,
+  scale,
+  useMotionTokens,
+  useShouldReduceMotion,
+} from '@animate-ui/react/utils/motion';
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -8,14 +15,20 @@ import {
   ChevronDown,
   ClipboardPaste,
   Clock,
+  Cpu,
   Eye,
   EyeOff,
+  GitBranch,
+  ListChecks,
   LogOut,
   PauseCircle,
   PlayCircle,
   Plus,
   QrCode,
+  Radio,
   RefreshCw,
+  Send,
+  Server,
   ShieldCheck,
   SlidersHorizontal,
 } from 'lucide-react';
@@ -138,7 +151,8 @@ export function OverviewTab({
   onNavigate,
   onNotify,
 }: OverviewTabProps) {
-  const prefersReducedMotion = useReducedMotion();
+  const prefersReducedMotion = useShouldReduceMotion();
+  const { spring, transition } = useMotionTokens();
   const [busyAction, setBusyAction] = useState(false);
   const [setupExpanded, setSetupExpanded] = useState<boolean | null>(null);
   const [cookieDrawerOpen, setCookieDrawerOpen] = useState(false);
@@ -373,14 +387,52 @@ export function OverviewTab({
         : 'transparent';
 
   return (
-    <div className="space-y-9">
+    <ReducedMotionConfig>
+    <div className="space-y-8">
       {/* Header */}
-      <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+      <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
         <div className="min-w-0">
-          <h1 className="text-2xl font-semibold tracking-[-0.03em] text-[var(--fg-primary)]">
-            Overview
-          </h1>
-          <p className="mt-1 text-sm text-[var(--fg-secondary)]">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-2xl font-semibold tracking-[-0.03em] text-[var(--fg-primary)]">
+              Overview
+            </h1>
+            <span
+              style={
+                relayMode === 'autopilot'
+                  ? {
+                      color: 'var(--signal-live)',
+                      backgroundColor: 'var(--signal-live-bg)',
+                      borderColor: 'var(--signal-live-border)',
+                    }
+                  : relayMode === 'review'
+                    ? {
+                        color: 'var(--signal-warn)',
+                        backgroundColor: 'var(--signal-warn-bg)',
+                        borderColor: 'var(--signal-warn-border)',
+                      }
+                    : undefined
+              }
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-medium ${
+                relayMode === 'paused'
+                  ? 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--fg-secondary)]'
+                  : ''
+              }`}
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${relayMode === 'autopilot' ? 'live-dot' : ''}`}
+                style={{
+                  backgroundColor:
+                    relayMode === 'autopilot'
+                      ? 'var(--signal-live)'
+                      : relayMode === 'review'
+                        ? 'var(--signal-warn)'
+                        : 'var(--fg-secondary)',
+                }}
+              />
+              {activeModeInfo.label}
+            </span>
+          </div>
+          <p className="mt-1.5 max-w-[64ch] text-sm text-[var(--fg-secondary)]">
             {activeModeInfo.desc}
           </p>
         </div>
@@ -393,14 +445,16 @@ export function OverviewTab({
             doneLabel="Tersinkron"
             className="btn-secondary whitespace-nowrap"
           />
-          <button
+          <motion.button
             type="button"
+            whileTap={prefersReducedMotion ? undefined : { scale: scale.press }}
+            transition={spring.press}
             onClick={() => void openQuickPipelineDrawer()}
             className="btn-primary whitespace-nowrap"
           >
             <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
             Setup 1-Klik
-          </button>
+          </motion.button>
         </div>
       </div>
 
@@ -410,36 +464,47 @@ export function OverviewTab({
         aria-label="Metrik pengiriman"
         className="grid grid-cols-2 divide-[var(--border-hairline)] overflow-hidden sm:grid-cols-4 sm:divide-x"
       >
-        <button
+        <motion.button
           type="button"
+          whileTap={prefersReducedMotion ? undefined : { scale: scale.choice }}
+          transition={spring.press}
           onClick={() => onNavigate('queue')}
           className="kpi-cell group relative px-5 py-5 text-left transition-colors hover:bg-[var(--bg-hover)]"
         >
           <span className="flex items-center justify-between text-xs text-[var(--fg-secondary)]">
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-1.5 w-1.5 rounded-full bg-[var(--signal-live)]" />
-              Terkirim 24 jam
+            <span className="inline-flex items-center gap-2">
+              <span className="flex h-6 w-6 items-center justify-center rounded-md border border-[var(--signal-live-border)] bg-[var(--signal-live-bg)] text-[var(--signal-live)]">
+                <Send className="h-3 w-3" />
+              </span>
+              <span className="font-medium">Terkirim 24j</span>
             </span>
             <ArrowUpRight className="h-3.5 w-3.5 opacity-0 transition-[transform,opacity] duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:opacity-100" />
           </span>
-          <span className="mt-2.5 block font-mono text-[2rem] leading-none font-semibold tracking-[-0.03em] tabular-nums text-[var(--fg-primary)]">
+          <span className="mt-3 block font-mono text-[2.1rem] leading-none font-semibold tracking-[-0.03em] tabular-nums text-[var(--fg-primary)]">
             <AnimatedNumber value={overview.counts.delivered24h} />
           </span>
           <span className="mt-2 block text-[11px] text-[var(--fg-secondary)]">
             pengiriman berhasil
           </span>
-        </button>
+        </motion.button>
 
-        <button
+        <motion.button
           type="button"
+          whileTap={prefersReducedMotion ? undefined : { scale: scale.choice }}
+          transition={spring.press}
           onClick={() => onNavigate('sources')}
           className="kpi-cell group relative border-l border-[var(--border-hairline)] px-5 py-5 text-left transition-colors hover:bg-[var(--bg-hover)] sm:border-l-0"
         >
           <span className="flex items-center justify-between text-xs text-[var(--fg-secondary)]">
-            <span>Sources aktif</span>
+            <span className="inline-flex items-center gap-2">
+              <span className="flex h-6 w-6 items-center justify-center rounded-md border border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--fg-primary)]">
+                <Radio className="h-3 w-3" />
+              </span>
+              <span className="font-medium">Sources aktif</span>
+            </span>
             <ArrowUpRight className="h-3.5 w-3.5 opacity-0 transition-[transform,opacity] duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:opacity-100" />
           </span>
-          <span className="mt-2.5 block font-mono text-[2rem] leading-none font-semibold tracking-[-0.03em] tabular-nums text-[var(--fg-primary)]">
+          <span className="mt-3 block font-mono text-[2.1rem] leading-none font-semibold tracking-[-0.03em] tabular-nums text-[var(--fg-primary)]">
             <AnimatedNumber value={overview.counts.activeSources} />
             <span className="text-base font-normal text-[var(--fg-secondary)]">
               /{overview.counts.sources}
@@ -448,35 +513,55 @@ export function OverviewTab({
           <span className="mt-2 block text-[11px] text-[var(--fg-secondary)]">
             akun dipantau otomatis
           </span>
-        </button>
+        </motion.button>
 
-        <button
+        <motion.button
           type="button"
+          whileTap={prefersReducedMotion ? undefined : { scale: scale.choice }}
+          transition={spring.press}
           onClick={() => onNavigate('routes')}
           className="kpi-cell group relative border-t border-[var(--border-hairline)] px-5 py-5 text-left transition-colors hover:bg-[var(--bg-hover)] sm:border-t-0"
         >
           <span className="flex items-center justify-between text-xs text-[var(--fg-secondary)]">
-            <span>Routes aktif</span>
+            <span className="inline-flex items-center gap-2">
+              <span className="flex h-6 w-6 items-center justify-center rounded-md border border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--fg-primary)]">
+                <GitBranch className="h-3 w-3" />
+              </span>
+              <span className="font-medium">Routes aktif</span>
+            </span>
             <ArrowUpRight className="h-3.5 w-3.5 opacity-0 transition-[transform,opacity] duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:opacity-100" />
           </span>
-          <span className="mt-2.5 block font-mono text-[2rem] leading-none font-semibold tracking-[-0.03em] tabular-nums text-[var(--fg-primary)]">
+          <span className="mt-3 block font-mono text-[2.1rem] leading-none font-semibold tracking-[-0.03em] tabular-nums text-[var(--fg-primary)]">
             <AnimatedNumber value={overview.counts.routes} />
           </span>
           <span className="mt-2 block text-[11px] text-[var(--fg-secondary)]">
             jalur distribusi tersambung
           </span>
-        </button>
+        </motion.button>
 
-        <button
+        <motion.button
           type="button"
+          whileTap={prefersReducedMotion ? undefined : { scale: scale.choice }}
+          transition={spring.press}
           onClick={() => onNavigate('queue')}
           className="kpi-cell group relative border-t border-l border-[var(--border-hairline)] px-5 py-5 text-left transition-colors hover:bg-[var(--bg-hover)] sm:border-t-0 sm:border-l-0"
         >
           <span className="flex items-center justify-between text-xs text-[var(--fg-secondary)]">
-            <span>Antrean / Gagal</span>
+            <span className="inline-flex items-center gap-2">
+              <span
+                className={`flex h-6 w-6 items-center justify-center rounded-md border ${
+                  overview.counts.failed > 0
+                    ? 'border-[var(--signal-err-border)] bg-[var(--signal-err-bg)] text-[var(--signal-err)]'
+                    : 'border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--fg-primary)]'
+                }`}
+              >
+                <ListChecks className="h-3 w-3" />
+              </span>
+              <span className="font-medium">Antrean / Gagal</span>
+            </span>
             <ArrowUpRight className="h-3.5 w-3.5 opacity-0 transition-[transform,opacity] duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:opacity-100" />
           </span>
-          <span className="mt-2.5 block font-mono text-[2rem] leading-none font-semibold tracking-[-0.03em] tabular-nums text-[var(--fg-primary)]">
+          <span className="mt-3 block font-mono text-[2.1rem] leading-none font-semibold tracking-[-0.03em] tabular-nums text-[var(--fg-primary)]">
             <AnimatedNumber value={overview.counts.pending + overview.counts.drafts} />
             <span className="mx-1.5 text-base font-normal text-[var(--fg-secondary)]">/</span>
             <span
@@ -492,7 +577,7 @@ export function OverviewTab({
           <span className="mt-2 block text-[11px] text-[var(--fg-secondary)]">
             {overview.counts.failed > 0 ? 'perlu dicek di antrean' : 'antrean berjalan bersih'}
           </span>
-        </button>
+        </motion.button>
       </SpotlightCard>
 
       {/* One-Click Settings / Persiapan Cepat */}
@@ -530,13 +615,14 @@ export function OverviewTab({
 
             <div className="flex shrink-0 items-center gap-2">
               <div className="hidden w-24 overflow-hidden rounded-full bg-[var(--bg-elevated)] sm:block">
-                <div
+                <motion.div
+                  initial={false}
+                  animate={{ scaleX: completedSteps / 3 }}
+                  transition={prefersReducedMotion ? transition.instant : spring.progress}
                   style={{
-                    transform: `scaleX(${completedSteps / 3})`,
                     backgroundColor: allReady ? 'var(--signal-live)' : 'var(--fg-primary)',
-                    transitionTimingFunction: 'var(--ease-out)',
                   }}
-                  className="h-1.5 origin-left transition-transform duration-[220ms]"
+                  className="h-1.5 origin-left"
                 />
               </div>
               <button
@@ -546,10 +632,13 @@ export function OverviewTab({
                 className="btn-ghost !min-h-8 !px-2.5 !text-xs"
               >
                 <span>{showSetupBody ? 'Ringkas' : 'Buka Checklist'}</span>
-                <ChevronDown
-                  style={{ transitionTimingFunction: 'var(--ease-out)' }}
-                  className={`h-3.5 w-3.5 transition-transform duration-[220ms] ${showSetupBody ? 'rotate-180' : ''}`}
-                />
+                <motion.span
+                  animate={{ rotate: showSetupBody ? 180 : 0 }}
+                  transition={prefersReducedMotion ? transition.instant : spring.selection}
+                  className="inline-flex"
+                >
+                  <ChevronDown className="h-3.5 w-3.5" />
+                </motion.span>
               </button>
             </div>
           </div>
@@ -558,10 +647,22 @@ export function OverviewTab({
             {showSetupBody && (
               <motion.div
                 key="setup-checklist-body"
-                initial={prefersReducedMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
-                animate={prefersReducedMotion ? { opacity: 1 } : { height: 'auto', opacity: 1 }}
-                exit={prefersReducedMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
-                transition={{ duration: 0.22, ease: [0.23, 1, 0.32, 1] }}
+                initial={
+                  prefersReducedMotion
+                    ? { opacity: 0 }
+                    : { height: 0, opacity: 0, filter: blur.disclosure }
+                }
+                animate={
+                  prefersReducedMotion
+                    ? { opacity: 1 }
+                    : { height: 'auto', opacity: 1, filter: 'blur(0px)' }
+                }
+                exit={
+                  prefersReducedMotion
+                    ? { opacity: 0 }
+                    : { height: 0, opacity: 0, filter: blur.disclosure }
+                }
+                transition={prefersReducedMotion ? transition.fade : transition.disclosure}
                 className="overflow-hidden"
               >
                 <div className="grid divide-y divide-[var(--border-hairline)] border-t border-[var(--border-hairline)] md:grid-cols-3 md:divide-x md:divide-y-0">
@@ -848,10 +949,12 @@ export function OverviewTab({
         </SpotlightCard>
       </section>
 
-      {/* Connections 2-row List with Telegram-Style Privacy Blur */}
+      {/* Connections — Spacious 2-Card Architecture with Dedicated Driver Switcher */}
       <section>
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-medium text-[var(--fg-primary)]">Koneksi</h2>
+          <div>
+            <h2 className="text-sm font-medium text-[var(--fg-primary)]">Koneksi &amp; Driver Aktif</h2>
+          </div>
           <button
             type="button"
             onClick={onTogglePrivacy}
@@ -863,47 +966,126 @@ export function OverviewTab({
           </button>
         </div>
 
-        <div className="surface-panel hairline-divider overflow-hidden">
-          <div className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <span
-                  className={`h-2 w-2 rounded-full ${
-                    isConnected
-                      ? 'live-dot bg-[var(--signal-live)]'
-                      : wa.status === 'ERROR'
-                        ? 'bg-[var(--signal-err)]'
-                        : 'bg-[var(--fg-secondary)]'
-                  }`}
-                />
-                <PlatformIcon platform="whatsapp-channel" size={15} branded />
-                <span className="text-sm font-medium text-[var(--fg-primary)]">WhatsApp</span>
-                <span className="font-mono text-xs text-[var(--fg-secondary)]">
-                  {isConnected && wa.phone ? (
-                    <PrivacyValue
-                      value={`+${wa.phone}`}
-                      hidden={privacyHidden}
-                      label="nomor WhatsApp"
-                    />
+        <div className="grid gap-4 lg:grid-cols-2">
+          {/* WhatsApp Connection & Driver Card */}
+          <div className="surface-panel flex flex-col justify-between gap-4 p-4">
+            <div className="space-y-3">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex min-w-0 items-start gap-3">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)]">
+                    <PlatformIcon platform="whatsapp-channel" size={18} branded />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-semibold text-[var(--fg-primary)]">WhatsApp</span>
+                      <span
+                        style={
+                          isConnected
+                            ? {
+                                color: 'var(--signal-live)',
+                                backgroundColor: 'var(--signal-live-bg)',
+                                borderColor: 'var(--signal-live-border)',
+                              }
+                            : wa.status === 'ERROR'
+                              ? {
+                                  color: 'var(--signal-err)',
+                                  backgroundColor: 'var(--signal-err-bg)',
+                                  borderColor: 'var(--signal-err-border)',
+                                }
+                              : undefined
+                        }
+                        className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono text-[10px] font-medium ${
+                          !isConnected && wa.status !== 'ERROR'
+                            ? 'border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--fg-secondary)]'
+                            : ''
+                        }`}
+                      >
+                        <span
+                          className={`h-1.5 w-1.5 rounded-full ${
+                            isConnected
+                              ? 'live-dot bg-[var(--signal-live)]'
+                              : wa.status === 'ERROR'
+                                ? 'bg-[var(--signal-err)]'
+                                : 'bg-[var(--fg-secondary)]'
+                          }`}
+                        />
+                        {isConnected ? 'Terhubung' : wa.status}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 font-mono text-xs text-[var(--fg-secondary)]">
+                      {isConnected && wa.phone ? (
+                        <PrivacyValue
+                          value={`+${wa.phone}`}
+                          hidden={privacyHidden}
+                          label="nomor WhatsApp"
+                        />
+                      ) : (
+                        wa.detail || 'Siap mengirim ke Saluran & Grup WA.'
+                      )}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {!isConnected ? (
+                    <motion.button
+                      type="button"
+                      whileTap={prefersReducedMotion ? undefined : { scale: scale.press }}
+                      transition={spring.press}
+                      onClick={onOpenQr}
+                      className="btn-primary !min-h-8 !px-3 !text-xs"
+                    >
+                      <QrCode className="h-3.5 w-3.5" />
+                      Scan QR
+                    </motion.button>
                   ) : (
-                    wa.status
+                    <>
+                      <button
+                        type="button"
+                        disabled={busyAction}
+                        onClick={() => void handleDisconnect(true)}
+                        className="btn-secondary !min-h-8 !px-2.5 !text-xs"
+                      >
+                        Tautkan Ulang
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyAction}
+                        onClick={() => void handleDisconnect(false)}
+                        className="btn-danger !min-h-8 !px-2"
+                        aria-label="Putuskan WhatsApp"
+                        title="Putuskan sesi WhatsApp"
+                      >
+                        <LogOut className="h-3.5 w-3.5" />
+                      </button>
+                    </>
                   )}
-                </span>
+                </div>
               </div>
-              <p className="mt-1 text-xs text-[var(--fg-secondary)]">
-                {isConnected ? (
+
+              {isConnected && wa.detail && (
+                <p className="text-xs leading-relaxed text-[var(--fg-secondary)]">
                   <PrivacyValue
-                    value={wa.detail || 'Siap mengirim ke Saluran WA.'}
+                    value={wa.detail}
                     hidden={privacyHidden}
                     label="detail sesi WhatsApp"
                   />
-                ) : (
-                  wa.detail || 'Siap mengirim ke Saluran WA.'
-                )}
-              </p>
+                </p>
+              )}
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            {/* Dedicated Driver Selector Strip */}
+            <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-[var(--border-hairline)] pt-3">
+              <div className="min-w-0">
+                <span className="block text-[11px] font-medium text-[var(--fg-primary)]">
+                  Driver Mesin WA
+                </span>
+                <span className="block text-[11px] text-[var(--fg-secondary)]">
+                  {wa.driver === 'baileys'
+                    ? 'Baileys Lokal · WebSocket langsung'
+                    : 'WAHA HTTP · Gateway REST API'}
+                </span>
+              </div>
               <div className="segmented-track" role="group" aria-label="Pilih driver WhatsApp">
                 {(['baileys', 'waha'] as const).map((drv) => {
                   const active = wa.driver === drv;
@@ -913,104 +1095,148 @@ export function OverviewTab({
                       type="button"
                       disabled={busyAction}
                       onClick={() => void handleSwitchDriver(drv)}
-                      className={`segmented-item relative !min-h-7 !px-2.5 !text-xs ${
+                      className={`segmented-item relative !min-h-7 !px-3 !text-xs ${
                         active ? 'text-[var(--fg-primary)]' : ''
                       }`}
                     >
                       {active && (
                         <motion.span
                           layoutId="overview-wa-driver"
-                          transition={
-                            prefersReducedMotion
-                              ? { duration: 0 }
-                              : { duration: 0.2, ease: [0.23, 1, 0.32, 1] }
-                          }
+                          transition={prefersReducedMotion ? transition.instant : spring.selection}
                           aria-hidden="true"
                           className="segmented-thumb-motion"
                         />
                       )}
-                      <span className="relative z-10">{drv === 'baileys' ? 'Baileys' : 'WAHA'}</span>
+                      <span className="relative z-10 inline-flex items-center gap-1.5">
+                        {drv === 'baileys' ? (
+                          <Cpu className="h-3 w-3" />
+                        ) : (
+                          <Server className="h-3 w-3" />
+                        )}
+                        {drv === 'baileys' ? 'Baileys' : 'WAHA'}
+                      </span>
                     </button>
                   );
                 })}
               </div>
-
-              {!isConnected ? (
-                <button type="button" onClick={onOpenQr} className="btn-primary !min-h-8 !px-3 !text-xs">
-                  <QrCode className="h-3.5 w-3.5" />
-                  Scan QR
-                </button>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    disabled={busyAction}
-                    onClick={() => void handleDisconnect(true)}
-                    className="btn-secondary !min-h-8 !px-3 !text-xs"
-                  >
-                    Tautkan Ulang
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busyAction}
-                    onClick={() => void handleDisconnect(false)}
-                    className="btn-danger !min-h-8 !px-2.5"
-                    aria-label="Putuskan WhatsApp"
-                  >
-                    <LogOut className="h-3.5 w-3.5" />
-                  </button>
-                </>
-              )}
             </div>
           </div>
 
-          <div className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <span
-                  className={`h-2 w-2 rounded-full ${
-                    !xConfigured
-                      ? 'bg-[var(--fg-secondary)]'
-                      : overview.xAuth.health?.status === 'expired' ||
-                          overview.xAuth.health?.status === 'error'
-                        ? 'bg-[var(--signal-err)]'
-                        : overview.xAuth.health?.status === 'rate_limited'
-                          ? 'bg-[var(--signal-warn)]'
-                          : 'bg-[var(--signal-live)]'
-                  }`}
-                />
-                <PlatformIcon platform="x" size={14} />
-                <span className="text-sm font-medium text-[var(--fg-primary)]">X (Twitter)</span>
-                <span className="font-mono text-xs text-[var(--fg-secondary)]">
-                  {xConfigured ? (
-                    <PrivacyValue
-                      value={
-                        overview.xAuth.profile
-                          ? `@${overview.xAuth.profile.userName} (${overview.xAuth.profile.fullName})`
-                          : 'Cookie aktif (SQLite lokal)'
-                      }
-                      hidden={privacyHidden}
-                      label="akun cookie X"
-                    />
-                  ) : (
-                    'Guest Mode'
-                  )}
-                </span>
+          {/* X (Twitter) Session Card */}
+          <div className="surface-panel flex flex-col justify-between gap-4 p-4">
+            <div className="space-y-3">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex min-w-0 items-start gap-3">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--fg-primary)]">
+                    <PlatformIcon platform="x" size={16} />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-semibold text-[var(--fg-primary)]">X (Twitter)</span>
+                      <span
+                        style={
+                          xConfigured &&
+                          overview.xAuth.health?.status !== 'expired' &&
+                          overview.xAuth.health?.status !== 'error' &&
+                          overview.xAuth.health?.status !== 'rate_limited'
+                            ? {
+                                color: 'var(--signal-live)',
+                                backgroundColor: 'var(--signal-live-bg)',
+                                borderColor: 'var(--signal-live-border)',
+                              }
+                            : overview.xAuth.health?.status === 'rate_limited'
+                              ? {
+                                  color: 'var(--signal-warn)',
+                                  backgroundColor: 'var(--signal-warn-bg)',
+                                  borderColor: 'var(--signal-warn-border)',
+                                }
+                              : overview.xAuth.health?.status === 'expired' ||
+                                  overview.xAuth.health?.status === 'error'
+                                ? {
+                                    color: 'var(--signal-err)',
+                                    backgroundColor: 'var(--signal-err-bg)',
+                                    borderColor: 'var(--signal-err-border)',
+                                  }
+                                : undefined
+                        }
+                        className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono text-[10px] font-medium ${
+                          !xConfigured
+                            ? 'border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--fg-secondary)]'
+                            : ''
+                        }`}
+                      >
+                        <span
+                          className={`h-1.5 w-1.5 rounded-full ${
+                            !xConfigured
+                              ? 'bg-[var(--fg-secondary)]'
+                              : overview.xAuth.health?.status === 'expired' ||
+                                  overview.xAuth.health?.status === 'error'
+                                ? 'bg-[var(--signal-err)]'
+                                : overview.xAuth.health?.status === 'rate_limited'
+                                  ? 'bg-[var(--signal-warn)]'
+                                  : 'bg-[var(--signal-live)]'
+                          }`}
+                        />
+                        {!xConfigured
+                          ? 'Guest Mode'
+                          : overview.xAuth.health?.status === 'expired'
+                            ? 'Expired'
+                            : overview.xAuth.health?.status === 'rate_limited'
+                              ? 'Rate-Limit'
+                              : overview.xAuth.health?.status === 'error'
+                                ? 'Error'
+                                : 'Cookie Aktif'}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 font-mono text-xs text-[var(--fg-secondary)]">
+                      {xConfigured ? (
+                        <PrivacyValue
+                          value={
+                            overview.xAuth.profile
+                              ? `@${overview.xAuth.profile.userName} (${overview.xAuth.profile.fullName})`
+                              : 'Sesi tersimpan lokal di SQLite'
+                          }
+                          hidden={privacyHidden}
+                          label="akun cookie X"
+                        />
+                      ) : (
+                        'Tanpa sesi login'
+                      )}
+                    </p>
+                  </div>
+                </div>
+
+                <motion.button
+                  type="button"
+                  whileTap={prefersReducedMotion ? undefined : { scale: scale.press }}
+                  transition={spring.press}
+                  onClick={() => setCookieDrawerOpen(true)}
+                  className={`shrink-0 !min-h-8 !px-3 !text-xs ${xConfigured ? 'btn-secondary' : 'btn-primary'}`}
+                >
+                  {xConfigured ? 'Kelola Cookie' : 'Pasang Cookie'}
+                </motion.button>
               </div>
-              <p className="mt-1 text-xs text-[var(--fg-secondary)]">
+
+              <p className="text-xs leading-relaxed text-[var(--fg-secondary)]">
                 {xConfigured
-                  ? 'Timeline, foto, dan video MP4 diambil memakai sesi cookie.'
-                  : 'X membatasi timeline pada Guest Mode. Tempel cookie 1 langkah langsung dari sini.'}
+                  ? 'Timeline, foto HD, dan video MP4 diambil stabil menggunakan sesi cookie akun X aktif.'
+                  : 'X membatasi timeline pada Guest Mode. Tempel Export JSON Cookie-Editor atau cURL 1 langkah dari sini.'}
               </p>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setCookieDrawerOpen(true)}
-              className={`shrink-0 !min-h-8 !px-3 !text-xs ${xConfigured ? 'btn-secondary' : 'btn-primary'}`}
-            >
-              {xConfigured ? 'Kelola Cookie' : 'Pasang Cookie X'}
-            </button>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-hairline)] pt-3 text-[11px]">
+              <span className="text-[var(--fg-secondary)]">
+                Pengaturan proxy &amp; pemilah tweet tersedia di Settings.
+              </span>
+              <button
+                type="button"
+                onClick={() => onNavigate('settings')}
+                className="inline-flex items-center gap-1 font-medium text-[var(--fg-primary)] hover:underline"
+              >
+                Buka Settings X
+                <ArrowUpRight className="h-3 w-3 text-[var(--fg-secondary)]" />
+              </button>
+            </div>
           </div>
         </div>
       </section>
@@ -1216,11 +1442,7 @@ export function OverviewTab({
                     {active && (
                       <motion.span
                         layoutId="quick-tpl-pill"
-                        transition={
-                          prefersReducedMotion
-                            ? { duration: 0 }
-                            : { duration: 0.2, ease: [0.23, 1, 0.32, 1] }
-                        }
+                        transition={prefersReducedMotion ? transition.instant : spring.selection}
                         aria-hidden="true"
                         className="segmented-thumb-motion"
                       />
@@ -1254,5 +1476,6 @@ export function OverviewTab({
         </form>
       </Drawer>
     </div>
+    </ReducedMotionConfig>
   );
 }

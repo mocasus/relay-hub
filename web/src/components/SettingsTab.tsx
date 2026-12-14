@@ -1,5 +1,13 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
+import {
+  ReducedMotionConfig,
+  blur,
+  scale,
+  shift,
+  useMotionTokens,
+  useShouldReduceMotion,
+} from '@animate-ui/react/utils/motion';
 import {
   Activity,
   BellRing,
@@ -7,6 +15,7 @@ import {
   ChevronDown,
   ClipboardPaste,
   Copy,
+  Cpu,
   Database,
   Download,
   Eye,
@@ -23,8 +32,11 @@ import {
   Plus,
   QrCode,
   Save,
+  Server,
   Shield,
   ShieldAlert,
+  ShieldCheck,
+  SlidersHorizontal,
   Sun,
   Terminal,
   Trash2,
@@ -96,13 +108,37 @@ const SETTINGS_SECTIONS: Array<{
   label: string;
   desc: string;
 }> = [
-  { id: 'x', label: 'Koneksi X', desc: 'Cookie, Proxy & Pemilah Tweet' },
-  { id: 'delivery', label: 'WhatsApp & Kirim', desc: 'Pool WA, Anti-Spam & Watermark' },
-  { id: 'appearance', label: 'Tampilan & Akses', desc: 'Password, Privasi, Tema & Aksen' },
+  { id: 'x', label: 'Koneksi X', desc: 'Cookie, Proxy & Pemilah' },
+  { id: 'delivery', label: 'WhatsApp & Kirim', desc: 'Driver, Pool & Anti-Spam' },
+  { id: 'appearance', label: 'Tampilan & Akses', desc: 'Password, Privasi & Tema' },
   { id: 'system', label: 'Sistem & Backup', desc: 'JSON, Diagnostik & CLI' },
 ];
 
-const CHOREO_EASE = [0.23, 1, 0.32, 1] as const;
+const WA_DRIVERS: Array<{
+  id: WhatsAppDriver;
+  title: string;
+  tag: string;
+  desc: string;
+  specs: string[];
+  icon: typeof Cpu;
+}> = [
+  {
+    id: 'baileys',
+    title: 'Baileys Lokal',
+    tag: 'Direkomendasikan · Bawaan',
+    desc: 'Terhubung langsung dari Node.js via WebSocket lokal. Cukup scan QR sekali tanpa server tambahan.',
+    specs: ['Multi-Akun', 'QR Instan', 'Tanpa Docker'],
+    icon: Cpu,
+  },
+  {
+    id: 'waha',
+    title: 'WAHA HTTP Gateway',
+    tag: 'Self-Hosted · REST API',
+    desc: 'Sambungkan ke instance WAHA terpisah di Docker/VPS untuk isolasi sesi atau skala operasional besar.',
+    specs: ['Docker / VPS', 'API Key', 'Session Terpisah'],
+    icon: Server,
+  },
+];
 
 const WaAccountRow = memo(function WaAccountRow({
   acc,
@@ -434,7 +470,8 @@ export function SettingsTab({
   onSaved,
   onNotify,
 }: SettingsTabProps) {
-  const prefersReducedMotion = useReducedMotion();
+  const prefersReducedMotion = useShouldReduceMotion();
+  const { spring, transition } = useMotionTokens();
   const [[activeSection, sectionDir], setSectionState] = useState<[SettingsSectionId, number]>(['x', 0]);
   const [form, setForm] = useState<AppSettings | null>(null);
   const [newWaLabel, setNewWaLabel] = useState('');
@@ -864,32 +901,36 @@ export function SettingsTab({
 
   const sectionVariants = {
     initial: (dir: number) =>
-      prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: dir * 12 },
+      prefersReducedMotion
+        ? { opacity: 0, filter: blur.panel }
+        : { opacity: 0, x: dir * shift.tabs, filter: blur.panel },
     animate: {
       opacity: 1,
       x: 0,
-      transition: { duration: prefersReducedMotion ? 0.12 : 0.18, ease: CHOREO_EASE },
+      filter: 'blur(0px)',
+      transition: transition.panelIn,
     },
     exit: (dir: number) =>
       prefersReducedMotion
-        ? { opacity: 0, transition: { duration: 0.1 } }
-        : { opacity: 0, x: dir * -12, transition: { duration: 0.12, ease: CHOREO_EASE } },
+        ? { opacity: 0, filter: blur.panel, transition: transition.panelOut }
+        : { opacity: 0, x: dir * -shift.tabs, filter: blur.panel, transition: transition.panelOut },
   };
 
   return (
+    <ReducedMotionConfig>
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-semibold tracking-[-0.03em] text-[var(--fg-primary)]">Settings</h1>
         <p className="mt-1 text-sm text-[var(--fg-secondary)]">
-          Atur koneksi X &amp; WhatsApp, anti-spam, tampilan, keamanan akses, serta backup sistem dalam panel terpisah.
+          Atur koneksi X, driver &amp; pool WhatsApp, kontrol anti-spam, tampilan, serta backup sistem dalam kategori terpisah.
         </p>
       </div>
 
-      {/* Category Switcher with Gliding Shared-Layout Indicator */}
+      {/* Category Switcher with Animate UI Spring Indicator */}
       <div
         role="tablist"
         aria-label="Kategori pengaturan"
-        className="surface-panel no-scrollbar flex items-center gap-1 overflow-x-auto p-1.5"
+        className="surface-panel no-scrollbar grid grid-cols-2 gap-1.5 p-1.5 sm:grid-cols-4"
       >
         {SETTINGS_SECTIONS.map((sec) => {
           const active = activeSection === sec.id;
@@ -908,13 +949,15 @@ export function SettingsTab({
                     : null
                   : null;
           return (
-            <button
+            <motion.button
               key={sec.id}
               type="button"
               role="tab"
               aria-selected={active}
+              whileTap={prefersReducedMotion ? undefined : { scale: scale.choice }}
+              transition={spring.press}
               onClick={() => selectSection(sec.id)}
-              className={`relative flex min-h-10 shrink-0 flex-1 items-center justify-center gap-2 rounded-lg px-3.5 py-2 text-xs font-medium transition-colors sm:justify-start ${
+              className={`relative flex min-h-12 flex-col items-start justify-center rounded-lg px-3 py-2 text-left transition-colors ${
                 active
                   ? 'text-[var(--fg-primary)]'
                   : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
@@ -923,16 +966,13 @@ export function SettingsTab({
               {active && (
                 <motion.span
                   layoutId="settings-section-pill"
-                  transition={
-                    prefersReducedMotion
-                      ? { duration: 0 }
-                      : { duration: 0.2, ease: CHOREO_EASE }
-                  }
+                  transition={prefersReducedMotion ? transition.instant : spring.selection}
                   aria-hidden="true"
                   className="absolute inset-0 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-xs"
                 />
               )}
-              <span className="relative z-10 flex min-w-0 items-center gap-2">
+              <span className="relative z-10 flex w-full items-center justify-between gap-1.5">
+                <span className="truncate text-xs font-semibold">{sec.label}</span>
                 {dotColor && (
                   <span
                     aria-hidden="true"
@@ -940,9 +980,11 @@ export function SettingsTab({
                     style={{ backgroundColor: dotColor }}
                   />
                 )}
-                <span className="truncate">{sec.label}</span>
               </span>
-            </button>
+              <span className="relative z-10 mt-0.5 hidden truncate text-[11px] text-[var(--fg-secondary)] sm:block">
+                {sec.desc}
+              </span>
+            </motion.button>
           );
         })}
       </div>
@@ -1533,7 +1575,7 @@ export function SettingsTab({
                   initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -4 }}
                   animate={{ opacity: 1, y: 0 }}
                   exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.98 }}
-                  transition={{ duration: 0.18, ease: CHOREO_EASE }}
+                  transition={prefersReducedMotion ? transition.fade : spring.reflow}
                 >
                   <WaAccountRow
                     acc={acc}
@@ -1550,240 +1592,443 @@ export function SettingsTab({
           </div>
         </div>
 
-        <div className="surface-panel grid gap-4 p-4 sm:grid-cols-2 lg:grid-cols-3">
-          <div className="sm:col-span-2 lg:col-span-1">
-            <p className="mb-1.5 text-xs font-medium text-[var(--fg-secondary)]">Driver WhatsApp</p>
-            <div className="segmented-track w-full">
-              {(['baileys', 'waha'] as const).map((drv) => {
-                const active = form.waDriver === drv;
+        {/* Dedicated Driver & Mesin WhatsApp Architecture Card */}
+        <div className="surface-panel overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)]/50 px-4 py-3">
+            <div className="flex items-center gap-2.5">
+              <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--fg-primary)]">
+                {form.waDriver === 'baileys' ? (
+                  <Cpu className="h-3.5 w-3.5" />
+                ) : (
+                  <Server className="h-3.5 w-3.5" />
+                )}
+              </span>
+              <div>
+                <h3 className="text-sm font-medium text-[var(--fg-primary)]">Driver &amp; Mesin WhatsApp</h3>
+                <p className="text-[11px] text-[var(--fg-secondary)]">
+                  Pilih arsitektur pengiriman pesan yang paling sesuai dengan perangkat kamu.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <span
+                style={{
+                  color: 'var(--signal-live)',
+                  backgroundColor: 'var(--signal-live-bg)',
+                  borderColor: 'var(--signal-live-border)',
+                }}
+                className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-medium"
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-[var(--signal-live)]" />
+                Aktif: {(whatsappStatus?.driver ?? form.waDriver).toUpperCase()}
+              </span>
+            </div>
+          </div>
+
+          <div className="space-y-4 p-4">
+            <div className="grid gap-3 md:grid-cols-2" role="radiogroup" aria-label="Pilih driver WhatsApp">
+              {WA_DRIVERS.map((drv) => {
+                const Icon = drv.icon;
+                const selected = form.waDriver === drv.id;
                 return (
-                  <button
-                    key={drv}
+                  <motion.button
+                    key={drv.id}
                     type="button"
-                    onClick={() => setForm({ ...form, waDriver: drv as WhatsAppDriver })}
-                    className={`segmented-item relative flex-1 justify-center !text-xs ${
-                      active ? 'text-[var(--fg-primary)]' : ''
+                    role="radio"
+                    aria-checked={selected}
+                    whileTap={prefersReducedMotion ? undefined : { scale: scale.choice }}
+                    transition={spring.press}
+                    onClick={() => setForm({ ...form, waDriver: drv.id })}
+                    className={`relative flex flex-col justify-between gap-3 rounded-xl border p-4 text-left transition-colors ${
+                      selected
+                        ? 'border-transparent bg-[var(--bg-elevated)]/65'
+                        : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)]/70 hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]'
                     }`}
                   >
-                    {active && (
+                    {selected && (
                       <motion.span
-                        layoutId="settings-wa-driver"
-                        transition={
-                          prefersReducedMotion
-                            ? { duration: 0 }
-                            : { duration: 0.2, ease: CHOREO_EASE }
-                        }
+                        layoutId="settings-wa-driver-card"
+                        transition={prefersReducedMotion ? transition.instant : spring.selection}
                         aria-hidden="true"
-                        className="segmented-thumb-motion"
+                        className="pointer-events-none absolute inset-0 rounded-xl border border-[var(--signal-live-border)] bg-[var(--signal-live-bg)]/45 shadow-xs"
                       />
                     )}
-                    <span className="relative z-10">
-                      {drv === 'baileys' ? 'Baileys Lokal' : 'WAHA HTTP'}
-                    </span>
-                  </button>
+
+                    <div className="relative z-10 space-y-2.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-2.5">
+                          <span
+                            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border ${
+                              selected
+                                ? 'border-[var(--signal-live-border)] bg-[var(--bg-surface)] text-[var(--signal-live)]'
+                                : 'border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--fg-secondary)]'
+                            }`}
+                          >
+                            <Icon className="h-4 w-4" />
+                          </span>
+                          <div>
+                            <span className="block text-sm font-semibold text-[var(--fg-primary)]">
+                              {drv.title}
+                            </span>
+                            <span className="block font-mono text-[10px] text-[var(--fg-secondary)]">
+                              {drv.tag}
+                            </span>
+                          </div>
+                        </div>
+
+                        <span
+                          className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border ${
+                            selected
+                              ? 'border-[var(--signal-live)] bg-[var(--signal-live)] text-[var(--bg-canvas)]'
+                              : 'border-[var(--border-strong)] bg-transparent'
+                          }`}
+                        >
+                          {selected && (
+                            <motion.span
+                              initial={prefersReducedMotion ? false : { scale: 0.5, opacity: 0 }}
+                              animate={{ scale: 1, opacity: 1 }}
+                              transition={spring.checkPop}
+                              className="inline-flex"
+                            >
+                              <Check className="h-3 w-3" strokeWidth={2.8} />
+                            </motion.span>
+                          )}
+                        </span>
+                      </div>
+
+                      <p className="text-xs leading-relaxed text-[var(--fg-secondary)]">
+                        {drv.desc}
+                      </p>
+                    </div>
+
+                    <div className="relative z-10 flex flex-wrap gap-1.5 pt-1">
+                      {drv.specs.map((spec) => (
+                        <span
+                          key={spec}
+                          className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-0.5 font-mono text-[10px] text-[var(--fg-secondary)]"
+                        >
+                          {spec}
+                        </span>
+                      ))}
+                    </div>
+                  </motion.button>
                 );
               })}
             </div>
+
             <AnimatePresence initial={false}>
               {whatsappStatus && form.waDriver !== whatsappStatus.driver && (
                 <motion.div
                   key="driver-unsaved-banner"
-                  initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, height: 0 }}
-                  animate={prefersReducedMotion ? { opacity: 1 } : { opacity: 1, height: 'auto' }}
-                  exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, height: 0 }}
-                  transition={{ duration: 0.2, ease: CHOREO_EASE }}
+                  initial={
+                    prefersReducedMotion
+                      ? { opacity: 0 }
+                      : { opacity: 0, height: 0, filter: blur.disclosure }
+                  }
+                  animate={
+                    prefersReducedMotion
+                      ? { opacity: 1 }
+                      : { opacity: 1, height: 'auto', filter: 'blur(0px)' }
+                  }
+                  exit={
+                    prefersReducedMotion
+                      ? { opacity: 0 }
+                      : { opacity: 0, height: 0, filter: blur.disclosure }
+                  }
+                  transition={prefersReducedMotion ? transition.fade : transition.disclosure}
                   className="overflow-hidden"
                 >
-                  <div className="mt-2 flex items-center justify-between gap-2 rounded-md border border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)] px-2.5 py-1.5">
-                    <span className="text-[11px] text-[var(--signal-warn)]">
-                      Belum disimpan (aktif: {whatsappStatus.driver.toUpperCase()})
-                    </span>
-                    <button
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)] px-3.5 py-2.5">
+                    <div className="min-w-0">
+                      <p className="text-xs font-medium text-[var(--signal-warn)]">
+                        Perubahan driver belum diterapkan (sedang aktif: {whatsappStatus.driver.toUpperCase()})
+                      </p>
+                      <p className="text-[11px] text-[var(--fg-secondary)]">
+                        Klik Terapkan untuk langsung beralih ke {form.waDriver === 'baileys' ? 'Baileys Lokal' : 'WAHA HTTP'} tanpa menunggu tombol Simpan di bawah.
+                      </p>
+                    </div>
+                    <motion.button
                       type="button"
+                      whileTap={prefersReducedMotion ? undefined : { scale: scale.press }}
+                      transition={spring.press}
                       disabled={applyingDriver}
                       onClick={() => void handleApplyDriverNow()}
-                      className="shrink-0 rounded border border-[var(--signal-warn-border)] bg-[var(--bg-surface)] px-2 py-0.5 font-mono text-[10px] font-medium text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)]"
+                      className="btn-primary !min-h-8 shrink-0 !px-3 !text-xs"
                     >
-                      {applyingDriver ? 'Menyimpan...' : 'Terapkan'}
-                    </button>
+                      {applyingDriver ? 'Menerapkan...' : 'Terapkan Driver'}
+                    </motion.button>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            <AnimatePresence initial={false}>
+              {form.waDriver === 'waha' && (
+                <motion.div
+                  key="waha-config-fields"
+                  initial={
+                    prefersReducedMotion
+                      ? { opacity: 0 }
+                      : { opacity: 0, height: 0, filter: blur.disclosure }
+                  }
+                  animate={
+                    prefersReducedMotion
+                      ? { opacity: 1 }
+                      : { opacity: 1, height: 'auto', filter: 'blur(0px)' }
+                  }
+                  exit={
+                    prefersReducedMotion
+                      ? { opacity: 0 }
+                      : { opacity: 0, height: 0, filter: blur.disclosure }
+                  }
+                  transition={prefersReducedMotion ? transition.fade : transition.disclosure}
+                  className="overflow-hidden"
+                >
+                  <div className="space-y-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)]/75 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-semibold text-[var(--fg-primary)]">
+                          Konfigurasi Server WAHA HTTP
+                        </p>
+                        <p className="text-[11px] text-[var(--fg-secondary)]">
+                          Masukkan alamat endpoint WAHA, API Key, dan nama session aktif.
+                        </p>
+                      </div>
+                      <motion.button
+                        type="button"
+                        whileTap={prefersReducedMotion ? undefined : { scale: scale.press }}
+                        transition={spring.press}
+                        disabled={testingWaha}
+                        onClick={() => void handleTestWaha()}
+                        className="btn-secondary !min-h-8 shrink-0 !px-3 !text-xs"
+                      >
+                        <PlugZap className="h-3.5 w-3.5" />
+                        {testingWaha ? 'Menguji WAHA...' : 'Tes Koneksi WAHA'}
+                      </motion.button>
+                    </div>
+
+                    <div className="grid gap-3 sm:grid-cols-3">
+                      <div>
+                        <label htmlFor="set-waha-url" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
+                          WAHA Base URL
+                        </label>
+                        <input
+                          id="set-waha-url"
+                          type="text"
+                          inputMode="url"
+                          value={form.wahaBaseUrl}
+                          onChange={(e) => setForm({ ...form, wahaBaseUrl: e.target.value })}
+                          placeholder="http://localhost:3000"
+                          className="field-input font-mono text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="set-waha-key" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
+                          WAHA API Key
+                        </label>
+                        <input
+                          id="set-waha-key"
+                          type="password"
+                          value={form.wahaApiKey}
+                          onChange={(e) => setForm({ ...form, wahaApiKey: e.target.value })}
+                          placeholder="Opsional jika WAHA tanpa key"
+                          className="field-input font-mono text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="set-waha-session" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
+                          WAHA Session
+                        </label>
+                        <input
+                          id="set-waha-session"
+                          type="text"
+                          value={form.wahaSession}
+                          onChange={(e) => setForm({ ...form, wahaSession: e.target.value })}
+                          placeholder="default"
+                          className="field-input font-mono text-xs"
+                        />
+                      </div>
+                    </div>
                   </div>
                 </motion.div>
               )}
             </AnimatePresence>
           </div>
+        </div>
 
-          <div>
-            <label htmlFor="set-delay" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
-              Jeda Minimum Anti-Spam (ms)
-            </label>
-            <input
-              id="set-delay"
-              type="number"
-              min={0}
-              max={300000}
-              step={1000}
-              value={form.minSendDelayMs}
-              onChange={(e) => setForm({ ...form, minSendDelayMs: Number(e.target.value) })}
-              className="field-input font-mono tabular-nums"
-            />
+        {/* Dedicated Anti-Spam, Retry & Anti-Duplicate Controls */}
+        <div className="surface-panel overflow-hidden">
+          <div className="flex items-center gap-2.5 border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)]/50 px-4 py-3">
+            <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--fg-primary)]">
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+            </span>
+            <div>
+              <h3 className="text-sm font-medium text-[var(--fg-primary)]">
+                Kontrol Anti-Spam, Retry &amp; Anti-Duplikat
+              </h3>
+              <p className="text-[11px] text-[var(--fg-secondary)]">
+                Atur jeda pengiriman natural, percobaan ulang otomatis, retensi log, dan pencegahan double post.
+              </p>
+            </div>
           </div>
 
-          <div>
-            <label htmlFor="set-jitter" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
-              Jitter Acak Maksimal (ms)
-            </label>
-            <input
-              id="set-jitter"
-              type="number"
-              min={0}
-              max={60000}
-              step={500}
-              value={form.maxSendJitterMs}
-              onChange={(e) => setForm({ ...form, maxSendJitterMs: Number(e.target.value) })}
-              className="field-input font-mono tabular-nums"
-            />
-          </div>
+          <div className="divide-y divide-[var(--border-hairline)]">
+            <div className="grid gap-4 p-4 sm:grid-cols-2 lg:grid-cols-5">
+              <div>
+                <label htmlFor="set-delay" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
+                  Jeda Minimum
+                </label>
+                <div className="relative">
+                  <input
+                    id="set-delay"
+                    type="number"
+                    min={0}
+                    max={300000}
+                    step={1000}
+                    value={form.minSendDelayMs}
+                    onChange={(e) => setForm({ ...form, minSendDelayMs: Number(e.target.value) })}
+                    className="field-input pr-10 font-mono text-xs tabular-nums"
+                  />
+                  <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 font-mono text-[10px] text-[var(--fg-secondary)]">
+                    ms
+                  </span>
+                </div>
+              </div>
 
-          <div>
-            <label htmlFor="set-retries" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
-              Maks Percobaan Ulang (Retry)
-            </label>
-            <input
-              id="set-retries"
-              type="number"
-              min={1}
-              max={10}
-              value={form.maxDeliveryAttempts}
-              onChange={(e) => setForm({ ...form, maxDeliveryAttempts: Number(e.target.value) })}
-              className="field-input font-mono tabular-nums"
-            />
-          </div>
+              <div>
+                <label htmlFor="set-jitter" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
+                  Jitter Acak
+                </label>
+                <div className="relative">
+                  <input
+                    id="set-jitter"
+                    type="number"
+                    min={0}
+                    max={60000}
+                    step={500}
+                    value={form.maxSendJitterMs}
+                    onChange={(e) => setForm({ ...form, maxSendJitterMs: Number(e.target.value) })}
+                    className="field-input pr-10 font-mono text-xs tabular-nums"
+                  />
+                  <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 font-mono text-[10px] text-[var(--fg-secondary)]">
+                    ms
+                  </span>
+                </div>
+              </div>
 
-          <div>
-            <label htmlFor="set-poll-default" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
-              Interval Cek Default (detik)
-            </label>
-            <input
-              id="set-poll-default"
-              type="number"
-              min={30}
-              max={86400}
-              value={form.defaultPollIntervalSec}
-              onChange={(e) => setForm({ ...form, defaultPollIntervalSec: Number(e.target.value) })}
-              className="field-input font-mono tabular-nums"
-            />
-          </div>
+              <div>
+                <label htmlFor="set-retries" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
+                  Maks Retry
+                </label>
+                <div className="relative">
+                  <input
+                    id="set-retries"
+                    type="number"
+                    min={1}
+                    max={10}
+                    value={form.maxDeliveryAttempts}
+                    onChange={(e) => setForm({ ...form, maxDeliveryAttempts: Number(e.target.value) })}
+                    className="field-input pr-10 font-mono text-xs tabular-nums"
+                  />
+                  <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 font-mono text-[10px] text-[var(--fg-secondary)]">
+                    kali
+                  </span>
+                </div>
+              </div>
 
-          <div>
-            <label htmlFor="set-retention" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
-              Retensi Riwayat Log (hari)
-            </label>
-            <input
-              id="set-retention"
-              type="number"
-              min={1}
-              max={365}
-              value={form.retentionDays}
-              onChange={(e) => setForm({ ...form, retentionDays: Number(e.target.value) })}
-              className="field-input font-mono tabular-nums"
-            />
-          </div>
+              <div>
+                <label htmlFor="set-poll-default" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
+                  Cek Default
+                </label>
+                <div className="relative">
+                  <input
+                    id="set-poll-default"
+                    type="number"
+                    min={30}
+                    max={86400}
+                    value={form.defaultPollIntervalSec}
+                    onChange={(e) => setForm({ ...form, defaultPollIntervalSec: Number(e.target.value) })}
+                    className="field-input pr-10 font-mono text-xs tabular-nums"
+                  />
+                  <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 font-mono text-[10px] text-[var(--fg-secondary)]">
+                    dtk
+                  </span>
+                </div>
+              </div>
 
-          <div className="sm:col-span-2">
-            <p className="mb-1.5 text-xs font-medium text-[var(--fg-secondary)]">
-              Auto-Detect Anti Double Post (Lintas Sumber)
-            </p>
-            <label className="flex min-h-[38px] cursor-pointer items-center gap-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-xs text-[var(--fg-primary)]">
-              <input
-                type="checkbox"
-                checked={form.dedupEnabled}
-                onChange={(e) => setForm({ ...form, dedupEnabled: e.target.checked })}
-                className="h-4 w-4 accent-[var(--fg-primary)]"
-              />
-              Aktifkan deteksi otomatis konten/URL duplikat agar tidak double post ke saluran yang sama
-            </label>
-          </div>
+              <div>
+                <label htmlFor="set-retention" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
+                  Retensi Log
+                </label>
+                <div className="relative">
+                  <input
+                    id="set-retention"
+                    type="number"
+                    min={1}
+                    max={365}
+                    value={form.retentionDays}
+                    onChange={(e) => setForm({ ...form, retentionDays: Number(e.target.value) })}
+                    className="field-input pr-11 font-mono text-xs tabular-nums"
+                  />
+                  <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 font-mono text-[10px] text-[var(--fg-secondary)]">
+                    hari
+                  </span>
+                </div>
+              </div>
+            </div>
 
-          <div>
-            <label htmlFor="set-dedup-hours" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
-              Jendela Anti-Duplikat (jam)
-            </label>
-            <input
-              id="set-dedup-hours"
-              type="number"
-              min={1}
-              max={168}
-              disabled={!form.dedupEnabled}
-              value={form.dedupWindowHours}
-              onChange={(e) => setForm({ ...form, dedupWindowHours: Number(e.target.value) })}
-              className="field-input font-mono tabular-nums"
-            />
-          </div>
+            <div className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex min-w-0 items-start gap-3">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--fg-primary)]">
+                  <ShieldCheck className="h-4 w-4" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-[var(--fg-primary)]">
+                    Auto-Detect Anti Double Post (Lintas Sumber)
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-[var(--fg-secondary)]">
+                    Otomatis menahan konten atau tautan identik agar tidak terkirim dua kali ke tujuan yang sama.
+                  </p>
+                </div>
+              </div>
 
-          <AnimatePresence initial={false}>
-            {form.waDriver === 'waha' && (
-              <motion.div
-                key="waha-config-fields"
-                initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, height: 0 }}
-                animate={prefersReducedMotion ? { opacity: 1 } : { opacity: 1, height: 'auto' }}
-                exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, height: 0 }}
-                transition={{ duration: 0.2, ease: CHOREO_EASE }}
-                className="overflow-hidden sm:col-span-2 lg:col-span-3"
-              >
-                <div className="grid gap-4 border-t border-[var(--border-hairline)] pt-4 sm:grid-cols-2 lg:grid-cols-3">
-                  <div>
-                    <label htmlFor="set-waha-url" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
-                      WAHA Base URL
-                    </label>
+              <div className="flex shrink-0 items-center gap-3 self-end sm:self-center">
+                <div className="flex items-center gap-2">
+                  <label htmlFor="set-dedup-hours" className="text-[11px] text-[var(--fg-secondary)]">
+                    Jendela
+                  </label>
+                  <div className="relative w-24">
                     <input
-                      id="set-waha-url"
-                      type="text"
-                      inputMode="url"
-                      value={form.wahaBaseUrl}
-                      onChange={(e) => setForm({ ...form, wahaBaseUrl: e.target.value })}
-                      placeholder="http://localhost:3000"
-                      className="field-input font-mono text-xs"
+                      id="set-dedup-hours"
+                      type="number"
+                      min={1}
+                      max={168}
+                      disabled={!form.dedupEnabled}
+                      value={form.dedupWindowHours}
+                      onChange={(e) => setForm({ ...form, dedupWindowHours: Number(e.target.value) })}
+                      className="field-input !min-h-8 pr-9 font-mono text-xs tabular-nums disabled:opacity-45"
                     />
-                  </div>
-                  <div>
-                    <label htmlFor="set-waha-key" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
-                      WAHA API Key
-                    </label>
-                    <input
-                      id="set-waha-key"
-                      type="password"
-                      value={form.wahaApiKey}
-                      onChange={(e) => setForm({ ...form, wahaApiKey: e.target.value })}
-                      className="field-input font-mono text-xs"
-                    />
-                  </div>
-                  <div className="flex items-end gap-2">
-                    <div className="flex-1">
-                      <label htmlFor="set-waha-session" className="mb-1.5 block text-xs font-medium text-[var(--fg-secondary)]">
-                        WAHA Session
-                      </label>
-                      <input
-                        id="set-waha-session"
-                        type="text"
-                        value={form.wahaSession}
-                        onChange={(e) => setForm({ ...form, wahaSession: e.target.value })}
-                        className="field-input font-mono text-xs"
-                      />
-                    </div>
-                    <button
-                      type="button"
-                      disabled={testingWaha}
-                      onClick={() => void handleTestWaha()}
-                      className="btn-secondary shrink-0 !text-xs"
-                    >
-                      <PlugZap className="h-3.5 w-3.5" />
-                      {testingWaha ? 'Cek...' : 'Tes'}
-                    </button>
+                    <span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 font-mono text-[10px] text-[var(--fg-secondary)]">
+                      jam
+                    </span>
                   </div>
                 </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={form.dedupEnabled}
+                  data-checked={form.dedupEnabled}
+                  aria-label="Aktifkan Anti Double Post"
+                  onClick={() => setForm({ ...form, dedupEnabled: !form.dedupEnabled })}
+                  className="toggle-switch"
+                >
+                  <span className="toggle-switch-knob" />
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
 
         {/* Auto Watermark Foto Studio */}
@@ -2154,11 +2399,7 @@ export function SettingsTab({
                       {active && (
                         <motion.span
                           layoutId="settings-theme-pill"
-                          transition={
-                            prefersReducedMotion
-                              ? { duration: 0 }
-                              : { duration: 0.2, ease: CHOREO_EASE }
-                          }
+                          transition={prefersReducedMotion ? transition.instant : spring.selection}
                           aria-hidden="true"
                           className="segmented-thumb-motion"
                         />
@@ -2204,11 +2445,7 @@ export function SettingsTab({
                       {active && (
                         <motion.span
                           layoutId="settings-density-pill"
-                          transition={
-                            prefersReducedMotion
-                              ? { duration: 0 }
-                              : { duration: 0.2, ease: CHOREO_EASE }
-                          }
+                          transition={prefersReducedMotion ? transition.instant : spring.selection}
                           aria-hidden="true"
                           className="segmented-thumb-motion"
                         />
@@ -2253,11 +2490,7 @@ export function SettingsTab({
                       {selected && (
                         <motion.span
                           layoutId="settings-accent-pill"
-                          transition={
-                            prefersReducedMotion
-                              ? { duration: 0 }
-                              : { duration: 0.2, ease: CHOREO_EASE }
-                          }
+                          transition={prefersReducedMotion ? transition.instant : spring.selection}
                           aria-hidden="true"
                           className="absolute inset-0 rounded-lg border border-[var(--fg-primary)] bg-[var(--bg-active)]"
                         />
@@ -2373,5 +2606,6 @@ export function SettingsTab({
         onNotify={onNotify}
       />
     </div>
+    </ReducedMotionConfig>
   );
 }
