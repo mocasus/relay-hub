@@ -876,11 +876,14 @@ export function SourcesTab({
           </div>
           <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-[var(--bg-canvas)]">
             <div
-              className="h-full rounded-full transition-all duration-300"
+              className="h-full w-full rounded-full transition-transform duration-250 ease-[var(--ease-out)]"
               style={{
-                width: `${Math.round(
-                  (syncAllProgress.completed / Math.max(1, syncAllProgress.total)) * 100
-                )}%`,
+                transform: `translateX(-${
+                  100 -
+                  Math.round(
+                    (syncAllProgress.completed / Math.max(1, syncAllProgress.total)) * 100
+                  )
+                }%)`,
                 backgroundColor:
                   syncAllProgress.failed > 0 && syncAllProgress.succeeded === 0
                     ? 'var(--signal-err)'

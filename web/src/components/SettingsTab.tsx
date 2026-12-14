@@ -1267,20 +1267,20 @@ export function SettingsTab({
         </details>
 
         {hasSavedXCookie && (
-          <div className="rounded-xl border border-red-500/45 bg-red-950/25 p-4">
+          <div className="surface-panel border-l-2 border-l-[var(--signal-err)] p-4">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="flex min-w-0 items-start gap-2.5">
-                <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
+                <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[var(--signal-err)]" />
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs font-semibold text-red-200">
+                    <span className="text-xs font-semibold text-[var(--fg-primary)]">
                       Zona Bahaya · Bersihkan Postingan Akun X
                     </span>
-                    <span className="rounded bg-red-600/80 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase tracking-wider text-white">
-                      PERMANEN
+                    <span className="rounded border border-[var(--signal-err-border)] bg-[var(--signal-err-bg)] px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-wider text-[var(--signal-err)]">
+                      Permanen
                     </span>
                   </div>
-                  <p className="mt-0.5 text-[11px] text-red-200/75">
+                  <p className="mt-0.5 text-[11px] text-[var(--fg-secondary)]">
                     Milah & hapus massal postingan X — lindungi tweet di-pin, Replies, Repost, tweet
                     populer (likes tinggi), kata kunci, atau pilih manual per postingan.
                   </p>
@@ -1289,7 +1289,7 @@ export function SettingsTab({
               <button
                 type="button"
                 onClick={() => setXCleanerModalOpen(true)}
-                className="inline-flex min-h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-red-500/60 bg-red-600/20 px-3 text-xs font-semibold text-red-200 transition-colors [@media(hover:hover)_and_(pointer:fine)]:hover:bg-red-600 [@media(hover:hover)_and_(pointer:fine)]:hover:text-white"
+                className="btn-danger !min-h-8 shrink-0 !px-3 !text-xs"
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 Milah & Hapus Tweet X

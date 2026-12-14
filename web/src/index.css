@@ -221,15 +221,17 @@ textarea {
   font-weight: 600;
   letter-spacing: -0.01em;
   cursor: pointer;
-  transition: opacity 130ms ease, transform 100ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: opacity 130ms ease, transform 120ms var(--ease-out);
 }
 
-.btn-primary:hover:not(:disabled) {
-  opacity: 0.9;
+@media (hover: hover) and (pointer: fine) {
+  .btn-primary:hover:not(:disabled) {
+    opacity: 0.9;
+  }
 }
 
 .btn-primary:active:not(:disabled) {
-  transform: translateY(1px) scale(0.985);
+  transform: scale(0.97);
 }
 
 .btn-primary:disabled {
@@ -254,7 +256,7 @@ textarea {
   font-size: 0.8125rem;
   font-weight: 500;
   cursor: pointer;
-  transition: border-color 130ms ease, background-color 130ms ease, transform 100ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: border-color 130ms ease, background-color 130ms ease, transform 120ms var(--ease-out);
 }
 
 html.light .btn-secondary {
@@ -263,12 +265,14 @@ html.light .btn-secondary {
     0 1px 2px rgba(9, 9, 11, 0.06);
 }
 
-.btn-secondary:hover:not(:disabled) {
-  background: var(--bg-active);
+@media (hover: hover) and (pointer: fine) {
+  .btn-secondary:hover:not(:disabled) {
+    background: var(--bg-active);
+  }
 }
 
 .btn-secondary:active:not(:disabled) {
-  transform: translateY(1px) scale(0.985);
+  transform: scale(0.97);
 }
 
 .btn-secondary:disabled {
@@ -290,16 +294,18 @@ html.light .btn-secondary {
   font-size: 0.8125rem;
   font-weight: 500;
   cursor: pointer;
-  transition: color 130ms ease, background-color 130ms ease, transform 100ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: color 130ms ease, background-color 130ms ease, transform 120ms var(--ease-out);
 }
 
-.btn-ghost:hover:not(:disabled) {
-  background: var(--bg-active);
-  color: var(--fg-primary);
+@media (hover: hover) and (pointer: fine) {
+  .btn-ghost:hover:not(:disabled) {
+    background: var(--bg-active);
+    color: var(--fg-primary);
+  }
 }
 
 .btn-ghost:active:not(:disabled) {
-  transform: translateY(1px) scale(0.985);
+  transform: scale(0.97);
 }
 
 .btn-danger {
@@ -316,15 +322,17 @@ html.light .btn-secondary {
   font-size: 0.8125rem;
   font-weight: 500;
   cursor: pointer;
-  transition: opacity 130ms ease, transform 100ms ease;
+  transition: opacity 130ms ease, background-color 130ms ease, border-color 130ms ease, transform 120ms var(--ease-out);
 }
 
-.btn-danger:hover:not(:disabled) {
-  opacity: 0.86;
+@media (hover: hover) and (pointer: fine) {
+  .btn-danger:hover:not(:disabled) {
+    opacity: 0.88;
+  }
 }
 
 .btn-danger:active:not(:disabled) {
-  transform: translateY(1px) scale(0.985);
+  transform: scale(0.97);
 }
 
 .btn-danger:disabled {
@@ -392,12 +400,12 @@ select.field-input option {
     0 12px 28px -6px rgba(0, 0, 0, 0.48),
     0 4px 10px -2px rgba(0, 0, 0, 0.3);
   transform-origin: top right;
-  animation: dropdown-pop 160ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: dropdown-pop 160ms var(--ease-out) both;
 }
 
 .dropdown-menu-up {
   transform-origin: bottom center;
-  animation: dropdown-pop-up 160ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: dropdown-pop-up 160ms var(--ease-out) both;
 }
 
 html.light .dropdown-menu {
@@ -472,15 +480,17 @@ html.light .segmented-track {
   font-weight: 500;
   color: var(--fg-secondary);
   cursor: pointer;
-  transition: background-color 140ms ease, color 140ms ease, transform 100ms ease;
+  transition: background-color 140ms ease, color 140ms ease, transform 120ms var(--ease-out);
 }
 
-.segmented-item:hover {
-  color: var(--fg-primary);
+@media (hover: hover) and (pointer: fine) {
+  .segmented-item:hover {
+    color: var(--fg-primary);
+  }
 }
 
 .segmented-item:active {
-  transform: scale(0.98);
+  transform: scale(0.97);
 }
 
 .segmented-item[data-active="true"] {
@@ -520,7 +530,7 @@ html.light .mode-stack {
     inset 0 1px 0 rgba(255, 255, 255, 0.08),
     0 1px 2px rgba(0, 0, 0, 0.2);
   pointer-events: none;
-  transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1), border-color 180ms ease;
+  transition: transform 220ms var(--ease-out), border-color 160ms ease;
 }
 
 html.light .mode-stack-thumb {
@@ -574,7 +584,7 @@ html.light .mode-stack-thumb {
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
-  transition: filter 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease;
+  transition: filter 220ms var(--ease-out), opacity 180ms ease;
 }
 
 .privacy-spoiler.is-masked {
@@ -646,7 +656,7 @@ html.light .privacy-spoiler-veil {
   height: 14px;
   border-radius: 9999px;
   background-color: var(--fg-secondary);
-  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), background-color 180ms ease;
+  transition: transform 200ms var(--ease-out), background-color 160ms ease;
 }
 
 .toggle-switch[data-checked="true"] .toggle-switch-knob {
@@ -682,7 +692,7 @@ html.light .privacy-spoiler-veil {
 }
 
 details .details-chevron {
-  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 200ms var(--ease-out);
 }
 
 details[open] .details-chevron {
@@ -762,7 +772,7 @@ html.light .kbd-cap {
     rgba(255, 255, 255, 0.065),
     transparent 70%
   );
-  transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: opacity 200ms var(--ease-out);
   z-index: 0;
 }
 
@@ -965,7 +975,7 @@ html.light .vault-canvas {
 @keyframes drawer-slide {
   from {
     opacity: 0;
-    transform: translateX(28px);
+    transform: translateX(100%);
   }
   to {
     opacity: 1;
@@ -998,7 +1008,7 @@ html.light .vault-canvas {
 @keyframes modal-pop {
   from {
     opacity: 0;
-    transform: translateY(8px) scale(0.97);
+    transform: translateY(6px) scale(0.96);
   }
   to {
     opacity: 1;
@@ -1064,11 +1074,20 @@ html.light .vault-canvas {
 @keyframes pop-in {
   from {
     opacity: 0;
-    transform: scale(0.75);
+    transform: scale(0.92);
   }
   to {
     opacity: 1;
     transform: scale(1);
+  }
+}
+
+@keyframes rm-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
   }
 }
 
@@ -1092,47 +1111,47 @@ html.light .vault-canvas {
 }
 
 .animate-pop-in {
-  animation: pop-in 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: pop-in 180ms var(--ease-out) both;
 }
 
 .stagger-1 {
-  animation: stagger-rise 260ms cubic-bezier(0.22, 1, 0.36, 1) 20ms backwards;
+  animation: stagger-rise 220ms var(--ease-out) 20ms backwards;
 }
 
 .stagger-2 {
-  animation: stagger-rise 280ms cubic-bezier(0.22, 1, 0.36, 1) 70ms backwards;
+  animation: stagger-rise 240ms var(--ease-out) 60ms backwards;
 }
 
 .stagger-3 {
-  animation: stagger-rise 300ms cubic-bezier(0.22, 1, 0.36, 1) 120ms backwards;
+  animation: stagger-rise 260ms var(--ease-out) 100ms backwards;
 }
 
 .stagger-4 {
-  animation: stagger-rise 320ms cubic-bezier(0.22, 1, 0.36, 1) 170ms backwards;
+  animation: stagger-rise 280ms var(--ease-out) 140ms backwards;
 }
 
 .animate-view {
-  animation: view-enter 220ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation: view-enter 200ms var(--ease-out) backwards;
 }
 
 .animate-backdrop {
-  animation: backdrop-fade 180ms ease-out both;
+  animation: backdrop-fade 180ms var(--ease-out) both;
 }
 
 .animate-drawer {
-  animation: drawer-slide 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: drawer-slide 280ms var(--ease-drawer) both;
 }
 
 .animate-modal {
-  animation: modal-pop 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: modal-pop 200ms var(--ease-out) both;
 }
 
 .animate-toast {
-  animation: toast-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: toast-in 200ms var(--ease-out) both;
 }
 
 .live-dot {
-  animation: pulse-ring 2.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  animation: pulse-ring 2.4s var(--ease-out) infinite;
 }
 
 @media (max-width: 639px) {
@@ -1149,10 +1168,39 @@ html.light .vault-canvas {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    transition-duration: 0.01ms !important;
+  .animate-view,
+  .animate-drawer,
+  .animate-modal,
+  .animate-toast,
+  .animate-pop-in,
+  .animate-cmd,
+  .dropdown-menu,
+  .dropdown-menu-up,
+  .stagger-1,
+  .stagger-2,
+  .stagger-3,
+  .stagger-4 {
+    animation-name: rm-fade;
+    animation-duration: 140ms;
+    animation-delay: 0ms;
+  }
+
+  .privacy-spoiler-veil,
+  .pipeline-beam-runner,
+  .live-dot,
+  .skeleton-bar::after {
+    animation: none !important;
+  }
+
+  .btn-primary,
+  .btn-secondary,
+  .btn-ghost,
+  .btn-danger,
+  .segmented-item,
+  .toggle-switch-knob,
+  .nav-rail-indicator,
+  .mode-stack-thumb,
+  details .details-chevron {
+    transition-property: color, background-color, border-color, opacity;
   }
 }

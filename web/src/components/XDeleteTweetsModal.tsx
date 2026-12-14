@@ -102,8 +102,10 @@ const LIKES_OPTIONS = [
   { value: 500, label: '≥ 500 likes' },
 ];
 
-const TIPPED = `perspective(500px) rotateX(-20deg) scale(${scale.dialog})`;
-const UPRIGHT = 'perspective(500px) rotateX(0deg) scale(1)';
+const EASE_OUT: [number, number, number, number] = [0.23, 1, 0.32, 1];
+const MODAL_ENTER = { duration: 0.2, ease: EASE_OUT };
+const MODAL_EXIT = { duration: 0.15, ease: EASE_OUT };
+const BACKDROP_TRANSITION = { duration: 0.18, ease: EASE_OUT };
 
 function parseCsvKeywords(raw: string): string[] {
   return raw
@@ -177,10 +179,6 @@ function evaluateClientItem(
 
 function XDeleteTweetsModalInner({ open, onClose, onNotify }: XDeleteTweetsModalProps) {
   const reduce = useShouldReduceMotion();
-  const dialogSpring = useTempoTransition(spring.dialog);
-  const dialogFade = useTempoTransition(motionTransition.dialogFade);
-  const overlayTransition = useTempoTransition(motionTransition.overlay);
-  const dismissTransition = useTempoTransition(motionTransition.dismiss);
   const disclosureTransition = useTempoTransition(motionTransition.disclosure);
   const selectionSpring = useTempoTransition(spring.selection);
   const pressSpring = useTempoTransition(spring.press);
@@ -188,7 +186,7 @@ function XDeleteTweetsModalInner({ open, onClose, onNotify }: XDeleteTweetsModal
   const swapTransition = useTempoTransition(motionTransition.swap);
   const progressSpring = useTempoTransition(spring.progress);
 
-  // Category toggles — safest default: ONLY original tweets (Replies & Reposts protected!)
+  // Category toggles — safest default: ONLY original tweets (Replies & Reposts protected)
   const [includeTweets, setIncludeTweets] = useState(true);
   const [includeReplies, setIncludeReplies] = useState(false);
   const [includeRetweets, setIncludeRetweets] = useState(false);
@@ -522,14 +520,20 @@ function XDeleteTweetsModalInner({ open, onClose, onNotify }: XDeleteTweetsModal
         100,
         status.state === 'completed'
           ? 100
-          : Math.round(((status.deleted + status.unretweeted + status.skippedPinned + status.skippedFiltered) / estimatedTotalForBar) * 100)
+          : Math.round(
+              ((status.deleted +
+                status.unretweeted +
+                status.skippedPinned +
+                status.skippedFiltered) /
+                estimatedTotalForBar) *
+                100
+            )
       )
     : 0;
 
   const hiddenDialog = {
     opacity: 0,
-    filter: blur.surface,
-    transform: reduce ? UPRIGHT : TIPPED,
+    transform: reduce ? 'scale(1) translateY(0px)' : 'scale(0.96) translateY(6px)',
   };
 
   return createPortal(
@@ -538,9 +542,9 @@ function XDeleteTweetsModalInner({ open, onClose, onNotify }: XDeleteTweetsModal
         <motion.div
           key="x-danger-overlay"
           initial={{ backgroundColor: 'rgb(0 0 0 / 0)', backdropFilter: 'blur(0px)' }}
-          animate={{ backgroundColor: 'rgb(0 0 0 / 0.82)', backdropFilter: 'blur(6px)' }}
+          animate={{ backgroundColor: 'rgb(0 0 0 / 0.72)', backdropFilter: 'blur(4px)' }}
           exit={{ backgroundColor: 'rgb(0 0 0 / 0)', backdropFilter: 'blur(0px)' }}
-          transition={overlayTransition}
+          transition={BACKDROP_TRANSITION}
           className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4"
           role="alertdialog"
           aria-modal="true"
@@ -555,24 +559,23 @@ function XDeleteTweetsModalInner({ open, onClose, onNotify }: XDeleteTweetsModal
             initial={hiddenDialog}
             animate={{
               opacity: 1,
-              filter: 'blur(0px)',
-              transform: UPRIGHT,
-              transition: { ...dialogSpring, opacity: dialogFade },
+              transform: 'scale(1) translateY(0px)',
+              transition: MODAL_ENTER,
             }}
-            exit={{ ...hiddenDialog, transition: dismissTransition }}
-            className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border-2 border-red-500/75 bg-[#120708] text-[var(--fg-primary)] shadow-[0_0_60px_rgba(239,68,68,0.28)]"
+            exit={{ ...hiddenDialog, transition: MODAL_EXIT }}
+            className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[var(--border-strong)] border-t-2 border-t-[var(--signal-err)] bg-[var(--bg-surface)] text-[var(--fg-primary)] shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            {/* Crimson Danger Header */}
-            <div className="flex items-start justify-between gap-3 border-b border-red-500/40 bg-red-950/80 px-5 py-4">
+            {/* Calm Neutral Header with Surgical Red Signal */}
+            <div className="flex items-start justify-between gap-3 border-b border-[var(--border-hairline)] px-5 py-4">
               <div className="flex items-start gap-3">
-                <div className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-red-400/50 bg-red-600/25 text-red-400">
-                  <ShieldAlert className="h-5 w-5" />
+                <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--signal-err-border)] bg-[var(--signal-err-bg)] text-[var(--signal-err)]">
+                  <ShieldAlert className="h-4.5 w-4.5" />
                 </div>
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="rounded bg-red-600 px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider text-white">
-                      DANGEROUS ACTION
+                    <span className="rounded border border-[var(--signal-err-border)] bg-[var(--signal-err-bg)] px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--signal-err)]">
+                      Dangerous Action
                     </span>
                     <AnimatePresence mode="popLayout">
                       {isRunning && (
@@ -582,7 +585,7 @@ function XDeleteTweetsModalInner({ open, onClose, onNotify }: XDeleteTweetsModal
                           animate={{ opacity: 1, filter: 'blur(0px)' }}
                           exit={{ opacity: 0, filter: blur.icon }}
                           transition={swapTransition}
-                          className="inline-flex items-center gap-1 rounded border border-red-400/40 bg-red-500/20 px-1.5 py-0.5 font-mono text-[10px] text-red-200"
+                          className="inline-flex items-center gap-1 rounded border border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--signal-warn)]"
                         >
                           <Loader2 className="h-2.5 w-2.5 animate-spin" />
                           BERJALAN
@@ -592,13 +595,13 @@ function XDeleteTweetsModalInner({ open, onClose, onNotify }: XDeleteTweetsModal
                   </div>
                   <h2
                     id="x-danger-delete-title"
-                    className="mt-1 text-base font-bold tracking-tight text-red-50"
+                    className="mt-1 text-base font-semibold tracking-tight text-[var(--fg-primary)]"
                   >
                     Milah & Hapus Postingan X (Kecuali yang Di-Pin)
                   </h2>
-                  <p id="x-danger-delete-desc" className="mt-0.5 text-xs text-red-200/80">
-                    Pilih jenis postingan yang mau dihapus atau dilindungi. Reply, Repost, tweet
-                    dengan likes tinggi, atau tweet pilihanmu bisa dipertahankan secara selektif.
+                  <p id="x-danger-delete-desc" className="mt-0.5 text-xs text-[var(--fg-secondary)]">
+                    Aksi hapus bersifat <strong className="text-[var(--fg-primary)]">permanen</strong>.
+                    Atur filter atau pilih manual agar Reply, Repost, dan tweet penting tetap aman.
                   </p>
                 </div>
               </div>
@@ -609,7 +612,7 @@ function XDeleteTweetsModalInner({ open, onClose, onNotify }: XDeleteTweetsModal
                 whileTap={reduce || isRunning ? undefined : { transform: `scale(${scale.press})` }}
                 transition={pressSpring}
                 onClick={onClose}
-                className="rounded-lg border border-red-500/30 p-1.5 text-red-200 transition-colors [@media(hover:hover)_and_(pointer:fine)]:hover:bg-red-500/20 [@media(hover:hover)_and_(pointer:fine)]:hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                className="btn-ghost !min-h-8 !px-2 disabled:cursor-not-allowed disabled:opacity-40"
                 aria-label="Tutup dialog"
               >
                 <X className="h-4 w-4" />
@@ -619,29 +622,27 @@ function XDeleteTweetsModalInner({ open, onClose, onNotify }: XDeleteTweetsModal
             {/* Scrollable Body */}
             <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
               {loadingPreview && !preview ? (
-                <div className="flex flex-col items-center justify-center gap-2.5 rounded-xl border border-red-500/30 bg-red-950/30 py-12 text-center">
-                  <Loader2 className="h-6 w-6 animate-spin text-red-400" />
-                  <p className="text-xs text-red-200">
+                <div className="flex flex-col items-center justify-center gap-2.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] py-12 text-center">
+                  <Loader2 className="h-5 w-5 animate-spin text-[var(--fg-secondary)]" />
+                  <p className="text-xs text-[var(--fg-secondary)]">
                     Memindai profil X, tweet di-pin, replies & repost terbaru...
                   </p>
                 </div>
               ) : previewError ? (
-                <div className="rounded-xl border border-red-500/50 bg-red-950/60 p-4 text-xs text-red-200">
+                <div className="rounded-xl border border-[var(--signal-err-border)] bg-[var(--signal-err-bg)] p-4 text-xs">
                   <div className="flex items-start gap-2.5">
-                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--signal-err)]" />
                     <div className="space-y-2">
-                      <p className="font-semibold text-red-100">Gagal memindai akun X</p>
-                      <p>{previewError}</p>
-                      <motion.button
+                      <p className="font-semibold text-[var(--fg-primary)]">Gagal memindai akun X</p>
+                      <p className="text-[var(--fg-secondary)]">{previewError}</p>
+                      <button
                         type="button"
-                        whileTap={reduce ? undefined : { transform: `scale(${scale.press})` }}
-                        transition={pressSpring}
                         onClick={() => void loadPreviewAndStatus()}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-red-400/50 bg-red-600/25 px-3 py-1.5 font-medium text-red-100 transition-colors [@media(hover:hover)_and_(pointer:fine)]:hover:bg-red-600/40"
+                        className="btn-secondary !min-h-8 !px-3 !text-xs"
                       >
                         <RefreshCw className="h-3.5 w-3.5" />
                         Coba Pindai Ulang
-                      </motion.button>
+                      </button>
                     </div>
                   </div>
                 </div>
@@ -649,27 +650,29 @@ function XDeleteTweetsModalInner({ open, onClose, onNotify }: XDeleteTweetsModal
                 <>
                   {/* Account Summary + Pinned Protection Compact Strip */}
                   <div className="grid gap-3 sm:grid-cols-2">
-                    <div className="flex items-center justify-between gap-3 rounded-xl border border-red-500/35 bg-red-950/35 px-4 py-3">
+                    <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-4 py-3">
                       <div className="min-w-0">
-                        <div className="font-mono text-[10px] uppercase tracking-wider text-red-300/80">
+                        <div className="font-mono text-[10px] uppercase tracking-wider text-[var(--fg-secondary)]">
                           Akun Target
                         </div>
-                        <div className="mt-0.5 truncate text-sm font-semibold text-white">
+                        <div className="mt-0.5 truncate text-sm font-semibold text-[var(--fg-primary)]">
                           {preview.user.fullName}
                         </div>
-                        <div className="font-mono text-xs text-red-300">@{preview.user.userName}</div>
+                        <div className="font-mono text-xs text-[var(--fg-secondary)]">
+                          @{preview.user.userName}
+                        </div>
                       </div>
                       <div className="shrink-0 text-right font-mono">
-                        <div className="text-[10px] uppercase text-red-300/75">Total Profil</div>
-                        <div className="text-base font-bold tabular-nums text-red-100">
+                        <div className="text-[10px] uppercase text-[var(--fg-secondary)]">Total Profil</div>
+                        <div className="text-base font-bold tabular-nums text-[var(--fg-primary)]">
                           {preview.user.statusesCount.toLocaleString('id-ID')}
                         </div>
                       </div>
                     </div>
 
                     {preview.pinnedTweets.length > 0 ? (
-                      <div className="rounded-xl border border-emerald-500/45 bg-emerald-950/35 px-3.5 py-3">
-                        <div className="flex items-center justify-between gap-2 text-xs font-semibold text-emerald-300">
+                      <div className="rounded-xl border border-[var(--signal-live-border)] bg-[var(--signal-live-bg)] px-3.5 py-3">
+                        <div className="flex items-center justify-between gap-2 text-xs font-semibold text-[var(--signal-live)]">
                           <span className="inline-flex items-center gap-1.5">
                             <Pin className="h-3.5 w-3.5 shrink-0" />
                             Pin Dilindungi ({preview.pinnedTweets.length})
@@ -678,24 +681,24 @@ function XDeleteTweetsModalInner({ open, onClose, onNotify }: XDeleteTweetsModal
                             href={preview.pinnedTweets[0].url}
                             target="_blank"
                             rel="noreferrer"
-                            className="inline-flex items-center gap-0.5 font-mono text-[10px] text-emerald-300/80 hover:underline"
+                            className="inline-flex items-center gap-0.5 font-mono text-[10px] hover:underline"
                           >
                             Buka
                             <ExternalLink className="h-2.5 w-2.5" />
                           </a>
                         </div>
-                        <p className="mt-1 line-clamp-2 text-xs text-emerald-100/90">
+                        <p className="mt-1 line-clamp-2 text-xs text-[var(--fg-primary)]">
                           {preview.pinnedTweets[0].text}
                         </p>
                       </div>
                     ) : (
-                      <div className="rounded-xl border border-red-400/70 bg-red-900/45 px-3.5 py-3 text-xs text-red-100">
-                        <div className="flex items-center gap-1.5 font-bold text-red-50">
-                          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-red-300" />
-                          Tidak ada tweet di-pin!
+                      <div className="rounded-xl border border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)] px-3.5 py-3 text-xs">
+                        <div className="flex items-center gap-1.5 font-semibold text-[var(--signal-warn)]">
+                          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                          Belum ada tweet di-pin
                         </div>
-                        <p className="mt-1 text-[11px] text-red-200/90">
-                          Semua post yang cocok filter akan terhapus. Pin tweet di X atau tandai aman di bawah.
+                        <p className="mt-1 text-[11px] text-[var(--fg-secondary)]">
+                          Pin satu tweet di X dulu jika ingin menyisakannya, atau tandai aman di bawah.
                         </p>
                       </div>
                     )}
@@ -703,15 +706,15 @@ function XDeleteTweetsModalInner({ open, onClose, onNotify }: XDeleteTweetsModal
 
                   {/* Mode Switcher + Quick Presets */}
                   {!isRunning && (
-                    <div className="space-y-3 rounded-xl border border-red-500/35 bg-black/40 p-3.5">
+                    <div className="space-y-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 text-xs font-semibold text-red-100">
-                          <Filter className="h-3.5 w-3.5 text-red-400" />
+                        <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--fg-primary)]">
+                          <Filter className="h-3.5 w-3.5 text-[var(--fg-secondary)]" />
                           <span>Atur Pemilahan Hapus</span>
                         </div>
 
                         {/* Mode Pill Switch */}
-                        <div className="inline-flex rounded-lg border border-red-500/35 bg-black/60 p-0.5 text-[11px]">
+                        <div className="inline-flex rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-0.5 text-[11px]">
                           {(
                             [
                               { id: 'filter-bulk', label: 'Hapus Massal + Filter' },
@@ -725,14 +728,16 @@ function XDeleteTweetsModalInner({ open, onClose, onNotify }: XDeleteTweetsModal
                                 type="button"
                                 onClick={() => setSelectionMode(mode.id)}
                                 className={`relative rounded-md px-2.5 py-1 font-medium transition-colors ${
-                                  active ? 'text-white' : 'text-red-200/70 hover:text-red-100'
+                                  active
+                                    ? 'text-[var(--fg-primary)]'
+                                    : 'text-[var(--fg-secondary)] [@media(hover:hover)_and_(pointer:fine)]:hover:text-[var(--fg-primary)]'
                                 }`}
                               >
                                 {active && (
                                   <motion.span
                                     layoutId="x-cleaner-mode-pill"
                                     transition={selectionSpring}
-                                    className="absolute inset-0 rounded-md bg-red-600/85"
+                                    className="absolute inset-0 rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-xs"
                                   />
                                 )}
                                 <span className="relative z-10">{mode.label}</span>
@@ -745,7 +750,7 @@ function XDeleteTweetsModalInner({ open, onClose, onNotify }: XDeleteTweetsModal
                       {selectionMode === 'filter-bulk' ? (
                         <>
                           {/* 1-Click Preset Bar */}
-                          <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-red-500/25 bg-black/50 p-1">
+                          <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-1">
                             {PRESETS.map((preset) => {
                               const isSelected = activePreset === preset.id;
                               return (
@@ -755,21 +760,21 @@ function XDeleteTweetsModalInner({ open, onClose, onNotify }: XDeleteTweetsModal
                                   onClick={() => applyPreset(preset)}
                                   className={`relative rounded-lg px-2.5 py-2 text-left transition-colors ${
                                     isSelected
-                                      ? 'text-white'
-                                      : 'text-red-200/75 [@media(hover:hover)_and_(pointer:fine)]:hover:text-red-100'
+                                      ? 'text-[var(--fg-primary)]'
+                                      : 'text-[var(--fg-secondary)] [@media(hover:hover)_and_(pointer:fine)]:hover:text-[var(--fg-primary)]'
                                   }`}
                                 >
                                   {isSelected && (
                                     <motion.span
                                       layoutId="x-cleaner-preset-pill"
                                       transition={selectionSpring}
-                                      className="absolute inset-0 rounded-lg border border-red-400/50 bg-red-600/35"
+                                      className="absolute inset-0 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-xs"
                                     />
                                   )}
                                   <div className="relative z-10 text-xs font-semibold leading-tight">
                                     {preset.label}
                                   </div>
-                                  <div className="relative z-10 mt-0.5 font-mono text-[10px] text-red-200/75">
+                                  <div className="relative z-10 mt-0.5 font-mono text-[10px] text-[var(--fg-secondary)]">
                                     {preset.desc}
                                   </div>
                                 </button>
@@ -818,24 +823,28 @@ function XDeleteTweetsModalInner({ open, onClose, onNotify }: XDeleteTweetsModal
                                   aria-pressed={chip.active}
                                   className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left transition-colors ${
                                     chip.active
-                                      ? 'border-red-500/70 bg-red-600/20 text-red-50'
-                                      : 'border-emerald-500/45 bg-emerald-950/30 text-emerald-200'
+                                      ? 'border-[var(--signal-err-border)] bg-[var(--signal-err-bg)] text-[var(--fg-primary)]'
+                                      : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--fg-primary)]'
                                   }`}
                                 >
                                   <div className="min-w-0">
                                     <div className="flex items-center gap-1.5 text-xs font-semibold">
-                                      <Icon className="h-3.5 w-3.5 shrink-0" />
+                                      <Icon
+                                        className={`h-3.5 w-3.5 shrink-0 ${
+                                          chip.active ? 'text-[var(--signal-err)]' : 'text-[var(--fg-secondary)]'
+                                        }`}
+                                      />
                                       <span className="truncate">{chip.label}</span>
                                     </div>
                                     <div className="mt-0.5 font-mono text-[10px]">
                                       {chip.active ? (
-                                        <span className="text-red-300">AKAN DIHAPUS</span>
+                                        <span className="text-[var(--signal-err)]">AKAN DIHAPUS</span>
                                       ) : (
-                                        <span className="text-emerald-300">AMAN (TIDAK DIHAPUS)</span>
+                                        <span className="text-[var(--signal-live)]">AMAN (TIDAK DIHAPUS)</span>
                                       )}
                                     </div>
                                   </div>
-                                  <span className="shrink-0 rounded-md bg-black/40 px-1.5 py-0.5 font-mono text-[11px] tabular-nums">
+                                  <span className="shrink-0 rounded-md bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-[11px] tabular-nums text-[var(--fg-secondary)]">
                                     {chip.count}
                                   </span>
                                 </motion.button>
@@ -844,24 +853,24 @@ function XDeleteTweetsModalInner({ open, onClose, onNotify }: XDeleteTweetsModal
                           </div>
 
                           {/* Animated Disclosure: Filter Lanjutan */}
-                          <div className="rounded-xl border border-red-500/25 bg-black/35">
+                          <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
                             <button
                               type="button"
                               onClick={() => setAdvancedOpen((v) => !v)}
                               aria-expanded={advancedOpen}
-                              className="flex w-full items-center justify-between px-3.5 py-2.5 text-xs font-medium text-red-100 transition-colors [@media(hover:hover)_and_(pointer:fine)]:hover:text-white"
+                              className="flex w-full items-center justify-between px-3.5 py-2.5 text-xs font-medium text-[var(--fg-secondary)] transition-colors [@media(hover:hover)_and_(pointer:fine)]:hover:text-[var(--fg-primary)]"
                             >
                               <span className="inline-flex items-center gap-2">
-                                <SlidersHorizontal className="h-3.5 w-3.5 text-red-400" />
+                                <SlidersHorizontal className="h-3.5 w-3.5" />
                                 <span>Filter Lanjutan (Umur, Likes, Kata Kunci, Media)</span>
                                 {activeAdvancedCount > 0 && (
-                                  <span className="rounded-full bg-red-600 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
+                                  <span className="rounded-full bg-[var(--bg-active)] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--fg-primary)]">
                                     {activeAdvancedCount} aktif
                                   </span>
                                 )}
                               </span>
                               <ChevronDown
-                                className={`h-4 w-4 text-red-300 transition-transform duration-350 ease-[cubic-bezier(0.215,0.61,0.355,1)] ${
+                                className={`h-4 w-4 transition-transform duration-300 ease-[var(--ease-out)] ${
                                   advancedOpen ? 'rotate-180' : ''
                                 }`}
                               />
@@ -882,12 +891,12 @@ function XDeleteTweetsModalInner({ open, onClose, onNotify }: XDeleteTweetsModal
                                   transition={disclosureTransition}
                                   style={{ overflow: 'hidden' }}
                                 >
-                                  <div className="space-y-3 border-t border-red-500/20 px-3.5 py-3 text-xs">
+                                  <div className="space-y-3 border-t border-[var(--border-hairline)] px-3.5 py-3 text-xs">
                                     <div className="grid gap-3 sm:grid-cols-3">
                                       <div>
                                         <label
                                           htmlFor="x-clean-age"
-                                          className="mb-1 block font-mono text-[10px] uppercase text-red-200/80"
+                                          className="mb-1 block font-mono text-[10px] uppercase text-[var(--fg-secondary)]"
                                         >
                                           Hapus Jika Lebih Lama Dari
                                         </label>
@@ -895,7 +904,7 @@ function XDeleteTweetsModalInner({ open, onClose, onNotify }: XDeleteTweetsModal
                                           id="x-clean-age"
                                           value={olderThanDays}
                                           onChange={(e) => setOlderThanDays(Number(e.target.value))}
-                                          className="w-full rounded-lg border border-red-500/35 bg-black/70 px-2.5 py-1.5 text-xs text-red-50 focus:border-red-400 focus:outline-none"
+                                          className="field-input !min-h-8 !py-1 !text-xs"
                                         >
                                           {AGE_OPTIONS.map((o) => (
                                             <option key={o.value} value={o.value}>
@@ -908,7 +917,7 @@ function XDeleteTweetsModalInner({ open, onClose, onNotify }: XDeleteTweetsModal
                                       <div>
                                         <label
                                           htmlFor="x-clean-likes"
-                                          className="mb-1 block font-mono text-[10px] uppercase text-emerald-300/85"
+                                          className="mb-1 block font-mono text-[10px] uppercase text-[var(--fg-secondary)]"
                                         >
                                           Lindungi Tweet Populer
                                         </label>
@@ -916,7 +925,7 @@ function XDeleteTweetsModalInner({ open, onClose, onNotify }: XDeleteTweetsModal
                                           id="x-clean-likes"
                                           value={minLikesProtect}
                                           onChange={(e) => setMinLikesProtect(Number(e.target.value))}
-                                          className="w-full rounded-lg border border-emerald-500/35 bg-black/70 px-2.5 py-1.5 text-xs text-emerald-50 focus:border-emerald-400 focus:outline-none"
+                                          className="field-input !min-h-8 !py-1 !text-xs"
                                         >
                                           {LIKES_OPTIONS.map((o) => (
                                             <option key={o.value} value={o.value}>
@@ -929,7 +938,7 @@ function XDeleteTweetsModalInner({ open, onClose, onNotify }: XDeleteTweetsModal
                                       <div>
                                         <label
                                           htmlFor="x-clean-media"
-                                          className="mb-1 block font-mono text-[10px] uppercase text-red-200/80"
+                                          className="mb-1 block font-mono text-[10px] uppercase text-[var(--fg-secondary)]"
                                         >
                                           Filter Media
                                         </label>
@@ -939,7 +948,7 @@ function XDeleteTweetsModalInner({ open, onClose, onNotify }: XDeleteTweetsModal
                                           onChange={(e) =>
                                             setMediaFilter(e.target.value as XTweetCleanupMediaFilter)
                                           }
-                                          className="w-full rounded-lg border border-red-500/35 bg-black/70 px-2.5 py-1.5 text-xs text-red-50 focus:border-red-400 focus:outline-none"
+                                          className="field-input !min-h-8 !py-1 !text-xs"
                                         >
                                           <option value="all">Semua (Teks & Media)</option>
                                           <option value="with-media">Hanya yang Ada Foto/Video</option>
@@ -952,7 +961,7 @@ function XDeleteTweetsModalInner({ open, onClose, onNotify }: XDeleteTweetsModal
                                       <div>
                                         <label
                                           htmlFor="x-clean-exclude-kw"
-                                          className="mb-1 block font-mono text-[10px] uppercase text-emerald-300/85"
+                                          className="mb-1 block font-mono text-[10px] uppercase text-[var(--fg-secondary)]"
                                         >
                                           Lindungi Kata Kunci (pisah koma)
                                         </label>
@@ -962,13 +971,13 @@ function XDeleteTweetsModalInner({ open, onClose, onNotify }: XDeleteTweetsModal
                                           value={excludeKeywordsRaw}
                                           onChange={(e) => setExcludeKeywordsRaw(e.target.value)}
                                           placeholder="Mis. #penting, promo, giveaway"
-                                          className="w-full rounded-lg border border-emerald-500/35 bg-black/70 px-2.5 py-1.5 font-mono text-xs text-emerald-50 placeholder:text-zinc-500 focus:border-emerald-400 focus:outline-none"
+                                          className="field-input !min-h-8 !py-1 font-mono !text-xs"
                                         />
                                       </div>
                                       <div>
                                         <label
                                           htmlFor="x-clean-include-kw"
-                                          className="mb-1 block font-mono text-[10px] uppercase text-red-200/80"
+                                          className="mb-1 block font-mono text-[10px] uppercase text-[var(--fg-secondary)]"
                                         >
                                           Hanya Hapus Jika Ada Kata (opsional)
                                         </label>
@@ -978,7 +987,7 @@ function XDeleteTweetsModalInner({ open, onClose, onNotify }: XDeleteTweetsModal
                                           value={includeKeywordsRaw}
                                           onChange={(e) => setIncludeKeywordsRaw(e.target.value)}
                                           placeholder="Kosongkan untuk semua tweet"
-                                          className="w-full rounded-lg border border-red-500/35 bg-black/70 px-2.5 py-1.5 font-mono text-xs text-red-50 placeholder:text-zinc-500 focus:border-red-400 focus:outline-none"
+                                          className="field-input !min-h-8 !py-1 font-mono !text-xs"
                                         />
                                       </div>
                                     </div>
@@ -989,10 +998,9 @@ function XDeleteTweetsModalInner({ open, onClose, onNotify }: XDeleteTweetsModal
                           </div>
                         </>
                       ) : (
-                        <p className="rounded-lg border border-amber-500/35 bg-amber-950/30 px-3 py-2 text-xs text-amber-100">
+                        <p className="rounded-lg border border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)] px-3 py-2 text-xs text-[var(--fg-primary)]">
                           <strong>Mode Pilih Manual aktif:</strong> Hanya tweet yang kamu klik &
-                          centang merah di daftar bawah yang akan dihapus. Semua tweet lain di akun
-                          kamu tetap aman.
+                          pilih di daftar bawah yang akan dihapus. Semua tweet lain di akunmu tetap aman.
                         </p>
                       )}
                     </div>
@@ -1000,14 +1008,14 @@ function XDeleteTweetsModalInner({ open, onClose, onNotify }: XDeleteTweetsModal
 
                   {/* Interactive Pemilah Postingan List */}
                   {!isRunning && (
-                    <div className="space-y-2.5 rounded-xl border border-red-500/30 bg-black/40 p-3.5">
+                    <div className="space-y-2.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 text-xs font-semibold text-red-100">
+                        <div className="flex items-center gap-2 text-xs font-semibold text-[var(--fg-primary)]">
                           <span>Pemilah Postingan ({liveCounts.total} dipindai)</span>
-                          <span className="rounded bg-red-600/30 px-1.5 py-0.5 font-mono text-[10px] text-red-200">
+                          <span className="rounded bg-[var(--signal-err-bg)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--signal-err)]">
                             {liveCounts.deleteCount} hapus
                           </span>
-                          <span className="rounded bg-emerald-600/25 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
+                          <span className="rounded bg-[var(--signal-live-bg)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--signal-live)]">
                             {liveCounts.protectedCount} aman
                           </span>
                         </div>
@@ -1017,68 +1025,66 @@ function XDeleteTweetsModalInner({ open, onClose, onNotify }: XDeleteTweetsModal
                           whileTap={reduce ? undefined : { transform: `scale(${scale.press})` }}
                           transition={pressSpring}
                           onClick={() => void loadPreviewAndStatus()}
-                          className="inline-flex items-center gap-1 font-mono text-[10px] text-red-300 transition-colors [@media(hover:hover)_and_(pointer:fine)]:hover:text-red-100"
+                          className="inline-flex items-center gap-1 font-mono text-[10px] text-[var(--fg-secondary)] transition-colors [@media(hover:hover)_and_(pointer:fine)]:hover:text-[var(--fg-primary)]"
                         >
                           <RefreshCw className={`h-3 w-3 ${loadingPreview ? 'animate-spin' : ''}`} />
                           Pindai ulang
                         </motion.button>
                       </div>
 
-                      {/* Filter Tabs + Search + Sort */}
-                      <div className="flex flex-wrap items-center gap-2">
-                        <div className="flex flex-wrap items-center gap-1 rounded-lg border border-red-500/20 bg-black/50 p-0.5 text-[11px]">
-                          {(
-                            [
-                              { id: 'all', label: `Semua (${liveCounts.total})` },
-                              { id: 'delete', label: `Hapus (${liveCounts.deleteCount})` },
-                              { id: 'protected', label: `Aman (${liveCounts.protectedCount})` },
-                              { id: 'tweet', label: `Tweet (${liveCounts.tweets})` },
-                              { id: 'reply', label: `Reply (${liveCounts.replies})` },
-                              { id: 'retweet', label: `Repost (${liveCounts.retweets})` },
-                            ] as const
-                          ).map((tab) => {
-                            const active = listTab === tab.id;
-                            return (
-                              <button
-                                key={tab.id}
-                                type="button"
-                                onClick={() => setListTab(tab.id)}
-                                className={`relative rounded-md px-2 py-1 font-mono text-[10px] transition-colors ${
-                                  active
-                                    ? 'text-white'
-                                    : 'text-zinc-400 [@media(hover:hover)_and_(pointer:fine)]:hover:text-zinc-200'
-                                }`}
-                              >
-                                {active && (
-                                  <motion.span
-                                    layoutId="x-cleaner-list-tab"
-                                    transition={selectionSpring}
-                                    className="absolute inset-0 rounded-md bg-red-600/45"
-                                  />
-                                )}
-                                <span className="relative z-10">{tab.label}</span>
-                              </button>
-                            );
-                          })}
-                        </div>
+                      {/* Filter Tabs */}
+                      <div className="flex flex-wrap items-center gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-0.5 text-[11px]">
+                        {(
+                          [
+                            { id: 'all', label: `Semua (${liveCounts.total})` },
+                            { id: 'delete', label: `Hapus (${liveCounts.deleteCount})` },
+                            { id: 'protected', label: `Aman (${liveCounts.protectedCount})` },
+                            { id: 'tweet', label: `Tweet (${liveCounts.tweets})` },
+                            { id: 'reply', label: `Reply (${liveCounts.replies})` },
+                            { id: 'retweet', label: `Repost (${liveCounts.retweets})` },
+                          ] as const
+                        ).map((tab) => {
+                          const active = listTab === tab.id;
+                          return (
+                            <button
+                              key={tab.id}
+                              type="button"
+                              onClick={() => setListTab(tab.id)}
+                              className={`relative rounded-md px-2 py-1 font-mono text-[10px] transition-colors ${
+                                active
+                                  ? 'text-[var(--fg-primary)]'
+                                  : 'text-[var(--fg-secondary)] [@media(hover:hover)_and_(pointer:fine)]:hover:text-[var(--fg-primary)]'
+                              }`}
+                            >
+                              {active && (
+                                <motion.span
+                                  layoutId="x-cleaner-list-tab"
+                                  transition={selectionSpring}
+                                  className="absolute inset-0 rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)]"
+                                />
+                              )}
+                              <span className="relative z-10">{tab.label}</span>
+                            </button>
+                          );
+                        })}
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2">
                         <div className="relative min-w-0 flex-1">
-                          <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
+                          <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--fg-secondary)]" />
                           <input
                             type="text"
                             value={searchQuery}
                             onChange={(e) => setSearchQuery(e.target.value)}
                             placeholder="Cari isi tweet atau ID..."
-                            className="w-full rounded-lg border border-red-500/25 bg-black/60 py-1.5 pr-2.5 pl-8 text-xs text-red-50 placeholder:text-zinc-500 focus:border-red-400 focus:outline-none"
+                            className="field-input !min-h-8 !py-1 !pl-8 !text-xs"
                           />
                         </div>
                         <select
                           aria-label="Urutkan postingan"
                           value={sortOrder}
                           onChange={(e) => setSortOrder(e.target.value as SortOrder)}
-                          className="rounded-lg border border-red-500/25 bg-black/60 px-2.5 py-1.5 text-xs text-red-100 focus:border-red-400 focus:outline-none"
+                          className="field-input !min-h-8 !w-auto !py-1 !text-xs"
                         >
                           <option value="newest">Terbaru</option>
                           <option value="oldest">Terlama</option>
@@ -1090,7 +1096,7 @@ function XDeleteTweetsModalInner({ open, onClose, onNotify }: XDeleteTweetsModal
                       {/* Tweet Rows */}
                       <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
                         {visibleItems.length === 0 ? (
-                          <div className="rounded-lg border border-red-500/15 bg-black/30 py-6 text-center text-xs text-zinc-400">
+                          <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] py-6 text-center text-xs text-[var(--fg-secondary)]">
                             Tidak ada postingan pada filter ini.
                           </div>
                         ) : (
@@ -1107,23 +1113,15 @@ function XDeleteTweetsModalInner({ open, onClose, onNotify }: XDeleteTweetsModal
                                   transition={reflowSpring}
                                   className={`flex items-start justify-between gap-2.5 rounded-lg border px-3 py-2 text-xs transition-colors ${
                                     item.isPinned
-                                      ? 'border-emerald-500/45 bg-emerald-950/30'
+                                      ? 'border-[var(--signal-live-border)] bg-[var(--signal-live-bg)]'
                                       : willDel
-                                        ? 'border-red-500/30 bg-red-950/25'
-                                        : 'border-emerald-500/25 bg-emerald-950/15'
+                                        ? 'border-[var(--border-hairline)] border-l-2 border-l-[var(--signal-err)] bg-[var(--bg-surface)]'
+                                        : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] opacity-85'
                                   }`}
                                 >
                                   <div className="min-w-0 flex-1">
                                     <div className="flex flex-wrap items-center gap-1.5">
-                                      <span
-                                        className={`rounded px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase ${
-                                          item.kind === 'retweet'
-                                            ? 'bg-sky-500/20 text-sky-300'
-                                            : item.kind === 'reply'
-                                              ? 'bg-purple-500/20 text-purple-300'
-                                              : 'bg-zinc-700/70 text-zinc-200'
-                                        }`}
-                                      >
+                                      <span className="rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase text-[var(--fg-secondary)]">
                                         {item.kind === 'retweet'
                                           ? 'Repost'
                                           : item.kind === 'reply'
@@ -1131,33 +1129,39 @@ function XDeleteTweetsModalInner({ open, onClose, onNotify }: XDeleteTweetsModal
                                             : 'Tweet'}
                                       </span>
                                       {item.isPinned && (
-                                        <span className="inline-flex items-center gap-0.5 rounded bg-emerald-500/25 px-1.5 py-0.5 font-mono text-[9px] font-bold text-emerald-300">
+                                        <span className="inline-flex items-center gap-0.5 rounded bg-[var(--signal-live-bg)] px-1.5 py-0.5 font-mono text-[9px] font-semibold text-[var(--signal-live)]">
                                           <Pin className="h-2.5 w-2.5" />
                                           PINNED
                                         </span>
                                       )}
                                       {item.hasMedia && (
                                         <span
-                                          className="inline-flex items-center gap-0.5 font-mono text-[10px] text-zinc-400"
+                                          className="inline-flex items-center gap-0.5 font-mono text-[10px] text-[var(--fg-secondary)]"
                                           title="Memiliki media"
                                         >
                                           <ImageIcon className="h-3 w-3" />
                                         </span>
                                       )}
                                       {item.likeCount > 0 && (
-                                        <span className="inline-flex items-center gap-0.5 font-mono text-[10px] text-zinc-400 tabular-nums">
-                                          <Heart className="h-2.5 w-2.5 text-rose-400" />
+                                        <span className="inline-flex items-center gap-0.5 font-mono text-[10px] text-[var(--fg-secondary)] tabular-nums">
+                                          <Heart className="h-2.5 w-2.5" />
                                           {item.likeCount}
                                         </span>
                                       )}
-                                      {!willDel && item.skipReason && (
-                                        <span className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[9px] text-emerald-300">
-                                          <ShieldCheck className="h-2.5 w-2.5" />
-                                          {item.skipReason}
+                                      {willDel ? (
+                                        <span className="rounded bg-[var(--signal-err-bg)] px-1.5 py-0.5 font-mono text-[9px] font-medium text-[var(--signal-err)]">
+                                          Akan dihapus
                                         </span>
+                                      ) : (
+                                        item.skipReason && (
+                                          <span className="inline-flex items-center gap-1 rounded bg-[var(--signal-live-bg)] px-1.5 py-0.5 font-mono text-[9px] text-[var(--signal-live)]">
+                                            <ShieldCheck className="h-2.5 w-2.5" />
+                                            {item.skipReason}
+                                          </span>
+                                        )
                                       )}
                                     </div>
-                                    <p className="mt-1 line-clamp-2 break-words text-red-50/90">
+                                    <p className="mt-1 line-clamp-2 break-words text-[var(--fg-primary)]">
                                       {item.text || `(Tweet #${item.id})`}
                                     </p>
                                   </div>
@@ -1170,20 +1174,11 @@ function XDeleteTweetsModalInner({ open, onClose, onNotify }: XDeleteTweetsModal
                                       }
                                       transition={pressSpring}
                                       onClick={() => toggleItemProtection(item)}
-                                      className={`shrink-0 inline-flex items-center gap-1 rounded-md border px-2 py-1 font-mono text-[10px] font-semibold transition-colors ${
+                                      className={`shrink-0 inline-flex items-center gap-1 rounded-md border px-2 py-1 font-mono text-[10px] font-medium transition-colors ${
                                         willDel
-                                          ? 'border-emerald-500/45 bg-emerald-950/40 text-emerald-200 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-emerald-600 [@media(hover:hover)_and_(pointer:fine)]:hover:text-white'
-                                          : 'border-red-500/45 bg-red-950/40 text-red-200 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-red-600 [@media(hover:hover)_and_(pointer:fine)]:hover:text-white'
+                                          ? 'border-[var(--border-strong)] bg-[var(--bg-elevated)] text-[var(--fg-primary)] [@media(hover:hover)_and_(pointer:fine)]:hover:border-[var(--signal-live-border)] [@media(hover:hover)_and_(pointer:fine)]:hover:text-[var(--signal-live)]'
+                                          : 'border-[var(--signal-err-border)] bg-[var(--signal-err-bg)] text-[var(--signal-err)] [@media(hover:hover)_and_(pointer:fine)]:hover:opacity-85'
                                       }`}
-                                      title={
-                                        selectionMode === 'manual-pick'
-                                          ? willDel
-                                            ? 'Batalkan pilihan hapus'
-                                            : 'Pilih untuk dihapus'
-                                          : willDel
-                                            ? 'Lindungi tweet ini agar tidak dihapus'
-                                            : 'Kembalikan ke daftar hapus'
-                                      }
                                     >
                                       {selectionMode === 'manual-pick' ? (
                                         willDel ? (
@@ -1222,16 +1217,16 @@ function XDeleteTweetsModalInner({ open, onClose, onNotify }: XDeleteTweetsModal
                         animate={{ opacity: 1, filter: 'blur(0px)' }}
                         exit={{ opacity: 0, filter: blur.surface }}
                         transition={swapTransition}
-                        className="space-y-2.5 rounded-xl border border-red-500/45 bg-black/60 p-3.5"
+                        className="space-y-2.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] p-3.5"
                       >
                         <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-2 text-xs font-semibold text-red-100">
+                          <div className="flex items-center gap-2 text-xs font-semibold text-[var(--fg-primary)]">
                             {status.state === 'running' ? (
-                              <Loader2 className="h-4 w-4 animate-spin text-red-400" />
+                              <Loader2 className="h-4 w-4 animate-spin text-[var(--signal-err)]" />
                             ) : status.state === 'completed' ? (
-                              <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+                              <CheckCircle2 className="h-4 w-4 text-[var(--signal-live)]" />
                             ) : (
-                              <AlertTriangle className="h-4 w-4 text-amber-400" />
+                              <AlertTriangle className="h-4 w-4 text-[var(--signal-warn)]" />
                             )}
                             <AnimatePresence mode="popLayout">
                               <motion.span
@@ -1251,15 +1246,14 @@ function XDeleteTweetsModalInner({ open, onClose, onNotify }: XDeleteTweetsModal
                               </motion.span>
                             </AnimatePresence>
                           </div>
-                          <span className="font-mono text-[10px] uppercase text-red-300/80 tabular-nums">
+                          <span className="font-mono text-[10px] uppercase text-[var(--fg-secondary)] tabular-nums">
                             Dipindai: {status.scanned} ({progressPct}%)
                           </span>
                         </div>
 
-                        {/* Smooth clipped progress bar (translateX, never scaleX) */}
-                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-red-950/80">
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-elevated)]">
                           <motion.div
-                            className="h-full w-full rounded-full bg-gradient-to-r from-red-600 to-rose-400"
+                            className="h-full w-full rounded-full bg-[var(--signal-err)]"
                             initial={{ transform: 'translateX(-100%)' }}
                             animate={{
                               transform: `translateX(${reduce ? 0 : -(100 - Math.max(4, progressPct))}%)`,
@@ -1269,49 +1263,55 @@ function XDeleteTweetsModalInner({ open, onClose, onNotify }: XDeleteTweetsModal
                         </div>
 
                         <div className="grid grid-cols-5 gap-1.5 text-center font-mono">
-                          <div className="rounded-lg border border-red-500/25 bg-red-950/35 px-1.5 py-1.5">
-                            <div className="text-[9px] text-red-300/80">Terhapus</div>
-                            <div className="text-sm font-bold tabular-nums text-red-200">{status.deleted}</div>
+                          <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-1.5">
+                            <div className="text-[9px] text-[var(--fg-secondary)]">Terhapus</div>
+                            <div className="text-sm font-bold tabular-nums text-[var(--signal-err)]">
+                              {status.deleted}
+                            </div>
                           </div>
-                          <div className="rounded-lg border border-red-500/25 bg-red-950/35 px-1.5 py-1.5">
-                            <div className="text-[9px] text-red-300/80">Unretweet</div>
-                            <div className="text-sm font-bold tabular-nums text-red-200">{status.unretweeted}</div>
+                          <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-1.5">
+                            <div className="text-[9px] text-[var(--fg-secondary)]">Unretweet</div>
+                            <div className="text-sm font-bold tabular-nums text-[var(--signal-err)]">
+                              {status.unretweeted}
+                            </div>
                           </div>
-                          <div className="rounded-lg border border-emerald-500/30 bg-emerald-950/35 px-1.5 py-1.5">
-                            <div className="text-[9px] text-emerald-300/80">Pin Aman</div>
-                            <div className="text-sm font-bold tabular-nums text-emerald-300">
+                          <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-1.5">
+                            <div className="text-[9px] text-[var(--fg-secondary)]">Pin Aman</div>
+                            <div className="text-sm font-bold tabular-nums text-[var(--signal-live)]">
                               {status.skippedPinned}
                             </div>
                           </div>
-                          <div className="rounded-lg border border-emerald-500/25 bg-emerald-950/25 px-1.5 py-1.5">
-                            <div className="text-[9px] text-emerald-300/80">Filter Aman</div>
-                            <div className="text-sm font-bold tabular-nums text-emerald-200">
+                          <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-1.5">
+                            <div className="text-[9px] text-[var(--fg-secondary)]">Filter Aman</div>
+                            <div className="text-sm font-bold tabular-nums text-[var(--signal-live)]">
                               {status.skippedFiltered}
                             </div>
                           </div>
-                          <div className="rounded-lg border border-amber-500/25 bg-amber-950/30 px-1.5 py-1.5">
-                            <div className="text-[9px] text-amber-300/80">Gagal</div>
-                            <div className="text-sm font-bold tabular-nums text-amber-200">{status.failed}</div>
+                          <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-1.5">
+                            <div className="text-[9px] text-[var(--fg-secondary)]">Gagal</div>
+                            <div className="text-sm font-bold tabular-nums text-[var(--signal-warn)]">
+                              {status.failed}
+                            </div>
                           </div>
                         </div>
 
                         {status.lastError && (
-                          <p className="rounded-lg border border-red-500/40 bg-red-950/60 px-2.5 py-1.5 text-xs text-red-200">
+                          <p className="rounded-lg border border-[var(--signal-err-border)] bg-[var(--signal-err-bg)] px-2.5 py-1.5 text-xs text-[var(--signal-err)]">
                             {status.lastError}
                           </p>
                         )}
 
                         {status.recentLogs.length > 0 && (
-                          <div className="max-h-32 overflow-y-auto rounded-lg border border-red-500/20 bg-black/70 p-2 font-mono text-[11px] leading-relaxed">
+                          <div className="max-h-32 overflow-y-auto rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-2 font-mono text-[11px] leading-relaxed">
                             {status.recentLogs.slice(-12).map((log, i) => (
                               <div
                                 key={`${log.time}-${i}`}
                                 className={
                                   log.level === 'error'
-                                    ? 'text-red-400'
+                                    ? 'text-[var(--signal-err)]'
                                     : log.level === 'warn'
-                                      ? 'text-amber-300'
-                                      : 'text-zinc-300'
+                                      ? 'text-[var(--signal-warn)]'
+                                      : 'text-[var(--fg-secondary)]'
                                 }
                               >
                                 {log.message}
@@ -1325,13 +1325,13 @@ function XDeleteTweetsModalInner({ open, onClose, onNotify }: XDeleteTweetsModal
 
                   {/* Mandatory Typed Confirmation Guard */}
                   {!isRunning && (
-                    <div className="rounded-xl border border-red-500/60 bg-red-950/50 p-3.5">
+                    <div className="rounded-xl border border-[var(--signal-err-border)] bg-[var(--signal-err-bg)] p-3.5">
                       <label
                         htmlFor="x-delete-confirm-input"
-                        className="block text-xs font-medium text-red-100"
+                        className="block text-xs font-medium text-[var(--fg-primary)]"
                       >
                         Konfirmasi penghapusan permanen — ketik persis:{' '}
-                        <code className="rounded bg-red-500/25 px-1.5 py-0.5 font-mono font-bold text-red-200 select-all">
+                        <code className="rounded bg-[var(--bg-surface)] px-1.5 py-0.5 font-mono font-semibold text-[var(--signal-err)] select-all">
                           {expectedPhrase}
                         </code>
                       </label>
@@ -1343,7 +1343,7 @@ function XDeleteTweetsModalInner({ open, onClose, onNotify }: XDeleteTweetsModal
                         value={confirmText}
                         onChange={(e) => setConfirmText(e.target.value)}
                         placeholder={expectedPhrase}
-                        className="mt-2 w-full rounded-lg border border-red-500/60 bg-black/70 px-3 py-2 font-mono text-xs text-red-50 placeholder:text-red-300/35 focus:border-red-400 focus:ring-2 focus:ring-red-500/40 focus:outline-none"
+                        className="field-input mt-2 font-mono !text-xs"
                       />
                     </div>
                   )}
@@ -1352,10 +1352,10 @@ function XDeleteTweetsModalInner({ open, onClose, onNotify }: XDeleteTweetsModal
             </div>
 
             {/* Footer Actions */}
-            <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-red-500/35 bg-red-950/55 px-5 py-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-[var(--border-hairline)] bg-[var(--bg-canvas)]/60 px-5 py-3.5">
               {isRunning ? (
                 <>
-                  <span className="font-mono text-[11px] text-red-200/80">
+                  <span className="font-mono text-[11px] text-[var(--fg-secondary)]">
                     Jeda aman ~1.2 detik/tweet aktif untuk menjaga keamanan akun X.
                   </span>
                   <motion.button
@@ -1364,7 +1364,7 @@ function XDeleteTweetsModalInner({ open, onClose, onNotify }: XDeleteTweetsModal
                     whileTap={reduce ? undefined : { transform: `scale(${scale.press})` }}
                     transition={pressSpring}
                     onClick={() => void handleCancel()}
-                    className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-red-300/60 bg-red-600 px-4 text-xs font-bold text-white transition-colors [@media(hover:hover)_and_(pointer:fine)]:hover:bg-red-500 disabled:opacity-50"
+                    className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-red-600 px-4 text-xs font-semibold text-white transition-colors [@media(hover:hover)_and_(pointer:fine)]:hover:bg-red-500 disabled:opacity-50"
                   >
                     <Square className="h-3.5 w-3.5 fill-current" />
                     {cancelling ? 'Menghentikan...' : 'Hentikan Sekarang'}
@@ -1372,22 +1372,20 @@ function XDeleteTweetsModalInner({ open, onClose, onNotify }: XDeleteTweetsModal
                 </>
               ) : (
                 <>
-                  <motion.button
+                  <button
                     type="button"
-                    whileTap={reduce ? undefined : { transform: `scale(${scale.press})` }}
-                    transition={pressSpring}
                     onClick={onClose}
-                    className="inline-flex min-h-9 items-center rounded-lg border border-red-500/35 bg-transparent px-3.5 text-xs font-medium text-red-200 transition-colors [@media(hover:hover)_and_(pointer:fine)]:hover:bg-red-500/15 [@media(hover:hover)_and_(pointer:fine)]:hover:text-white"
+                    className="btn-secondary !min-h-9 !px-3.5 !text-xs"
                   >
                     Batal
-                  </motion.button>
+                  </button>
                   <motion.button
                     type="button"
                     disabled={!canStart}
                     whileTap={reduce || !canStart ? undefined : { transform: `scale(${scale.press})` }}
                     transition={pressSpring}
                     onClick={() => void handleStartDelete()}
-                    className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-red-600 px-4 text-xs font-bold text-white shadow-[0_0_24px_rgba(220,38,38,0.45)] transition-colors [@media(hover:hover)_and_(pointer:fine)]:hover:bg-red-500 disabled:cursor-not-allowed disabled:bg-red-900/50 disabled:text-red-300/50 disabled:shadow-none"
+                    className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-red-600 px-4 text-xs font-semibold text-white transition-colors [@media(hover:hover)_and_(pointer:fine)]:hover:bg-red-500 disabled:cursor-not-allowed disabled:opacity-35"
                   >
                     {starting ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />

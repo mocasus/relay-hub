@@ -2,6 +2,32 @@
 
 Catatan lengkap setiap pembaruan, perbaikan, dan fungsi pada RelayHub.
 
+## v2.2.0 — 2026-12-14
+
+### Video TikTok Otomatis (MP4 & Slideshow) + Streaming Media Proxy
+- **Resolver Video TikTok Just-in-Time (`src/server/engine/tiktok-media.ts`)**: Sumber TikTok (`@username` publik maupun bridge RSSHub) kini otomatis mengunduh file video `MP4` bersih tanpa watermark (serta mendeteksi post slideshow foto TikTok) tepat saat pengiriman berlangsung — hemat kuota & tidak basi meski antrean tertunda Quiet Hours.
+- **Regional Embed CDN + Multi-Fallback**: Memprioritaskan TikTok official regional embed `playAddr` (dengan cookie sesi, `Referer`, cache per akun 3 menit, deduplikasi in-flight, dan auto-retry 3x saat koneksi putus sesaat), diikuti fallback TikWM API/proxy, lalu fallback aman ke thumbnail + link jika ukuran melampaui batas.
+- **Streaming `/api/media-proxy` (`206 Partial Content`)**: Proxy media kini melakukan streaming langsung (`Readable.fromWeb().pipe(res)`) tanpa kompresi gzip untuk video, lengkap dengan `poster` thumbnail dan `preload="none"` di Pratinjau agar membuka 10 video sekaligus tetap ringan dan cepat.
+- **Upload Video Discord (`src/server/adapters/destinations/discord.ts`)**: Adapter Discord Webhook kini mendukung upload video MP4 multipart hingga `10 MB` dengan fallback otomatis ke embed thumbnail + tautan sumber jika ukuran video di atas batas Discord.
+- **Upgrade Item TikTok Lama Otomatis (`src/server/db/repositories.ts`)**: Item TikTok lama yang sebelumnya tersimpan sebagai cover foto otomatis di-upgrade ke metadata video MP4 saat poll ulang atau saat klik **Kirim Langsung** dari Pratinjau.
+
+### Pembersih & Pemilah Postingan X (Hapus Massal Kecuali yang Di-Pin)
+- **X Account Tweet Cleaner (`src/server/engine/x-cleaner.ts`, `/api/settings/x-cleaner/*`)**: Hapus massal postingan pada akun Cookie X aktif sambil **melindungi tweet yang di-pin (`pinnedTweets`) secara ketat** di server, membedakan tweet/reply milik sendiri (`unpost`) vs repost (`unretweet`), serta melewati tweet akun lain dalam thread.
+- **Filter Lanjutan & Pemilah Interaktif (`web/src/components/XDeleteTweetsModal.tsx`)**:
+  - Default paling aman (**Hanya Tweet Asli** — Replies & Repost otomatis dilindungi), 3 preset cepat, dan 3 toggle kategori independen (`Tweet Asli`, `Replies`, `Repost / RT`) dengan hitungan live.
+  - Filter lanjutan: umur minimum (`> 7 / 30 / 90 / 365 hari`), lindungi tweet populer (`Likes ≥ 10 / 50 / 100 / 500`), filter media (`Semua` / `Khusus Media` / `Khusus Teks`), kata kunci dilindungi (`excludeKeywords`), dan filter kata wajib (`includeKeywords`).
+  - **2 Mode Pemilihan**: *Hapus Massal + Filter* (klik **Lindungi** per tweet untuk dikecualikan) dan *Pilih Manual* (`onlyIds` untuk menghapus hanya tweet tertentu), lengkap dengan pencarian, urutan (`Terbaru`, `Terlama`, `Likes Terbanyak`, `Tipe`), konfirmasi ketik `HAPUS @username`, jeda anti-ban `~1.2s`, auto-stop saat `HTTP 429`, dan tombol **Hentikan Sekarang**.
+
+### Source Catalog, Smart Discovery, Multi-Media & Auto-Dedup
+- **Source Catalog & Smart Discovery (`src/server/catalog/`, `SmartAddModal.tsx`)**: Katalog sumber terkurasi berbasis topik, pencarian cepat, dan penemuan akun langsung lintas X, Bluesky, dan GitHub Releases (`POST /api/sources/from-catalog`, `GET /api/catalog/*`, `GET /api/discover/*`).
+- **Multi-Media Publishing & Auto-Dedup Lanjutan**: Dukungan pengiriman multi-foto & media campuran pada WhatsApp Baileys, WAHA, dan Telegram `sendMediaGroup`; peningkatan deduplikasi lintas sumber (`tests/dedup.test.ts`); sinkronisasi driver/sesi WAHA + pindai grup cepat; kompresi respons HTTP (`compression`); serta dukungan Trakteer & ikon SVG brand lokal.
+
+### Polish UI/UX & Sistem Motion (`@animate-ui/react`, `motion`)
+- **Kalibrasi Motion Global (`web/src/index.css`, `web/src/main.tsx`)**: Menyatukan seluruh kurva ke token `--ease-out` (`cubic-bezier(0.23, 1, 0.32, 1)`) & `--ease-drawer` (`cubic-bezier(0.32, 0.72, 0, 1)`), menghapus `transition-all`, menggeser progress bar lewat `translateX` GPU-composited, membatasi efek hover ke pointer desktop (`hover:hover`), dan mengubah `prefers-reduced-motion` menjadi fade lembut tanpa gerakan.
+- **Dialog Dangerous yang Tenang & Nyaman di Mata**: Mengganti tema merah penuh pada dialog hapus tweet X menjadi permukaan True-Black Minimal / Light neutral dengan aksen merah terukur hanya pada header badge, status hapus, dan tombol eksekusi destruktif, lengkap dengan transisi modal presisi, gliding tab indicator (`layoutId`), dan disclosure animasi.
+
+---
+
 ## v2.1.0 — 2026-12-08
 
 ### Dual-Interface: Split Ops Console TUI, Interactive Launcher & Scriptable CLI

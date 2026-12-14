@@ -741,7 +741,7 @@ export function createApiRouter(deps: {
     res.json({
       ok: true,
       time: new Date().toISOString(),
-      version: '2.1.0',
+      version: '2.2.0',
       guiEnabled: serveGui,
     });
   });

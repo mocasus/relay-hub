@@ -7,7 +7,7 @@
 Self-hosted multi-platform auto-post hub built on Node.js 24 (`node:sqlite`), Express, React, and a native terminal console. Monitor **10 sources** and publish automatically to **5 destinations** with multi-workspace isolation, a multi-account WhatsApp pool, local media uploads, and Sharp watermarking—no PostgreSQL or Redis required.
 
 <p align="left">
-  <a href="https://github.com/mocasus/relay-hub/releases"><img src="https://img.shields.io/badge/version-2.1.0-18181b?style=flat&labelColor=27272a" alt="Version 2.1.0" /></a>
+  <a href="https://github.com/mocasus/relay-hub/releases"><img src="https://img.shields.io/badge/version-2.2.0-18181b?style=flat&labelColor=27272a" alt="Version 2.2.0" /></a>
   <img src="https://img.shields.io/badge/node-%3E%3D24.0.0-18181b?style=flat&labelColor=27272a" alt="Node.js >=24" />
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-18181b?style=flat&labelColor=27272a" alt="MIT License" /></a>
   <a href="https://github.com/mocasus/relay-hub/stargazers"><img src="https://img.shields.io/github/stars/mocasus/relay-hub?style=flat&labelColor=27272a&color=18181b" alt="GitHub Stars" /></a>
@@ -160,8 +160,8 @@ Run `npm link` once to use `relayhub` from any directory. Every subcommand suppo
 | :--- | :--- | :--- |
 | <img src="./docs/icons/whatsapp.svg" width="18" height="18" align="absmiddle" alt="" /> &nbsp;**WhatsApp Channels** | `whatsapp-channel` | `@newsletter` publishing via Baileys or WAHA, `OWNER`/`ADMIN` auto-discovery, invite resolver |
 | <img src="./docs/icons/whatsapp.svg" width="18" height="18" align="absmiddle" alt="" /> &nbsp;**WhatsApp Groups** | `whatsapp-group` | `@g.us` publishing with 1-click group scan from any linked account |
-| <img src="./docs/icons/telegram.svg" width="18" height="18" align="absmiddle" alt="" /> &nbsp;**Telegram** | `telegram` | Bot API text, photo, and MP4 video delivery |
-| <img src="./docs/icons/discord.svg" width="18" height="18" align="absmiddle" alt="" /> &nbsp;**Discord** | `discord` | Webhook embeds and media attachments |
+| <img src="./docs/icons/telegram.svg" width="18" height="18" align="absmiddle" alt="" /> &nbsp;**Telegram** | `telegram` | Bot API text, multi-photo/video `sendMediaGroup`, and MP4 video delivery |
+| <img src="./docs/icons/discord.svg" width="18" height="18" align="absmiddle" alt="" /> &nbsp;**Discord** | `discord` | Webhook embeds, photo attachments, and multipart MP4 video uploads (`<= 10 MB` with thumbnail fallback) |
 | <img src="./docs/icons/webhook.svg" width="18" height="18" align="absmiddle" alt="" /> &nbsp;**Outbound Webhook** | `webhook-out` | Structured JSON `POST` payload with optional secret header |
 
 ---
@@ -188,10 +188,16 @@ Run `npm link` once to use `relayhub` from any directory. Every subcommand suppo
 ### Multi-Workspace & WhatsApp Pool
 Isolate Sources, Destinations, Routes, Queue, Compose, Analytics, Relay Mode (`Autopilot`, `Kurasi`, `Standby`), and default Watermark per brand from the **Workspace Switcher**. Link multiple WhatsApp numbers in isolated sessions (`data/baileys-auth-<id>`) while sharing global X cookies.
 
-### Smart Routing & Curation
+### Smart Routing, Source Discovery & Curation
+- **Source Catalog & Smart Discovery**: Browse curated topic clusters and search live X, Bluesky, and GitHub Releases accounts right inside **Sources → Smart Add**, adding validated sources in one click.
 - **Batch Fan-Out**: Map multiple sources to multiple destinations in one step (`POST /api/routes/batch`) with custom templates, keyword/regex/media filters, URL & `RT @user:` stripping, find-and-replace rules, and overnight Quiet Hours.
 - **Anti-Double-Post**: Fingerprints normalized text (SHA-256), canonical URLs, first-line titles, media keys, and near-duplicate text similarity (containment ≥85%) across a configurable `1–168h` window (default `48h`) so mirrored stories never publish twice to the same destination; skipped deliveries show the reason (source + URL/judul/teks/media/isi mirip) in Queue.
-- **Rich Preview Curator**: Inspect recent posts with proxied images and video playback, see `Posted` / `Unposted` status, edit captions inline, and publish selectively.
+- **Automatic TikTok MP4 Video & Slideshow Relaying**: Resolves TikTok profile videos just-in-time via regional TikTok embed CDN (with session cookies, per-author cache, and 3x transient retry) plus TikWM fallback for photo slideshows, delivering clean MP4 buffers to WhatsApp, Telegram, and Discord—and streaming `206 Partial Content` playback inside the Preview Drawer.
+- **Rich Preview Curator**: Inspect recent posts with proxied images and streaming video playback, see `Posted` / `Unposted` status, edit captions inline, and publish selectively.
+
+### X Account Bulk Tweet Cleaner (Pin-Protected)
+- **Selective Bulk Deletion (`Settings → Zona Bahaya`)**: Clean posts on your active X Cookie account while strictly protecting **pinned tweets** (`pinnedTweets`).
+- **Granular Filters & Cherry-Pick**: Defaults safely to **Original Tweets Only** (keeping Replies & Reposts untouched unless enabled), with quick presets, independent toggles (`Tweet Asli`, `Replies`, `Repost`), age threshold (`> 7–365d`), high-likes protection, media filter, keyword protect/include lists, per-tweet **Lindungi** / **Pilih Manual** selection, server-enforced `HAPUS @username` confirmation, anti-ban pacing, and instant cancellation.
 
 ### Compose Studio, Local Media & Watermarking
 - **Local Uploads (`data/uploads/`)**: Drag-and-drop photos (up to 15 MB) and MP4 videos (up to 50 MB) directly in Compose. Media ships as native buffers with no external file host.
@@ -320,8 +326,9 @@ src/
 └── server/
     ├── index.ts             # Express bootstrap, auto-resume & graceful shutdown
     ├── db/                  # Node 24 SQLite schema, migrations & repositories
-    ├── api/routes.ts        # REST API, uploads, diagnostics & SSE (/api/events)
-    ├── engine/              # Poller (auto-backoff), Worker, Scheduler, Alerts, Dedup, Watermark
+    ├── api/routes.ts        # REST API, media-proxy streaming, catalog, X cleaner & SSE (/api/events)
+    ├── catalog/             # Curated topic clusters & smart source discovery helpers
+    ├── engine/              # Poller, Worker, Scheduler, Alerts, Dedup, Watermark, TikTok Media & X Cleaner
     └── adapters/
         ├── sources/         # X, YouTube, Telegram, Bluesky, IG, TikTok, Threads, GitHub, RSS, Webhook
         └── destinations/    # WhatsApp Channels & Groups (Baileys/WAHA), Telegram, Discord, Webhook Out
@@ -339,7 +346,7 @@ npm run build       # Build server/CLI (tsc) and web bundle (vite)
 
 </details>
 
-See [CHANGELOG.md](./CHANGELOG.md) for the full release history (`v1.0.0` – `v2.1.0`).
+See [CHANGELOG.md](./CHANGELOG.md) for the full release history (`v1.0.0` – `v2.2.0`).
 
 ---
 

@@ -47,14 +47,14 @@ export function TrakteerModal({ open, onClose, onNotify }: TrakteerModalProps) {
 
   return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
+      className="animate-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-labelledby="trakteer-modal-title"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-sm rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-5 shadow-2xl"
+        className="animate-modal w-full max-w-sm rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-5 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-3">
@@ -111,7 +111,7 @@ export function TrakteerModal({ open, onClose, onNotify }: TrakteerModalProps) {
                   key={qty}
                   type="button"
                   onClick={() => setQuantity(qty)}
-                  className={`min-h-8 rounded-lg font-mono text-xs font-medium tabular-nums transition-all ${
+                  className={`min-h-8 rounded-lg font-mono text-xs font-medium tabular-nums transition-colors duration-150 ${
                     active
                       ? 'border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--fg-primary)] shadow-xs'
                       : 'border border-transparent text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
