@@ -6,6 +6,7 @@ import type {
 } from '../../../shared/types.js';
 import type { SourceAdapter } from './types.js';
 import { parseRssFeedXml } from './rss.js';
+import { extractTikTokVideoId, isTikTokVideoUrl } from '../../engine/tiktok-media.js';
 
 export function cleanTikTokUsername(raw: string): string {
   return (
@@ -24,11 +25,29 @@ async function fetchViaRssBridge(feedUrl: string, username: string): Promise<Nor
   });
   if (!res.ok) throw new Error(`Bridge HTTP ${res.status}`);
   const xml = await res.text();
-  return parseRssFeedXml(xml, `@${username}`).map((post) => ({
-    ...post,
-    sourceType: 'tiktok',
-    authorHandle: username,
-  }));
+  return parseRssFeedXml(xml, `@${username}`).map((post) => {
+    const hasVideo = post.media.some((m) => m.type === 'video' || m.type === 'gif');
+    let media = post.media;
+    if (!hasVideo && isTikTokVideoUrl(post.url)) {
+      const videoId = extractTikTokVideoId(post.url) || post.externalId;
+      const firstImage = post.media.find((m) => m.type === 'image');
+      media = [
+        {
+          type: 'video',
+          url: post.url,
+          mimeType: 'video/mp4',
+          filename: `tiktok-${videoId}.mp4`,
+          ...(firstImage?.url ? { thumbnailUrl: firstImage.url } : {}),
+        },
+      ];
+    }
+    return {
+      ...post,
+      sourceType: 'tiktok',
+      authorHandle: username,
+      media,
+    };
+  });
 }
 
 function decodeTikTokSnowflakeIso(id: string): string {
@@ -95,9 +114,16 @@ async function fetchViaOfficialEmbed(username: string): Promise<NormalizedPost[]
       const author = item.authorUniqueId || handle;
       const desc = String(item.desc ?? '').trim();
       const cover = item.coverUrl || item.originCoverUrl || '';
-      const media: MediaAttachment[] = cover
-        ? [{ type: 'image', url: cover, mimeType: 'image/jpeg', filename: `tiktok-${id}.jpg` }]
-        : [];
+      const videoUrl = `https://www.tiktok.com/@${author}/video/${id}`;
+      const media: MediaAttachment[] = [
+        {
+          type: 'video',
+          url: videoUrl,
+          mimeType: 'video/mp4',
+          filename: `tiktok-${id}.mp4`,
+          ...(cover ? { thumbnailUrl: cover } : {}),
+        },
+      ];
       const publishedAt = item.createTime
         ? new Date(item.createTime * 1000).toISOString()
         : decodeTikTokSnowflakeIso(id);
@@ -108,7 +134,7 @@ async function fetchViaOfficialEmbed(username: string): Promise<NormalizedPost[]
         authorHandle: author,
         authorName,
         text: desc || `Video TikTok baru dari @${author}`,
-        url: `https://www.tiktok.com/@${author}/video/${id}`,
+        url: videoUrl,
         publishedAt,
         media,
         metadata: {},
@@ -146,10 +172,36 @@ async function fetchViaPublicProfile(username: string): Promise<NormalizedPost[]
       const id = String(item.id);
       const desc = String(item.desc ?? '').trim();
       const videoObj = item.video as { cover?: string; playAddr?: string } | undefined;
+      const imagePost = item.imagePost as
+        | { images?: Array<{ imageURL?: { urlList?: string[] } }> }
+        | undefined;
+      const videoUrl = `https://www.tiktok.com/@${username}/video/${id}`;
       const media: MediaAttachment[] = [];
-      if (videoObj?.cover) {
-        media.push({ type: 'image', url: videoObj.cover, mimeType: 'image/jpeg', filename: 'thumb.jpg' });
+
+      const slideImages = (imagePost?.images ?? [])
+        .map((img) => img?.imageURL?.urlList?.[0])
+        .filter((u): u is string => Boolean(u))
+        .slice(0, 10);
+
+      if (slideImages.length > 0) {
+        slideImages.forEach((imgUrl, idx) => {
+          media.push({
+            type: 'image',
+            url: imgUrl,
+            mimeType: 'image/jpeg',
+            filename: `tiktok-${id}-${idx + 1}.jpg`,
+          });
+        });
+      } else {
+        media.push({
+          type: 'video',
+          url: videoUrl,
+          mimeType: 'video/mp4',
+          filename: `tiktok-${id}.mp4`,
+          ...(videoObj?.cover ? { thumbnailUrl: videoObj.cover } : {}),
+        });
       }
+
       const createTime = Number(item.createTime ?? 0);
       return {
         externalId: id,
@@ -157,7 +209,7 @@ async function fetchViaPublicProfile(username: string): Promise<NormalizedPost[]
         authorHandle: username,
         authorName: `@${username}`,
         text: desc || `Video TikTok baru dari @${username}`,
-        url: `https://www.tiktok.com/@${username}/video/${id}`,
+        url: videoUrl,
         publishedAt: createTime ? new Date(createTime * 1000).toISOString() : decodeTikTokSnowflakeIso(id),
         media,
         metadata: {},

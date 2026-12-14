@@ -30,6 +30,7 @@ export interface MediaAttachment {
   url: string;
   mimeType?: string;
   filename?: string;
+  thumbnailUrl?: string;
 }
 
 export interface NormalizedPost {

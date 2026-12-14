@@ -9,6 +9,7 @@ import type {
 } from '../../shared/types.js';
 import type { PreparedMediaAttachment } from '../adapters/destinations/types.js';
 import { logger } from '../logger.js';
+import { isTikTokVideoUrl, resolveTikTokMedia } from './tiktok-media.js';
 
 type SharpFactory = (typeof import('sharp'))['default'];
 let sharpLoader: Promise<SharpFactory | null> | null = null;
@@ -471,15 +472,49 @@ function readLocalUploadBuffer(url: string, dataDir?: string): { buffer: Buffer;
 export async function prepareMediaWithWatermark(
   media: MediaAttachment[],
   rawConfig?: WatermarkConfig,
-  dataDir?: string
+  dataDir?: string,
+  opts?: { fetchImpl?: typeof fetch; maxTikTokBytes?: number }
 ): Promise<PreparedMediaAttachment[]> {
   if (!media.length) return media;
 
+  const fetchImpl = opts?.fetchImpl ?? fetch;
   const cfg = rawConfig ? sanitizeWatermarkConfig(rawConfig) : DEFAULT_WATERMARK_CONFIG;
   const shouldWatermark =
     cfg.enabled &&
     (Boolean(cfg.text.trim()) ||
       ((cfg.mode === 'logo' || cfg.mode === 'logo-text') && Boolean(cfg.logoFilename)));
+
+  const maybeWatermarkRemoteImage = async (
+    imgItem: MediaAttachment
+  ): Promise<PreparedMediaAttachment> => {
+    if (!shouldWatermark || imgItem.type !== 'image' || !/^https?:\/\//i.test(imgItem.url)) {
+      return imgItem;
+    }
+    try {
+      const res = await fetchImpl(imgItem.url, {
+        headers: { 'User-Agent': 'RelayHub/2.0' },
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+      const arr = await res.arrayBuffer();
+      if (arr.byteLength === 0 || arr.byteLength > MAX_IMAGE_BYTES) {
+        throw new Error(`Ukuran gambar tidak valid (${arr.byteLength} byte)`);
+      }
+
+      const watermarked = await applyWatermarkToImageBuffer(Buffer.from(arr), cfg, dataDir);
+      return {
+        ...imgItem,
+        buffer: watermarked.buffer,
+        mimeType: watermarked.mimeType,
+        filename: watermarked.mimeType === 'image/png' ? 'watermarked.png' : 'watermarked.jpg',
+      };
+    } catch (err) {
+      logger.warn({ err, url: imgItem.url }, 'Auto watermark failed, falling back to original image URL');
+      return imgItem;
+    }
+  };
 
   const output: PreparedMediaAttachment[] = [];
 
@@ -509,35 +544,51 @@ export async function prepareMediaWithWatermark(
       continue;
     }
 
-    if (!shouldWatermark || item.type !== 'image' || !/^https?:\/\//i.test(item.url)) {
-      output.push(item);
+    // Just-in-time TikTok video / photo-slideshow resolution right before delivery
+    if ((item.type === 'video' || item.type === 'gif') && isTikTokVideoUrl(item.url)) {
+      const resolved = await resolveTikTokMedia(item.url, {
+        fetchImpl,
+        maxBytes: opts?.maxTikTokBytes,
+      });
+      if (resolved?.kind === 'video') {
+        output.push({
+          ...item,
+          buffer: resolved.buffer,
+          mimeType: resolved.mimeType,
+          filename: item.filename || resolved.filename,
+        });
+        continue;
+      }
+      if (resolved?.kind === 'images') {
+        for (const slide of resolved.items) {
+          output.push(
+            await maybeWatermarkRemoteImage({
+              type: 'image',
+              url: slide.url,
+              mimeType: slide.mimeType,
+              filename: slide.filename,
+            })
+          );
+        }
+        continue;
+      }
+      if (item.thumbnailUrl && /^https?:\/\//i.test(item.thumbnailUrl)) {
+        logger.warn({ url: item.url }, 'TikTok video unavailable, falling back to thumbnail cover');
+        output.push(
+          await maybeWatermarkRemoteImage({
+            type: 'image',
+            url: item.thumbnailUrl,
+            mimeType: 'image/jpeg',
+            filename: 'tiktok-cover.jpg',
+          })
+        );
+      } else {
+        logger.warn({ url: item.url }, 'TikTok video unavailable without thumbnail, sending text only');
+      }
       continue;
     }
 
-    try {
-      const res = await fetch(item.url, {
-        headers: { 'User-Agent': 'RelayHub/2.0' },
-        signal: AbortSignal.timeout(15_000),
-      });
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
-      }
-      const arr = await res.arrayBuffer();
-      if (arr.byteLength === 0 || arr.byteLength > MAX_IMAGE_BYTES) {
-        throw new Error(`Ukuran gambar tidak valid (${arr.byteLength} byte)`);
-      }
-
-      const watermarked = await applyWatermarkToImageBuffer(Buffer.from(arr), cfg, dataDir);
-      output.push({
-        ...item,
-        buffer: watermarked.buffer,
-        mimeType: watermarked.mimeType,
-        filename: watermarked.mimeType === 'image/png' ? 'watermarked.png' : 'watermarked.jpg',
-      });
-    } catch (err) {
-      logger.warn({ err, url: item.url }, 'Auto watermark failed, falling back to original image URL');
-      output.push(item);
-    }
+    output.push(await maybeWatermarkRemoteImage(item));
   }
 
   return output;

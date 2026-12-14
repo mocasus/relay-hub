@@ -121,6 +121,7 @@ function MediaGrid({
         >
           <video
             src={mediaProxyUrl(vid.url)}
+            poster={vid.thumbnailUrl ? mediaProxyUrl(vid.thumbnailUrl) : undefined}
             controls
             playsInline
             preload="metadata"

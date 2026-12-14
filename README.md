@@ -148,7 +148,7 @@ Run `npm link` once to use `relayhub` from any directory. Every subcommand suppo
 | <img src="./docs/icons/telegram.svg" width="18" height="18" align="absmiddle" alt="" /> &nbsp;**Telegram Public** | `telegram-public` | Public channel web preview (`t.me/s/...`) without a Bot Token |
 | <img src="./docs/icons/bluesky.svg" width="18" height="18" align="absmiddle" alt="" /> &nbsp;**Bluesky** | `bluesky` | Public ATProto feed API |
 | <img src="./docs/icons/instagram.svg" width="18" height="18" align="absmiddle" alt="" /> &nbsp;**Instagram** | `instagram` | Public profile fetch with optional `sessionid` cookie or RSS bridge |
-| <img src="./docs/icons/tiktok.svg" width="18" height="18" align="absmiddle" alt="" /> &nbsp;**TikTok** | `tiktok` | Public profile embed fetch with optional RSS bridge |
+| <img src="./docs/icons/tiktok.svg" width="18" height="18" align="absmiddle" alt="" /> &nbsp;**TikTok** | `tiktok` | Public profile embed with automatic no-watermark MP4 video & slideshow delivery (optional RSS bridge) |
 | <img src="./docs/icons/threads.svg" width="18" height="18" align="absmiddle" alt="" /> &nbsp;**Threads** | `threads` | Public profile fetch with optional RSS bridge |
 | <img src="./docs/icons/github.svg" width="18" height="18" align="absmiddle" alt="" /> &nbsp;**GitHub Releases** | `github-releases` | GitHub Releases API with automatic Atom Feed fallback (`owner/repo`) |
 | <img src="./docs/icons/rss.svg" width="18" height="18" align="absmiddle" alt="" /> &nbsp;**RSS / Atom** | `rss` | Standard RSS 2.0 and Atom feeds, including third-party bridges |

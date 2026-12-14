@@ -89,9 +89,9 @@ const SOURCE_PLATFORMS: readonly SourcePlatformMeta[] = [
     id: 'tiktok',
     label: 'TikTok',
     shortLabel: 'TikTok',
-    caption: 'Video & cover profil publik',
-    modeTag: 'Embed Publik',
-    helpNote: 'Membaca daftar video profil TikTok publik secara langsung tanpa login atau RSSHub.',
+    caption: 'Auto-video MP4 & slideshow profil',
+    modeTag: 'Auto Video',
+    helpNote: 'Memantau profil TikTok publik dan otomatis mengunduh video MP4 (tanpa watermark) atau slideshow foto saat pengiriman ke WA, Telegram, & Discord.',
     branded: true,
   },
   {

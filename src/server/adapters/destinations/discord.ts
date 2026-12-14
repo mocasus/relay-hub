@@ -1,5 +1,7 @@
 import type { DestinationRecord, DiscordConfig } from '../../../shared/types.js';
-import type { DestinationAdapter, PublishPayload } from './types.js';
+import type { DestinationAdapter, PreparedMediaAttachment, PublishPayload } from './types.js';
+
+export const MAX_DISCORD_UPLOAD_BYTES = 10 * 1024 * 1024;
 
 export const discordAdapter: DestinationAdapter = {
   type: 'discord',
@@ -7,7 +9,10 @@ export const discordAdapter: DestinationAdapter = {
 
   validateConfig(config) {
     const webhookUrl = String(config.webhookUrl ?? '').trim();
-    if (!webhookUrl.startsWith('https://discord.com/api/webhooks/') && !webhookUrl.startsWith('https://discordapp.com/api/webhooks/')) {
+    if (
+      !webhookUrl.startsWith('https://discord.com/api/webhooks/') &&
+      !webhookUrl.startsWith('https://discordapp.com/api/webhooks/')
+    ) {
       throw new Error('URL Discord Webhook tidak valid');
     }
   },
@@ -18,42 +23,90 @@ export const discordAdapter: DestinationAdapter = {
   ): Promise<{ externalMessageId: string }> {
     const cfg = destination.config as DiscordConfig;
     const images = payload.media.filter((m) => m.type === 'image').slice(0, 4);
-    const hasBuffers = images.some((img) => Boolean(img.buffer));
+    const videos = payload.media.filter((m) => m.type === 'video' || m.type === 'gif').slice(0, 2);
+
+    const uploadableVideos: PreparedMediaAttachment[] = [];
+    const fallbackThumbs: string[] = [];
+    let needsSourceLinkFallback = false;
+
+    for (const vid of videos) {
+      if (vid.buffer && vid.buffer.byteLength > 0 && vid.buffer.byteLength <= MAX_DISCORD_UPLOAD_BYTES) {
+        uploadableVideos.push(vid);
+      } else {
+        needsSourceLinkFallback = true;
+        if (vid.thumbnailUrl && /^https?:\/\//i.test(vid.thumbnailUrl)) {
+          fallbackThumbs.push(vid.thumbnailUrl);
+        }
+      }
+    }
+
+    let content = payload.text;
+    if (needsSourceLinkFallback && payload.sourceUrl && !content.includes(payload.sourceUrl)) {
+      content = `${content}\n\n${payload.sourceUrl}`.trim();
+    }
+    content = content.slice(0, 2000);
+
+    const hasFileUploads =
+      uploadableVideos.length > 0 || images.some((img) => Boolean(img.buffer));
 
     let res: Response;
-    if (hasBuffers) {
+    if (hasFileUploads) {
       const form = new FormData();
-      const embeds = images.map((img, idx) => {
+      let fileIndex = 0;
+      const embeds: Array<{ image: { url: string } }> = [];
+
+      for (const vid of uploadableVideos) {
+        const fname = vid.filename || `video-${fileIndex + 1}.mp4`;
+        form.append(
+          `files[${fileIndex}]`,
+          new Blob([new Uint8Array(vid.buffer!)], { type: vid.mimeType || 'video/mp4' }),
+          fname
+        );
+        fileIndex += 1;
+      }
+
+      for (const img of images) {
         if (img.buffer) {
-          const fname = img.filename || `image-${idx}.jpg`;
+          const fname = img.filename || `image-${fileIndex + 1}.jpg`;
           form.append(
-            `files[${idx}]`,
+            `files[${fileIndex}]`,
             new Blob([new Uint8Array(img.buffer)], { type: img.mimeType || 'image/jpeg' }),
             fname
           );
-          return { image: { url: `attachment://${fname}` } };
+          embeds.push({ image: { url: `attachment://${fname}` } });
+          fileIndex += 1;
+        } else {
+          embeds.push({ image: { url: img.url } });
         }
-        return { image: { url: img.url } };
-      });
+      }
+
+      for (const thumbUrl of fallbackThumbs) {
+        embeds.push({ image: { url: thumbUrl } });
+      }
+
       form.append(
         'payload_json',
         JSON.stringify({
-          content: payload.text.slice(0, 2000),
-          embeds: embeds.length > 0 ? embeds : undefined,
+          content,
+          embeds: embeds.length > 0 ? embeds.slice(0, 4) : undefined,
         })
       );
+
       res = await fetch(`${cfg.webhookUrl}?wait=true`, {
         method: 'POST',
         body: form,
-        signal: AbortSignal.timeout(25_000),
+        signal: AbortSignal.timeout(uploadableVideos.length > 0 ? 45_000 : 25_000),
       });
     } else {
-      const embeds = images.map((img) => ({ image: { url: img.url } }));
+      const embeds = [
+        ...images.map((img) => ({ image: { url: img.url } })),
+        ...fallbackThumbs.map((url) => ({ image: { url } })),
+      ].slice(0, 4);
       res = await fetch(`${cfg.webhookUrl}?wait=true`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          content: payload.text.slice(0, 2000),
+          content,
           embeds: embeds.length > 0 ? embeds : undefined,
         }),
         signal: AbortSignal.timeout(20_000),

@@ -34,6 +34,7 @@ import { cleanTelegramChannelUsername } from '../adapters/sources/telegram-publi
 import { cleanBlueskyHandle } from '../adapters/sources/bluesky.js';
 import { cleanInstagramUsername } from '../adapters/sources/instagram.js';
 import { cleanTikTokUsername } from '../adapters/sources/tiktok.js';
+import { isTikTokVideoUrl, resolveTikTokStreamTarget } from '../engine/tiktok-media.js';
 import { cleanThreadsUsername } from '../adapters/sources/threads.js';
 import { cleanGitHubRepo } from '../adapters/sources/github-releases.js';
 import { getDestinationAdapter, listDestinationAdapters } from '../adapters/destinations/registry.js';
@@ -1861,12 +1862,28 @@ export function createApiRouter(deps: {
         /^127\.|^10\.|^192\.168\.|^169\.254\.|^172\.(1[6-9]|2\d|3[01])\./.test(host);
       if (isPrivateHost) return res.status(403).end();
 
-      const upstream = await fetch(parsed.toString(), {
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (compatible; RelayHub/1.3)',
+      let targetUrl = parsed.toString();
+      let fetchHeaders: Record<string, string> = {
+        'User-Agent': 'Mozilla/5.0 (compatible; RelayHub/1.3)',
+        ...(req.headers.range ? { Range: String(req.headers.range) } : {}),
+      };
+      let timeoutMs = 15_000;
+
+      if (isTikTokVideoUrl(targetUrl)) {
+        const resolved = await resolveTikTokStreamTarget(targetUrl);
+        if (!resolved) return res.status(502).end();
+        targetUrl = resolved.url;
+        fetchHeaders = {
+          ...resolved.headers,
           ...(req.headers.range ? { Range: String(req.headers.range) } : {}),
-        },
-        signal: AbortSignal.timeout(15_000),
+        };
+        timeoutMs = 25_000;
+      }
+
+      const upstream = await fetch(targetUrl, {
+        headers: fetchHeaders,
+        redirect: 'follow',
+        signal: AbortSignal.timeout(timeoutMs),
       });
 
       const ct = upstream.headers.get('content-type') || '';
