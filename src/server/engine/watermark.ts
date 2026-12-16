@@ -29,15 +29,90 @@ type SharpFactory = (typeof import('sharp'))['default'];
 let sharpLoader: Promise<SharpFactory | null> | null = null;
 let warnedMissingSharp = false;
 let warnedMissingFfmpeg = false;
-let ffmpegAvailablePromise: Promise<boolean> | null = null;
-let ffprobeAvailablePromise: Promise<boolean> | null = null;
+let resolvedFfmpegBin: { bin: string | null; checkedAt: number } | null = null;
+let resolvedFfprobeBin: { bin: string | null; checkedAt: number } | null = null;
+const NEGATIVE_BIN_CACHE_MS = 30_000;
+
+function getCandidateBinaries(kind: 'ffmpeg' | 'ffprobe'): string[] {
+  const envPath =
+    kind === 'ffmpeg'
+      ? process.env.RELAYHUB_FFMPEG_PATH?.trim()
+      : process.env.RELAYHUB_FFPROBE_PATH?.trim();
+  const candidates: string[] = [];
+  if (envPath) candidates.push(envPath);
+  candidates.push(kind);
+
+  if (process.platform === 'win32') {
+    const exe = `${kind}.exe`;
+    const localAppData = process.env.LOCALAPPDATA?.trim();
+    const userProfile = process.env.USERPROFILE?.trim();
+    const programData = process.env.ProgramData?.trim() || 'C:\\ProgramData';
+
+    const winPaths = [
+      localAppData ? path.join(localAppData, 'Microsoft', 'WinGet', 'Links', exe) : '',
+      userProfile ? path.join(userProfile, 'scoop', 'shims', exe) : '',
+      path.join(programData, 'chocolatey', 'bin', exe),
+      path.join('C:\\ffmpeg', 'bin', exe),
+    ].filter(Boolean);
+
+    for (const p of winPaths) {
+      if (fs.existsSync(p)) candidates.push(p);
+    }
+
+    if (localAppData) {
+      const wingetPkgDir = path.join(localAppData, 'Microsoft', 'WinGet', 'Packages');
+      try {
+        if (fs.existsSync(wingetPkgDir)) {
+          for (const entry of fs.readdirSync(wingetPkgDir)) {
+            if (!entry.toLowerCase().includes('ffmpeg')) continue;
+            const pkgPath = path.join(wingetPkgDir, entry);
+            for (const sub of fs.readdirSync(pkgPath)) {
+              const binPath = path.join(pkgPath, sub, 'bin', exe);
+              if (fs.existsSync(binPath)) candidates.push(binPath);
+            }
+          }
+        }
+      } catch {
+        // Ignore directory scan errors
+      }
+    }
+  } else {
+    for (const p of [`/usr/bin/${kind}`, `/usr/local/bin/${kind}`, `/opt/homebrew/bin/${kind}`]) {
+      if (fs.existsSync(p)) candidates.push(p);
+    }
+  }
+
+  return Array.from(new Set(candidates));
+}
+
+async function resolveBinary(kind: 'ffmpeg' | 'ffprobe'): Promise<string | null> {
+  const cached = kind === 'ffmpeg' ? resolvedFfmpegBin : resolvedFfprobeBin;
+  if (cached) {
+    if (cached.bin) return cached.bin;
+    if (Date.now() - cached.checkedAt < NEGATIVE_BIN_CACHE_MS) return null;
+  }
+
+  for (const candidate of getCandidateBinaries(kind)) {
+    if (await checkBinaryAvailable(candidate)) {
+      const entry = { bin: candidate, checkedAt: Date.now() };
+      if (kind === 'ffmpeg') resolvedFfmpegBin = entry;
+      else resolvedFfprobeBin = entry;
+      return candidate;
+    }
+  }
+
+  const miss = { bin: null, checkedAt: Date.now() };
+  if (kind === 'ffmpeg') resolvedFfmpegBin = miss;
+  else resolvedFfprobeBin = miss;
+  return null;
+}
 
 function getFfmpegBin(): string {
-  return process.env.RELAYHUB_FFMPEG_PATH?.trim() || 'ffmpeg';
+  return resolvedFfmpegBin?.bin || process.env.RELAYHUB_FFMPEG_PATH?.trim() || 'ffmpeg';
 }
 
 function getFfprobeBin(): string {
-  return process.env.RELAYHUB_FFPROBE_PATH?.trim() || 'ffprobe';
+  return resolvedFfprobeBin?.bin || process.env.RELAYHUB_FFPROBE_PATH?.trim() || 'ffprobe';
 }
 
 async function getSharp(): Promise<SharpFactory | null> {
@@ -63,22 +138,16 @@ async function checkBinaryAvailable(bin: string): Promise<boolean> {
 }
 
 export async function isFfmpegAvailable(): Promise<boolean> {
-  if (!ffmpegAvailablePromise) {
-    ffmpegAvailablePromise = checkBinaryAvailable(getFfmpegBin());
-  }
-  return ffmpegAvailablePromise;
+  return Boolean(await resolveBinary('ffmpeg'));
 }
 
 export async function isFfprobeAvailable(): Promise<boolean> {
-  if (!ffprobeAvailablePromise) {
-    ffprobeAvailablePromise = checkBinaryAvailable(getFfprobeBin());
-  }
-  return ffprobeAvailablePromise;
+  return Boolean(await resolveBinary('ffprobe'));
 }
 
 export function resetWatermarkCapabilitiesCache(): void {
-  ffmpegAvailablePromise = null;
-  ffprobeAvailablePromise = null;
+  resolvedFfmpegBin = null;
+  resolvedFfprobeBin = null;
 }
 
 export async function getWatermarkCapabilities(): Promise<WatermarkCapabilities> {
@@ -764,8 +833,11 @@ export async function applyWatermarkToVideoBuffer(
     const isWebmOrGif = ext === '.webm' || ext === '.gif';
     const timeoutMs = opts?.timeoutMs ?? 120_000;
 
-    const runFfmpeg = async (copyAudio: boolean) => {
+    const runFfmpeg = async (copyAudio: boolean, useRefScale: boolean) => {
       const audioArgs = copyAudio ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-b:a', '128k'];
+      const filterGraph = useRefScale
+        ? '[1:v][0:v]scale=rw:rh[wm];[0:v][wm]overlay=0:0:format=auto,scale=trunc(iw/2)*2:trunc(ih/2)*2[v]'
+        : '[0:v][1:v]overlay=0:0:format=auto,scale=trunc(iw/2)*2:trunc(ih/2)*2[v]';
       const args = [
         '-y',
         '-hide_banner',
@@ -776,7 +848,7 @@ export async function applyWatermarkToVideoBuffer(
         '-i',
         overlayPath,
         '-filter_complex',
-        '[0:v][1:v]overlay=0:0:format=auto,scale=trunc(iw/2)*2:trunc(ih/2)*2[v]',
+        filterGraph,
         '-map',
         '[v]',
         '-map',
@@ -803,16 +875,16 @@ export async function applyWatermarkToVideoBuffer(
     };
 
     try {
-      await runFfmpeg(!isWebmOrGif);
+      await runFfmpeg(!isWebmOrGif, true);
     } catch (firstErr) {
-      if (!isWebmOrGif) {
-        logger.debug(
-          { err: firstErr },
-          'FFmpeg audio stream copy failed during video watermark, retrying with AAC audio transcode'
-        );
-        await runFfmpeg(false);
-      } else {
-        throw firstErr;
+      logger.debug(
+        { err: firstErr },
+        'FFmpeg primary video watermark pass failed, retrying with compatible overlay + AAC audio'
+      );
+      try {
+        await runFfmpeg(false, true);
+      } catch {
+        await runFfmpeg(false, false);
       }
     }
 
@@ -823,6 +895,18 @@ export async function applyWatermarkToVideoBuffer(
     if (outBuffer.byteLength === 0) {
       throw new Error('File video hasil watermark kosong');
     }
+
+    logger.info(
+      {
+        width,
+        height,
+        inBytes: inputBuffer.byteLength,
+        outBytes: outBuffer.byteLength,
+        position: cfg.position,
+        mode: cfg.mode,
+      },
+      'Applied auto watermark to video'
+    );
 
     return { buffer: outBuffer, mimeType: 'video/mp4', watermarked: true };
   } finally {
@@ -967,7 +1051,7 @@ const MAX_LOCAL_MEDIA_BYTES = 55 * 1024 * 1024;
 
 function readLocalUploadBuffer(url: string, dataDir?: string): { buffer: Buffer; filename: string } | null {
   if (!dataDir) return null;
-  const match = url.match(/\/api\/uploads\/file\/([a-zA-Z0-9._-]+)$/);
+  const match = url.match(/\/api\/uploads\/file\/([a-zA-Z0-9._-]+)(?:\?.*)?$/);
   if (!match) return null;
   const safeName = sanitizeFilename(match[1]);
   if (!safeName) return null;
@@ -1055,7 +1139,11 @@ export async function prepareMediaWithWatermark(
 
     try {
       const res = await fetchImpl(vidItem.url, {
-        headers: { 'User-Agent': 'RelayHub/2.2' },
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+          Accept: '*/*',
+        },
         redirect: 'follow',
         signal: AbortSignal.timeout(45_000),
       });
