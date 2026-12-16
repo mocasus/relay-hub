@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 import type { AddressInfo } from 'node:net';
+import { SelectPrompt } from '@clack/core';
 import * as p from '@clack/prompts';
+import type { RelayMode } from '../shared/types.js';
 import { envConfig } from '../server/config.js';
 import { createApp } from '../server/index.js';
 import { logger } from '../server/logger.js';
@@ -22,7 +24,6 @@ import { startDaemon } from './daemon.js';
 import { copyTextToClipboard, pickPrimaryBrowserUrl } from './network.js';
 import {
   canUseClackDisplay,
-  formatClackIntroTitle,
   withClackSpinner,
 } from './clack-ui.js';
 import { runSetupWizard } from './clack-wizard.js';
@@ -35,6 +36,31 @@ export interface LaunchOption {
   id: LaunchChoice;
   label: string;
   desc: string;
+}
+
+export interface LauncherTelemetry {
+  port: number;
+  serverRunning: boolean;
+  networkUrl?: string;
+  relayMode?: RelayMode;
+  waStatus?: string;
+  authLocked?: boolean;
+  counts?: {
+    sources: number;
+    routes: number;
+    destinations: number;
+    drafts: number;
+    delivered24h: number;
+  };
+}
+
+interface ClackLauncherItem {
+  key: string;
+  value: LauncherAction;
+  label: string;
+  desc: string;
+  tag: string;
+  cmdHint: string;
 }
 
 export const LAUNCH_OPTIONS: readonly LaunchOption[] = [
@@ -71,8 +97,265 @@ export const LAUNCH_OPTIONS: readonly LaunchOption[] = [
 ];
 
 function fitPlain(text: string, maxW: number): string {
+  if (maxW <= 0) return '';
   if (text.length <= maxW) return text;
   return maxW > 1 ? `${text.slice(0, maxW - 1)}…` : text.slice(0, maxW);
+}
+
+function buildClackLauncherItems(serverRunning: boolean): ClackLauncherItem[] {
+  return [
+    {
+      key: '1',
+      value: 'cli',
+      label: LAUNCH_OPTIONS[0].label,
+      desc: serverRunning
+        ? 'Attach ke server aktif tanpa mematikan proses'
+        : 'Dashboard terminal real-time (Smart Attach)',
+      tag: serverRunning ? 'ATTACH' : 'TUI',
+      cmdHint: 'relayhub tui',
+    },
+    {
+      key: '2',
+      value: 'gui',
+      label: LAUNCH_OPTIONS[1].label,
+      desc: 'Dashboard web True-Black + REST/SSE server',
+      tag: 'WEB',
+      cmdHint: 'relayhub gui',
+    },
+    {
+      key: '3',
+      value: 'both',
+      label: LAUNCH_OPTIONS[2].label,
+      desc: 'Jalankan Web GUI & terminal TUI bersamaan',
+      tag: 'SPLIT',
+      cmdHint: 'GUI + TUI',
+    },
+    {
+      key: '4',
+      value: 'headless',
+      label: LAUNCH_OPTIONS[3].label,
+      desc: 'Engine & API tanpa Web GUI (hemat RAM VPS)',
+      tag: 'VPS',
+      cmdHint: 'server --no-gui',
+    },
+    {
+      key: '5',
+      value: 'daemon',
+      label: LAUNCH_OPTIONS[4].label,
+      desc: 'Jalan permanen — tutup terminal tetap aktif',
+      tag: serverRunning ? 'DAEMON' : 'RECOMMENDED',
+      cmdHint: 'daemon start',
+    },
+    {
+      key: '6',
+      value: 'setup',
+      label: 'Setup & Quick Ops Wizard',
+      desc: 'Panduan sumber, tujuan, route, broadcast & daemon',
+      tag: 'WIZARD',
+      cmdHint: 'relayhub setup',
+    },
+  ];
+}
+
+export function renderClackLauncherHeader(opts: {
+  color: boolean;
+  width?: number;
+  telemetry: LauncherTelemetry;
+}): string {
+  const { color, telemetry } = opts;
+  const cols = Math.max(52, opts.width ?? (process.stdout.columns || 88));
+  const cardW = Math.min(72, Math.max(48, cols - 6));
+  const innerW = cardW - 4;
+  const s = ansi(color);
+
+  const rail = s.muted('│');
+  const topCap = s.muted('┌');
+  const brandFg = (t: string) => (color ? `\x1b[1;38;2;250;250;250m${t}\x1b[0m` : t);
+  const accentFg = (t: string) => (color ? `\x1b[1;38;2;52;211;153m${t}\x1b[0m` : t);
+  const verPill = color
+    ? `\x1b[1;38;2;52;211;153;48;2;16;36;29m v2.3.0 \x1b[0m`
+    : '[v2.3.0]';
+
+  const padRow = (left: string, right = ''): string => {
+    const leftW = stringDisplayWidth(stripAnsi(left));
+    const rightW = stringDisplayWidth(stripAnsi(right));
+    if (!right) {
+      const trail = Math.max(0, innerW - leftW);
+      return `${rail}  ${s.muted('│')} ${left}${' '.repeat(trail)} ${s.muted('│')}`;
+    }
+    const gap = Math.max(1, innerW - leftW - rightW);
+    return `${rail}  ${s.muted('│')} ${left}${' '.repeat(gap)}${right} ${s.muted('│')}`;
+  };
+
+  const lines: string[] = [topCap];
+
+  if (cols >= 74) {
+    lines.push(`${rail}  ${brandFg('▄▀▀▄ ▄▀▀▀ █    ▄▀▀▄ █  █')}  ${accentFg('█  █ █  █ █▀▀▄')}`);
+    lines.push(`${rail}  ${brandFg('█▀▀▄ █▀▀  █    █▀▀█ ▀▄▄█')}  ${accentFg('█▀▀█ █  █ █▀▀▄')}   ${verPill}`);
+    lines.push(
+      `${rail}  ${brandFg('▀  ▀ ▀▀▀▀ ▀▀▀▀ ▀  ▀ ▄▄▄▀')}  ${accentFg('▀  ▀ ▀▀▀▀ ▀▀▀ ')}   ${s.secondary('Dual-Interface Auto-Post Hub')}`
+    );
+  } else {
+    lines.push(
+      `${rail}  ${accentFg('◆')} ${brandFg('RELAYHUB')} ${verPill} ${s.muted('·')} ${s.secondary(fitPlain('Auto-Post Hub', Math.max(12, cols - 28)))}`
+    );
+  }
+
+  lines.push(rail);
+
+  // Runtime Telemetry Card
+  const cardTitle = ' RUNTIME ';
+  const topFill = Math.max(2, cardW - 3 - cardTitle.length);
+  lines.push(`${rail}  ${s.muted('╭─')}${s.secondary(cardTitle)}${s.muted(`${'─'.repeat(topFill)}╮`)}`);
+
+  if (telemetry.serverRunning) {
+    const urlText = `http://localhost:${telemetry.port}`;
+    const left1 = `${s.live('● ONLINE')}  ${s.primary(urlText)}`;
+    let right1 = '';
+    if (telemetry.authLocked) {
+      right1 = s.warn('● LOCKED');
+    } else if (telemetry.relayMode) {
+      const mLabel =
+        telemetry.relayMode === 'autopilot'
+          ? s.live('● AUTOPILOT')
+          : telemetry.relayMode === 'review'
+            ? s.warn('● KURASI')
+            : s.muted('○ STANDBY');
+      const waUp = (telemetry.waStatus ?? '').toUpperCase();
+      const waChip =
+        waUp === 'CONNECTED'
+          ? s.live('WA OK')
+          : waUp
+            ? s.warn(`WA ${fitPlain(waUp, 10)}`)
+            : '';
+      right1 = waChip ? `${mLabel} ${s.muted('·')} ${waChip}` : mLabel;
+    } else {
+      right1 = s.live(`:${telemetry.port}`);
+    }
+    const right1Fits =
+      stringDisplayWidth(stripAnsi(left1)) + stringDisplayWidth(stripAnsi(right1)) + 2 <= innerW;
+    lines.push(padRow(left1, right1Fits ? right1 : ''));
+
+    if (telemetry.counts) {
+      const c = telemetry.counts;
+      const pipeLeft = `${s.muted('◇')} ${s.secondary(`${c.sources} Src · ${c.routes} Rte · ${c.destinations} Dest`)}`;
+      const pipeRight = s.muted(`Draft ${c.drafts} · 24h OK ${c.delivered24h}`);
+      const fits =
+        stringDisplayWidth(stripAnsi(pipeLeft)) + stringDisplayWidth(stripAnsi(pipeRight)) + 2 <= innerW;
+      lines.push(padRow(pipeLeft, fits ? pipeRight : ''));
+    } else if (telemetry.networkUrl) {
+      lines.push(padRow(`${s.muted('◇ LAN')}     ${s.secondary(fitPlain(telemetry.networkUrl, innerW - 10))}`));
+    }
+  } else {
+    const left1 = `${s.muted('○ STANDBY')}  ${s.secondary(`Port :${telemetry.port} siap dijalankan`)}`;
+    const right1 = s.muted('READY');
+    const fits =
+      stringDisplayWidth(stripAnsi(left1)) + stringDisplayWidth(stripAnsi(right1)) + 2 <= innerW;
+    lines.push(padRow(left1, fits ? right1 : ''));
+    const tip = fitPlain('Pilih [5] Daemon permanen atau [6] Setup Wizard', innerW - 9);
+    lines.push(padRow(`${s.live('◇')} ${s.muted('SARAN')}  ${s.secondary(tip)}`));
+  }
+
+  lines.push(`${rail}  ${s.muted(`╰${'─'.repeat(cardW - 2)}╯`)}`);
+  lines.push(rail);
+
+  return `${lines.join('\n')}\n`;
+}
+
+export function renderClackLauncherFrame(opts: {
+  selectedIndex: number;
+  state: 'initial' | 'active' | 'submit' | 'cancel' | 'error' | 'validating';
+  color: boolean;
+  width?: number;
+  serverRunning?: boolean;
+}): string {
+  const { selectedIndex, state, color, serverRunning = false } = opts;
+  const cols = Math.max(52, opts.width ?? (process.stdout.columns || 88));
+  const cardW = Math.min(72, Math.max(48, cols - 6));
+  const s = ansi(color);
+  const items = buildClackLauncherItems(serverRunning);
+  const chosen = items[Math.max(0, Math.min(selectedIndex, items.length - 1))];
+
+  if (state === 'submit') {
+    return [
+      `${s.live('◇')}  ${s.bold(s.primary('Mode dipilih'))}`,
+      `${s.muted('│')}  ${s.live(chosen.label)}  ${s.muted(`· ${chosen.tag}`)}`,
+      `${s.muted('│')}`,
+    ].join('\n');
+  }
+
+  if (state === 'cancel') {
+    return [
+      `${s.err('■')}  ${s.secondary('Mode operasi')}`,
+      `${s.muted('└')}  ${s.muted('Launcher dibatalkan.')}`,
+    ].join('\n');
+  }
+
+  const rail = s.muted('│');
+  const activeBgStart = color ? '\x1b[48;2;18;28;24m' : '';
+  const bgReset = color ? '\x1b[0m' : '';
+  const activeKeycap = (k: string) =>
+    color ? `\x1b[1;38;2;9;9;11;48;2;52;211;153m ${k} \x1b[0m${activeBgStart}` : `[${k}]`;
+  const inactiveKeycap = (k: string) =>
+    color ? `\x1b[38;2;113;113;122;48;2;24;24;27m ${k} \x1b[0m` : ` ${k} `;
+  const activeTagPill = (t: string) =>
+    color ? `\x1b[1;38;2;52;211;153;48;2;18;28;24m${t}\x1b[0m${activeBgStart}` : t;
+
+  const lines: string[] = [
+    `${s.live('◆')}  ${s.bold(s.primary('Pilih Mode Operasi'))}`,
+    rail,
+  ];
+
+  items.forEach((item, idx) => {
+    const active = idx === selectedIndex;
+    const tagPlain = item.tag;
+    const maxLabelW = Math.max(16, cardW - 10 - tagPlain.length);
+    const labelFit = fitPlain(item.label, maxLabelW);
+
+    if (active) {
+      const leftPart = `${s.live('▎')}${activeBgStart} ${activeKeycap(item.key)}  ${
+        color ? `\x1b[1;38;2;250;250;250;48;2;18;28;24m${labelFit}\x1b[0m${activeBgStart}` : labelFit
+      }`;
+      const rightPart = `${activeTagPill(tagPlain)} `;
+      const visLeft = stringDisplayWidth(stripAnsi(leftPart));
+      const visRight = stringDisplayWidth(stripAnsi(rightPart));
+      const gap = Math.max(1, cardW - visLeft - visRight);
+
+      lines.push(`${rail}  ${leftPart}${' '.repeat(gap)}${rightPart}${bgReset}`);
+
+      // Expanded detail row for active selection only (progressive disclosure)
+      const cmdSuffix = cardW >= 62 ? `  ${item.cmdHint}` : '';
+      const descMax = Math.max(16, cardW - 9 - cmdSuffix.length);
+      const descFit = fitPlain(item.desc, descMax);
+      const descLeft = `${s.live('▎')}${activeBgStart}      ${
+        color ? `\x1b[38;2;161;161;170;48;2;18;28;24m${descFit}\x1b[0m${activeBgStart}` : descFit
+      }`;
+      const descRight = cmdSuffix
+        ? `${color ? `\x1b[38;2;113;113;122;48;2;18;28;24m${item.cmdHint}\x1b[0m${activeBgStart}` : item.cmdHint} `
+        : ' ';
+      const dVisLeft = stringDisplayWidth(stripAnsi(descLeft));
+      const dVisRight = stringDisplayWidth(stripAnsi(descRight));
+      const dGap = Math.max(1, cardW - dVisLeft - dVisRight);
+
+      lines.push(`${rail}  ${descLeft}${' '.repeat(dGap)}${descRight}${bgReset}`);
+    } else {
+      const leftPart = `  ${inactiveKeycap(item.key)}  ${s.secondary(labelFit)}`;
+      const rightPart = `${s.muted(tagPlain)} `;
+      const visLeft = stringDisplayWidth(stripAnsi(leftPart));
+      const visRight = stringDisplayWidth(stripAnsi(rightPart));
+      const gap = Math.max(1, cardW - visLeft - visRight);
+      lines.push(`${rail}  ${leftPart}${' '.repeat(gap)}${rightPart}`);
+    }
+  });
+
+  const footerPlain = fitPlain(
+    '↑/↓ Navigasi  ·  1-6 Langsung Buka  ·  Enter Jalankan  ·  q Batal',
+    cardW
+  );
+  lines.push(rail);
+  lines.push(`${s.muted('└')}  ${s.muted(footerPlain)}`);
+
+  return lines.join('\n');
 }
 
 export function renderLauncherMenu(
@@ -149,6 +432,7 @@ export async function promptLaunchChoice(opts?: {
   color?: boolean;
   port?: number;
   serverRunning?: boolean;
+  telemetry?: LauncherTelemetry;
 }): Promise<LauncherAction | null> {
   if (!process.stdin.isTTY || !process.stdout.isTTY) {
     return 'gui';
@@ -157,38 +441,48 @@ export async function promptLaunchChoice(opts?: {
   const color = opts?.color ?? true;
   const port = opts?.port ?? envConfig.port;
   const serverRunning = Boolean(opts?.serverRunning);
-  const s = ansi(color);
+  const telemetry: LauncherTelemetry = opts?.telemetry ?? { port, serverRunning };
+  const items = buildClackLauncherItems(serverRunning);
+  const initialValue: LauncherAction = serverRunning ? 'cli' : 'daemon';
 
-  const statusTag = serverRunning
-    ? s.live(`● :${port} AKTIF`)
-    : s.muted(`○ :${port} SIAP`);
-  p.intro(`${formatClackIntroTitle(color)}  ${statusTag}`);
+  process.stdout.write(
+    `\n${renderClackLauncherHeader({
+      color,
+      width: process.stdout.columns || 88,
+      telemetry,
+    })}`
+  );
 
-  if (serverRunning) {
-    p.log.info(
-      `Server aktif terdeteksi di ${s.primary(`http://localhost:${port}`)} — pilih CLI TUI untuk attach tanpa mematikan server.`
-    );
-  }
-
-  const selected = await p.select<LauncherAction>({
-    message: 'Pilih mode RelayHub yang ingin dijalankan',
-    initialValue: serverRunning ? 'cli' : 'daemon',
-    options: [
-      ...LAUNCH_OPTIONS.map((opt) => ({
-        value: opt.id as LauncherAction,
-        label: `[${opt.key}] ${opt.label}`,
-        hint: opt.desc,
-      })),
-      {
-        value: 'setup',
-        label: '[6] Setup & Quick Ops Wizard',
-        hint: 'Konfigurasi interaktif sumber, tujuan, route, broadcast & daemon',
-      },
-    ],
+  const prompt = new SelectPrompt<ClackLauncherItem>({
+    options: items,
+    initialValue,
+    render() {
+      return renderClackLauncherFrame({
+        selectedIndex: this.cursor,
+        state: this.state,
+        color,
+        width: process.stdout.columns || 88,
+        serverRunning,
+      });
+    },
   });
 
-  if (p.isCancel(selected)) {
-    p.cancel('Launcher dibatalkan.');
+  prompt.on('key', (char) => {
+    if (!char) return;
+    if (char === 'q' || char === 'Q') {
+      prompt.state = 'cancel';
+      return;
+    }
+    const quickIdx = items.findIndex((item) => item.key === char);
+    if (quickIdx >= 0) {
+      prompt.cursor = quickIdx;
+      prompt.value = items[quickIdx].value;
+      prompt.state = 'submit';
+    }
+  });
+
+  const selected = await prompt.prompt();
+  if (p.isCancel(selected) || !selected) {
     return null;
   }
 
@@ -306,18 +600,48 @@ async function runBothGuiAndTui(parsed: ParsedArgs, ctx: CommandContext): Promis
 
 export async function runLaunchCommand(parsed: ParsedArgs, ctx: CommandContext): Promise<number> {
   const port = getIntFlag(parsed.flags, 'port') ?? envConfig.port;
-  let serverRunning = false;
+  const netInfo = pickPrimaryBrowserUrl(port);
+  const telemetry: LauncherTelemetry = {
+    port,
+    serverRunning: false,
+    networkUrl: netInfo.endpoint?.url,
+  };
+  const probeClient = new RelayHubClient({
+    baseUrl: `http://127.0.0.1:${port}`,
+    token: getStringFlag(parsed.flags, 'token') ?? process.env.RELAYHUB_TOKEN,
+    workspaceId: getStringFlag(parsed.flags, 'workspace') ?? process.env.RELAYHUB_WORKSPACE,
+  });
+
   try {
-    const health = await new RelayHubClient({ baseUrl: `http://127.0.0.1:${port}` }).getHealth(350);
-    serverRunning = Boolean(health.ok);
+    const health = await probeClient.getHealth(350);
+    telemetry.serverRunning = Boolean(health.ok);
+    if (telemetry.serverRunning) {
+      try {
+        const ov = await probeClient.getOverview();
+        telemetry.relayMode = ov.relayMode;
+        telemetry.waStatus = ov.whatsapp.status;
+        telemetry.counts = {
+          sources: ov.counts.sources,
+          routes: ov.counts.routes,
+          destinations: ov.counts.destinations,
+          drafts: ov.counts.drafts,
+          delivered24h: ov.counts.delivered24h,
+        };
+      } catch (err) {
+        if (err instanceof Error && /401|auth|password/i.test(err.message)) {
+          telemetry.authLocked = true;
+        }
+      }
+    }
   } catch {
-    serverRunning = false;
+    telemetry.serverRunning = false;
   }
 
   const choice = await promptLaunchChoice({
     color: ctx.color,
     port,
-    serverRunning,
+    serverRunning: telemetry.serverRunning,
+    telemetry,
   });
 
   if (!choice) return 0;

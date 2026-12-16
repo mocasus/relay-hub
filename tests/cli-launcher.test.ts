@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { LAUNCH_OPTIONS, renderLauncherMenu } from '../src/cli/launcher.js';
+import {
+  LAUNCH_OPTIONS,
+  renderClackLauncherFrame,
+  renderClackLauncherHeader,
+  renderLauncherMenu,
+} from '../src/cli/launcher.js';
 import { parseEditorCommandLine } from '../src/cli/tui/core/editor.js';
 import { runCli } from '../src/cli/commands/index.js';
 import {
@@ -102,5 +107,77 @@ describe('Interactive RelayHub Launcher & Polish', () => {
     expect(validateBroadcastText('Halo semuanya')).toBeUndefined();
     expect(validateBroadcastText('   ')).toBeDefined();
     expect(validateBroadcastText('a'.repeat(4097))).toBeDefined();
+  });
+
+  it('renders flagship Clack launcher header and selector with uniform borders, constant height, and zero emojis', () => {
+    const headerOnline = renderClackLauncherHeader({
+      color: false,
+      width: 96,
+      telemetry: {
+        port: 3001,
+        serverRunning: true,
+        relayMode: 'autopilot',
+        waStatus: 'CONNECTED',
+        counts: { sources: 4, routes: 3, destinations: 2, drafts: 1, delivered24h: 19 },
+      },
+    });
+    expect(headerOnline).toContain('RUNTIME');
+    expect(headerOnline).toContain('ONLINE');
+    expect(headerOnline).toContain('http://localhost:3001');
+    expect(headerOnline).toContain('4 Src · 3 Rte · 2 Dest');
+    expect(/\p{Extended_Pictographic}/u.test(headerOnline)).toBe(false);
+
+    // Every runtime box line must share identical width
+    const runtimeBoxLines = headerOnline
+      .split('\n')
+      .filter((line) => /[╭╰]/.test(line) || line.includes('│  │ '));
+    const boxWidths = new Set(runtimeBoxLines.map((l) => l.length));
+    expect(boxWidths.size).toBe(1);
+
+    // Selector frame maintains zero layout shift (identical line count for every cursor index 0..5)
+    const lineCounts = new Set<number>();
+    for (let idx = 0; idx < 6; idx++) {
+      const frame = renderClackLauncherFrame({
+        selectedIndex: idx,
+        state: 'active',
+        color: false,
+        width: 96,
+        serverRunning: true,
+      });
+      expect(/\p{Extended_Pictographic}/u.test(frame)).toBe(false);
+      lineCounts.add(frame.split('\n').length);
+    }
+    expect(lineCounts.size).toBe(1);
+
+    // Submit and cancel states collapse cleanly
+    const submitted = renderClackLauncherFrame({
+      selectedIndex: 0,
+      state: 'submit',
+      color: false,
+      width: 96,
+      serverRunning: true,
+    });
+    expect(submitted).toContain('Mode dipilih');
+    expect(submitted).toContain('CLI Split Ops Console TUI');
+
+    const cancelled = renderClackLauncherFrame({
+      selectedIndex: 0,
+      state: 'cancel',
+      color: false,
+      width: 96,
+    });
+    expect(cancelled).toContain('Launcher dibatalkan');
+
+    // Narrow 60-col terminal switches to compact header cleanly without overflowing
+    const narrowHeader = renderClackLauncherHeader({
+      color: false,
+      width: 60,
+      telemetry: { port: 3001, serverRunning: false },
+    });
+    expect(narrowHeader).toContain('RELAYHUB');
+    expect(narrowHeader).toContain('STANDBY');
+    for (const line of narrowHeader.split('\n')) {
+      expect(line.length).toBeLessThanOrEqual(60);
+    }
   });
 });
