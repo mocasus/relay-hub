@@ -68,7 +68,9 @@ import { hubEvents, type HubEvent } from '../engine/events.js';
 import { renderTemplate } from '../engine/template.js';
 import { resolveEffectiveHashtagFilters } from '../../shared/types.js';
 import {
+  getWatermarkCapabilities,
   renderWatermarkPreviewBuffer,
+  renderWatermarkVideoPreviewBuffer,
   sanitizeFilename,
   sanitizeWatermarkConfig,
 } from '../engine/watermark.js';
@@ -152,16 +154,28 @@ const updateSourceSchema = z.object({
 const watermarkSchema = z
   .object({
     enabled: z.boolean().optional(),
+    applyToVideo: z.boolean().optional(),
     mode: z.enum(['text', 'logo', 'logo-text']).optional(),
     text: z.string().max(80).optional(),
     logoFilename: z.string().max(120).optional(),
     logoScale: z.number().int().min(1).max(10).optional(),
     fontFamily: z.enum(['sans', 'mono', 'serif', 'display', 'rounded', 'signature']).optional(),
-    position: z.enum(['top-left', 'top-right', 'bottom-left', 'bottom-right', 'center', 'tile']).optional(),
+    position: z
+      .enum(['top-left', 'top-right', 'bottom-left', 'bottom-right', 'center', 'tile', 'custom'])
+      .optional(),
+    customX: z.number().min(5).max(95).optional(),
+    customY: z.number().min(5).max(95).optional(),
     opacity: z.number().min(0.1).max(1).optional(),
     size: z.number().int().min(1).max(10).optional(),
     color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
     bgEnabled: z.boolean().optional(),
+    backdropStyle: z.enum(['none', 'pill', 'outline']).optional(),
+    pillColor: z
+      .string()
+      .refine((v) => v === '' || /^#[0-9a-fA-F]{6}$/.test(v), 'Warna pill tidak valid')
+      .optional(),
+    shadowEnabled: z.boolean().optional(),
+    tileSpacing: z.number().int().min(1).max(10).optional(),
     padding: z.number().int().min(6).max(80).optional(),
     rotation: z.number().int().min(-45).max(45).optional(),
   })
@@ -815,6 +829,15 @@ export function createApiRouter(deps: {
     res.json(repo.getAnalytics(getWorkspaceId(req)));
   });
 
+  router.get('/watermark/capabilities', async (_req, res) => {
+    try {
+      const capabilities = await getWatermarkCapabilities();
+      res.json({ capabilities });
+    } catch (err) {
+      res.status(400).json({ error: errorMessage(err) });
+    }
+  });
+
   router.post('/watermark/preview', async (req, res) => {
     try {
       const wsId = getWorkspaceId(req);
@@ -822,12 +845,45 @@ export function createApiRouter(deps: {
         .object({
           watermark: watermarkSchema,
           tone: z.enum(['dark', 'light']).optional(),
+          aspect: z.enum(['16:9', '1:1', '9:16']).optional(),
         })
         .parse(req.body ?? {});
       const current = repo.getSettings(wsId).watermark;
       const merged = sanitizeWatermarkConfig({ ...current, ...(body.watermark ?? {}) });
-      const buf = await renderWatermarkPreviewBuffer(merged, body.tone ?? 'dark', dataDir);
+      const buf = await renderWatermarkPreviewBuffer(
+        merged,
+        body.tone ?? 'dark',
+        dataDir,
+        body.aspect ?? '16:9'
+      );
       res.json({ dataUrl: `data:image/jpeg;base64,${buf.toString('base64')}` });
+    } catch (err) {
+      res.status(400).json({ error: errorMessage(err) });
+    }
+  });
+
+  router.post('/watermark/preview-video', async (req, res) => {
+    try {
+      const wsId = getWorkspaceId(req);
+      const body = z
+        .object({
+          watermark: watermarkSchema,
+          tone: z.enum(['dark', 'light']).optional(),
+          aspect: z.enum(['16:9', '1:1', '9:16']).optional(),
+        })
+        .parse(req.body ?? {});
+      const current = repo.getSettings(wsId).watermark;
+      const merged = sanitizeWatermarkConfig({ ...current, ...(body.watermark ?? {}) });
+      const buf = await renderWatermarkVideoPreviewBuffer(
+        merged,
+        body.tone ?? 'dark',
+        dataDir,
+        body.aspect ?? '16:9'
+      );
+      res.json({
+        dataUrl: `data:video/mp4;base64,${buf.toString('base64')}`,
+        sizeBytes: buf.byteLength,
+      });
     } catch (err) {
       res.status(400).json({ error: errorMessage(err) });
     }
@@ -2205,7 +2261,10 @@ export function createApiRouter(deps: {
     const status = typeof req.query.status === 'string' && req.query.status
       ? (req.query.status as DeliveryStatus)
       : undefined;
-    res.json({ deliveries: repo.listDeliveries(limit, status, wsId) });
+    res.json({
+      deliveries: repo.listDeliveries(limit, status, wsId),
+      counts: repo.getDeliveryCounts(wsId),
+    });
   });
 
   router.post('/deliveries/:id/retry', (req, res) => {
@@ -2229,6 +2288,38 @@ export function createApiRouter(deps: {
     if (!updated) return res.status(404).json({ error: 'Draft tidak ditemukan' });
     hubEvents.publish('delivery.updated', { deliveryId: updated.id, status: updated.status });
     res.json({ delivery: updated });
+  });
+
+  router.post('/deliveries/:id/skip', (req, res) => {
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason.slice(0, 200) : undefined;
+    const updated = repo.skipDelivery(req.params.id, reason);
+    if (!updated) return res.status(404).json({ error: 'Delivery tidak ditemukan' });
+    hubEvents.publish('delivery.updated', { deliveryId: updated.id, status: updated.status });
+    res.json({ delivery: updated });
+  });
+
+  router.delete('/deliveries/:id', (req, res) => {
+    const ok = repo.deleteDelivery(req.params.id);
+    if (!ok) return res.status(404).json({ error: 'Delivery tidak ditemukan' });
+    hubEvents.publish('delivery.updated', { deliveryId: req.params.id, deleted: true });
+    res.json({ deleted: true });
+  });
+
+  router.post('/deliveries/batch', (req, res) => {
+    try {
+      const wsId = getWorkspaceId(req);
+      const body = z
+        .object({
+          ids: z.array(z.string().min(1)).min(1).max(200),
+          action: z.enum(['approve', 'retry', 'skip', 'delete']),
+        })
+        .parse(req.body ?? {});
+      const count = repo.batchDeliveries(body.ids, body.action, wsId);
+      hubEvents.publish('delivery.updated', { batchAction: body.action, count });
+      res.json({ ok: true, count });
+    } catch (err) {
+      res.status(400).json({ error: errorMessage(err) });
+    }
   });
 
   router.post('/deliveries/approve-all', (req, res) => {

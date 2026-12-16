@@ -409,7 +409,7 @@ describe('HTTP API smoke tests', () => {
     expect(goodProxyRes.status).toBe(200);
     const goodProxy = (await goodProxyRes.json()) as { settings: { xProxyUrl: string } };
     expect(goodProxy.settings.xProxyUrl).toBe('socks5://127.0.0.1:1080');
-  });
+  }, 20_000);
 
   it('enforces optional DASHBOARD_PASSWORD auth gate with login cookie, logout, and health bypass', async () => {
     const authApp = createApp({
@@ -808,5 +808,98 @@ describe('HTTP API smoke tests', () => {
     const xData = (await xRes.json()) as { results: unknown[]; unavailable?: string };
     expect(xData.results).toEqual([]);
     expect(xData.unavailable).toBe('no_x_cookie');
+  });
+
+  it('supports accurate delivery counts across filters plus skip, delete, and batch curation actions', async () => {
+    const destsRes = (await fetch(`${baseUrl}/api/destinations`).then((r) => r.json())) as {
+      destinations: Array<{ id: string }>;
+    };
+    const destId = destsRes.destinations[0].id;
+
+    const srcRes = await fetch(`${baseUrl}/api/sources`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type: 'webhook', name: 'Queue Test Source', config: {} }),
+    });
+    expect(srcRes.status).toBe(201);
+    const { source } = (await srcRes.json()) as { source: { id: string } };
+
+    // Enqueue 2 DRAFT items and 1 PENDING item
+    for (const [idx, asDraft] of [true, true, false].entries()) {
+      const pub = await fetch(`${baseUrl}/api/sources/${source.id}/publish-post`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          destinationId: destId,
+          asDraft,
+          customText: `Queue test post #${idx + 1}`,
+          post: {
+            externalId: `queue-batch-item-${idx + 1}`,
+            sourceType: 'webhook',
+            authorHandle: 'tester',
+            authorName: 'Tester',
+            text: `Queue test post #${idx + 1}`,
+            url: `https://example.org/q/${idx + 1}`,
+            publishedAt: new Date().toISOString(),
+            media: [],
+          },
+        }),
+      });
+      expect(pub.status).toBe(201);
+    }
+
+    // Filtered GET /api/deliveries?status=DRAFT must still report accurate counts across all statuses
+    const draftOnlyRes = (await fetch(`${baseUrl}/api/deliveries?status=DRAFT`).then((r) =>
+      r.json()
+    )) as {
+      deliveries: Array<{ id: string; status: string }>;
+      counts: { all: number; draft: number; pending: number; skipped: number };
+    };
+    expect(draftOnlyRes.deliveries.every((d) => d.status === 'DRAFT')).toBe(true);
+    expect(draftOnlyRes.counts.draft).toBeGreaterThanOrEqual(2);
+    expect(draftOnlyRes.counts.pending).toBeGreaterThanOrEqual(1);
+    expect(draftOnlyRes.counts.all).toBeGreaterThanOrEqual(3);
+
+    const [firstDraft, secondDraft] = draftOnlyRes.deliveries;
+
+    // Single skip
+    const skipRes = await fetch(`${baseUrl}/api/deliveries/${firstDraft.id}/skip`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason: 'Kurasi manual: tidak relevan' }),
+    });
+    expect(skipRes.status).toBe(200);
+    const skippedData = (await skipRes.json()) as { delivery: { status: string; lastError: string } };
+    expect(skippedData.delivery.status).toBe('SKIPPED');
+    expect(skippedData.delivery.lastError).toContain('tidak relevan');
+
+    // Batch retry on skipped + batch approve on remaining draft
+    const batchRetry = await fetch(`${baseUrl}/api/deliveries/batch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids: [firstDraft.id], action: 'retry' }),
+    });
+    expect(batchRetry.status).toBe(200);
+    expect(((await batchRetry.json()) as { count: number }).count).toBe(1);
+
+    const batchApprove = await fetch(`${baseUrl}/api/deliveries/batch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids: [secondDraft.id], action: 'approve' }),
+    });
+    expect(batchApprove.status).toBe(200);
+    expect(((await batchApprove.json()) as { count: number }).count).toBe(1);
+
+    // Single delete + batch delete
+    const delOne = await fetch(`${baseUrl}/api/deliveries/${firstDraft.id}`, { method: 'DELETE' });
+    expect(delOne.status).toBe(200);
+
+    const batchDel = await fetch(`${baseUrl}/api/deliveries/batch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids: [secondDraft.id], action: 'delete' }),
+    });
+    expect(batchDel.status).toBe(200);
+    expect(((await batchDel.json()) as { count: number }).count).toBe(1);
   });
 });

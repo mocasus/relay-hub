@@ -352,13 +352,27 @@ export interface DeliveryRecord {
   sourceName?: string;
 }
 
+export interface DeliveryStatusCounts {
+  all: number;
+  delivered: number;
+  pending: number;
+  draft: number;
+  failed: number;
+  skipped: number;
+}
+
+export type DeliveryBatchAction = 'approve' | 'retry' | 'skip' | 'delete';
+
 export type WatermarkPosition =
   | 'top-left'
   | 'top-right'
   | 'bottom-left'
   | 'bottom-right'
   | 'center'
-  | 'tile';
+  | 'tile'
+  | 'custom';
+
+export type WatermarkBackdropStyle = 'none' | 'pill' | 'outline';
 
 export type WatermarkFontFamily =
   | 'sans'
@@ -372,18 +386,32 @@ export type WatermarkMode = 'text' | 'logo' | 'logo-text';
 
 export interface WatermarkConfig {
   enabled: boolean;
+  applyToVideo?: boolean;
   mode: WatermarkMode;
   text: string;
   logoFilename?: string;
   logoScale?: number;
   fontFamily: WatermarkFontFamily;
   position: WatermarkPosition;
+  customX?: number;
+  customY?: number;
   opacity: number;
   size: number;
   color: string;
   bgEnabled: boolean;
+  backdropStyle?: WatermarkBackdropStyle;
+  pillColor?: string;
+  shadowEnabled?: boolean;
+  tileSpacing?: number;
   padding: number;
   rotation: number;
+}
+
+export interface WatermarkCapabilities {
+  sharp: boolean;
+  ffmpeg: boolean;
+  ffprobe: boolean;
+  videoWatermarkReady: boolean;
 }
 
 export interface XAccountProfile {

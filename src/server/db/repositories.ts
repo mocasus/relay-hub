@@ -1317,8 +1317,12 @@ export class RelayRepository {
     const clauses: string[] = [];
     const params: Array<string | number> = [];
     if (status) {
-      clauses.push('d.status = ?');
-      params.push(status);
+      if (status === 'PENDING') {
+        clauses.push("d.status IN ('PENDING', 'SENDING')");
+      } else {
+        clauses.push('d.status = ?');
+        params.push(status);
+      }
     }
     if (workspaceId) {
       clauses.push('dest.workspace_id = ?');
@@ -1459,6 +1463,131 @@ export class RelayRepository {
         .run(id);
     }
     return this.getDelivery(id);
+  }
+
+  getDeliveryCounts(workspaceId?: string): {
+    all: number;
+    delivered: number;
+    pending: number;
+    draft: number;
+    failed: number;
+    skipped: number;
+  } {
+    const row = (workspaceId
+      ? this.db
+          .prepare(
+            `SELECT
+               COUNT(*) AS total,
+               SUM(CASE WHEN d.status = 'DELIVERED' THEN 1 ELSE 0 END) AS delivered,
+               SUM(CASE WHEN d.status IN ('PENDING', 'SENDING') THEN 1 ELSE 0 END) AS pending,
+               SUM(CASE WHEN d.status = 'DRAFT' THEN 1 ELSE 0 END) AS draft,
+               SUM(CASE WHEN d.status = 'FAILED' THEN 1 ELSE 0 END) AS failed,
+               SUM(CASE WHEN d.status = 'SKIPPED' THEN 1 ELSE 0 END) AS skipped
+             FROM deliveries d
+             LEFT JOIN destinations dest ON dest.id = d.destination_id
+             WHERE dest.workspace_id = ?`
+          )
+          .get(workspaceId)
+      : this.db
+          .prepare(
+            `SELECT
+               COUNT(*) AS total,
+               SUM(CASE WHEN status = 'DELIVERED' THEN 1 ELSE 0 END) AS delivered,
+               SUM(CASE WHEN status IN ('PENDING', 'SENDING') THEN 1 ELSE 0 END) AS pending,
+               SUM(CASE WHEN status = 'DRAFT' THEN 1 ELSE 0 END) AS draft,
+               SUM(CASE WHEN status = 'FAILED' THEN 1 ELSE 0 END) AS failed,
+               SUM(CASE WHEN status = 'SKIPPED' THEN 1 ELSE 0 END) AS skipped
+             FROM deliveries`
+          )
+          .get()) as {
+      total: number;
+      delivered: number | null;
+      pending: number | null;
+      draft: number | null;
+      failed: number | null;
+      skipped: number | null;
+    };
+
+    return {
+      all: Number(row?.total ?? 0),
+      delivered: Number(row?.delivered ?? 0),
+      pending: Number(row?.pending ?? 0),
+      draft: Number(row?.draft ?? 0),
+      failed: Number(row?.failed ?? 0),
+      skipped: Number(row?.skipped ?? 0),
+    };
+  }
+
+  skipDelivery(id: string, reason?: string): DeliveryRecord | null {
+    const note = reason?.trim() || 'Ditolak / dilewati secara manual dari Queue';
+    this.db
+      .prepare(
+        `UPDATE deliveries
+         SET status = 'SKIPPED', last_error = ?, updated_at = datetime('now')
+         WHERE id = ? AND status IN ('DRAFT', 'PENDING', 'FAILED')`
+      )
+      .run(note, id);
+    return this.getDelivery(id);
+  }
+
+  deleteDelivery(id: string): boolean {
+    const res = this.db.prepare('DELETE FROM deliveries WHERE id = ?').run(id);
+    return Number(res.changes) > 0;
+  }
+
+  batchDeliveries(
+    ids: string[],
+    action: 'approve' | 'retry' | 'skip' | 'delete',
+    workspaceId?: string
+  ): number {
+    const uniqueIds = Array.from(new Set(ids.filter((v) => typeof v === 'string' && v.trim())));
+    if (uniqueIds.length === 0) return 0;
+
+    const placeholders = uniqueIds.map(() => '?').join(', ');
+    const wsClause = workspaceId
+      ? ' AND destination_id IN (SELECT id FROM destinations WHERE workspace_id = ?)'
+      : '';
+    const params = workspaceId ? [...uniqueIds, workspaceId] : uniqueIds;
+
+    if (action === 'approve') {
+      const res = this.db
+        .prepare(
+          `UPDATE deliveries
+           SET status = 'PENDING', next_attempt_at = datetime('now'), updated_at = datetime('now')
+           WHERE id IN (${placeholders}) AND status = 'DRAFT'${wsClause}`
+        )
+        .run(...params);
+      return Number(res.changes);
+    }
+
+    if (action === 'retry') {
+      const res = this.db
+        .prepare(
+          `UPDATE deliveries
+           SET status = 'PENDING', attempts = 0, last_error = NULL,
+               next_attempt_at = datetime('now'), updated_at = datetime('now')
+           WHERE id IN (${placeholders}) AND status IN ('FAILED', 'SKIPPED')${wsClause}`
+        )
+        .run(...params);
+      return Number(res.changes);
+    }
+
+    if (action === 'skip') {
+      const res = this.db
+        .prepare(
+          `UPDATE deliveries
+           SET status = 'SKIPPED', last_error = 'Ditolak / dilewati secara massal dari Queue',
+               updated_at = datetime('now')
+           WHERE id IN (${placeholders}) AND status IN ('DRAFT', 'PENDING', 'FAILED')${wsClause}`
+        )
+        .run(...params);
+      return Number(res.changes);
+    }
+
+    const res = this.db
+      .prepare(`DELETE FROM deliveries WHERE id IN (${placeholders})${wsClause}`)
+      .run(...params);
+    return Number(res.changes);
   }
 
   getOverviewCounts(workspaceId?: string) {

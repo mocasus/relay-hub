@@ -50,6 +50,7 @@ interface DestinationsTabProps {
 
 const DEFAULT_CUSTOM_WM: WatermarkConfig = {
   enabled: true,
+  applyToVideo: true,
   mode: 'text',
   text: '@saluran_khusus',
   logoFilename: '',
@@ -1375,7 +1376,7 @@ export function DestinationsTab({
           {/* Per-Destination Watermark Override */}
           <div className="space-y-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5">
             <div>
-              <p className="text-xs font-semibold text-[var(--fg-primary)]">Watermark Foto Khusus Tujuan Ini</p>
+              <p className="text-xs font-semibold text-[var(--fg-primary)]">Watermark Foto & Video Khusus Tujuan Ini</p>
               <p className="mt-0.5 text-[11px] text-[var(--fg-secondary)]">
                 Pilih apakah tujuan ini memakai watermark default workspace, watermark kustom berbeda, atau dimatikan.
               </p>
@@ -1443,7 +1444,7 @@ export function DestinationsTab({
                 {customWm.mode !== 'text' && (
                   <div>
                     <label htmlFor="dest-wm-logo" className="mb-1 block text-[11px] text-[var(--fg-secondary)]">
-                      Pilih Logo PNG (unggah logo di Settings → Auto Watermark Foto)
+                      Pilih Logo PNG (unggah logo di Settings → Auto Watermark Foto & Video)
                     </label>
                     <select
                       id="dest-wm-logo"
@@ -1483,6 +1484,27 @@ export function DestinationsTab({
                     </select>
                   </div>
                   <div>
+                    <label htmlFor="dest-wm-size" className="mb-1 block text-[11px] text-[var(--fg-secondary)]">
+                      Ukuran (Lv {customWm.size}/10)
+                    </label>
+                    <input
+                      id="dest-wm-size"
+                      type="range"
+                      min={1}
+                      max={10}
+                      step={1}
+                      value={customWm.size}
+                      onChange={(e) =>
+                        setCustomWm({
+                          ...customWm,
+                          size: Number(e.target.value),
+                          logoScale: customWm.mode === 'logo' ? Number(e.target.value) : customWm.logoScale,
+                        })
+                      }
+                      className="mt-2 w-full accent-[var(--signal-live)]"
+                    />
+                  </div>
+                  <div>
                     <label htmlFor="dest-wm-op" className="mb-1 block text-[11px] text-[var(--fg-secondary)]">
                       Opasitas ({Math.round(customWm.opacity * 100)}%)
                     </label>
@@ -1498,6 +1520,27 @@ export function DestinationsTab({
                       }
                       className="mt-2 w-full accent-[var(--signal-live)]"
                     />
+                  </div>
+                  <div className="flex flex-col justify-center gap-1.5 pt-2">
+                    <label className="flex cursor-pointer items-center gap-2 text-[11px] text-[var(--fg-primary)]">
+                      <input
+                        type="checkbox"
+                        checked={customWm.applyToVideo !== false}
+                        onChange={(e) => setCustomWm({ ...customWm, applyToVideo: e.target.checked })}
+                        className="h-3.5 w-3.5 accent-[var(--signal-live)]"
+                      />
+                      Terapkan ke Video/GIF
+                    </label>
+                    <label className="flex cursor-pointer items-center gap-2 text-[11px] text-[var(--fg-primary)]">
+                      <input
+                        type="checkbox"
+                        checked={customWm.bgEnabled}
+                        disabled={customWm.position === 'tile'}
+                        onChange={(e) => setCustomWm({ ...customWm, bgEnabled: e.target.checked })}
+                        className="h-3.5 w-3.5 accent-[var(--fg-primary)]"
+                      />
+                      Latar pill kontras
+                    </label>
                   </div>
                 </div>
               </div>

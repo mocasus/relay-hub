@@ -57,6 +57,10 @@ export class BroadcastScheduler {
 
     let sentCount = 0;
     const errors: string[] = [];
+    const preparedMediaCache = new Map<
+      string,
+      Awaited<ReturnType<typeof prepareMediaWithWatermark>>
+    >();
 
     for (const destId of post.destinationIds) {
       const dest = this.repo.getDestination(destId);
@@ -68,8 +72,36 @@ export class BroadcastScheduler {
       try {
         const adapter = this.resolveAdapter(dest.type);
         const wm = this.repo.getEffectiveWatermark(dest);
-        const media = await prepareMediaWithWatermark(rawMedia, wm, this.dataDir);
-        await adapter.publish(dest, { text: post.text, media }, { settings, dataDir: this.dataDir });
+        const hasDynamicVars = wm.text.includes('{{');
+        const wmKey = hasDynamicVars ? `${JSON.stringify(wm)}::${dest.name}` : JSON.stringify(wm);
+        let media = preparedMediaCache.get(wmKey);
+        if (!media) {
+          media = await prepareMediaWithWatermark(rawMedia, wm, this.dataDir, {
+            context: {
+              channelName: dest.name,
+              sourceName: 'Compose',
+            },
+          });
+          preparedMediaCache.set(wmKey, media);
+        }
+
+        const waAcc =
+          dest.type === 'whatsapp-channel' || dest.type === 'whatsapp-group'
+            ? this.repo.getWaAccount(dest.waAccountId || 'primary')
+            : null;
+        const effectiveSettings = waAcc
+          ? {
+              ...settings,
+              waDriver: waAcc.driver ?? settings.waDriver,
+              wahaSession: waAcc.wahaSession || settings.wahaSession,
+            }
+          : settings;
+
+        await adapter.publish(
+          dest,
+          { text: post.text, media },
+          { settings: effectiveSettings, dataDir: this.dataDir }
+        );
         sentCount += 1;
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);

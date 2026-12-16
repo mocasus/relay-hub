@@ -1,8 +1,10 @@
 import type {
   AnalyticsResponse,
   AppSettings,
+  DeliveryBatchAction,
   DeliveryRecord,
   DeliveryStatus,
+  DeliveryStatusCounts,
   DestinationConfig,
   DestinationRecord,
   DestinationType,
@@ -20,6 +22,7 @@ import type {
   SourceConfig,
   SourceRecord,
   SourceType,
+  WatermarkCapabilities,
   WatermarkConfig,
   WhatsAppAccountRecord,
   WhatsAppChannelInfo,
@@ -602,9 +605,9 @@ export const api = {
   ) => apiRequest<{ route: RouteRecord }>(`/api/routes/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   deleteRoute: (id: string) => apiRequest<{ deleted: boolean }>(`/api/routes/${id}`, { method: 'DELETE' }),
 
-  listDeliveries: (status?: DeliveryStatus) =>
-    apiRequest<{ deliveries: DeliveryRecord[] }>(
-      `/api/deliveries?limit=100${status ? `&status=${encodeURIComponent(status)}` : ''}`
+  listDeliveries: (status?: DeliveryStatus, limit = 100) =>
+    apiRequest<{ deliveries: DeliveryRecord[]; counts?: DeliveryStatusCounts }>(
+      `/api/deliveries?limit=${Math.min(200, Math.max(1, limit))}${status ? `&status=${encodeURIComponent(status)}` : ''}`
     ),
   retryDelivery: (id: string) =>
     apiRequest<{ delivery: DeliveryRecord }>(`/api/deliveries/${id}/retry`, { method: 'POST' }),
@@ -614,6 +617,18 @@ export const api = {
     apiRequest<{ delivery: DeliveryRecord }>(`/api/deliveries/${id}/approve`, {
       method: 'POST',
       body: JSON.stringify({ renderedText }),
+    }),
+  skipDelivery: (id: string, reason?: string) =>
+    apiRequest<{ delivery: DeliveryRecord }>(`/api/deliveries/${id}/skip`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    }),
+  deleteDelivery: (id: string) =>
+    apiRequest<{ deleted: boolean }>(`/api/deliveries/${id}`, { method: 'DELETE' }),
+  batchDeliveries: (ids: string[], action: DeliveryBatchAction) =>
+    apiRequest<{ ok: boolean; count: number }>('/api/deliveries/batch', {
+      method: 'POST',
+      body: JSON.stringify({ ids, action }),
     }),
   approveAllDrafts: () =>
     apiRequest<{ ok: boolean; count: number }>('/api/deliveries/approve-all', { method: 'POST' }),
@@ -633,10 +648,25 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(patch),
     }),
-  previewWatermark: (watermark: Partial<WatermarkConfig>, tone: 'dark' | 'light' = 'dark') =>
+  getWatermarkCapabilities: () =>
+    apiRequest<{ capabilities: WatermarkCapabilities }>('/api/watermark/capabilities'),
+  previewWatermark: (
+    watermark: Partial<WatermarkConfig>,
+    tone: 'dark' | 'light' = 'dark',
+    aspect: '16:9' | '1:1' | '9:16' = '16:9'
+  ) =>
     apiRequest<{ dataUrl: string }>('/api/watermark/preview', {
       method: 'POST',
-      body: JSON.stringify({ watermark, tone }),
+      body: JSON.stringify({ watermark, tone, aspect }),
+    }),
+  previewWatermarkVideo: (
+    watermark: Partial<WatermarkConfig>,
+    tone: 'dark' | 'light' = 'dark',
+    aspect: '16:9' | '1:1' | '9:16' = '16:9'
+  ) =>
+    apiRequest<{ dataUrl: string; sizeBytes: number }>('/api/watermark/preview-video', {
+      method: 'POST',
+      body: JSON.stringify({ watermark, tone, aspect }),
     }),
   testXConnection: (payload?: {
     xAuthToken?: string;

@@ -71,10 +71,18 @@ export class DeliveryWorker {
 
       try {
         const adapter = this.resolveAdapter(dest.type);
+        const sourceRec = this.repo.getSource(item.sourceId);
         const preparedMedia = await prepareMediaWithWatermark(
           item.media,
           effectiveWatermark,
-          this.dataDir
+          this.dataDir,
+          {
+            context: {
+              channelName: dest.name,
+              sourceName: sourceRec?.name,
+              authorHandle: item.authorHandle,
+            },
+          }
         );
         const waAcc =
           dest.type === 'whatsapp-channel' || dest.type === 'whatsapp-group'
