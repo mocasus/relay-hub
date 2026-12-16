@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent, type KeyboardEvent } from 'react';
 import {
   ArrowUpRight,
   Check,
+  ChevronRight,
   Copy,
   Edit3,
   GitBranch,
@@ -20,11 +21,8 @@ import type {
   DestinationRecord,
   DestinationType,
   DestinationWatermarkMode,
-  MediaUploadRecord,
   RouteRecord,
   WatermarkConfig,
-  WatermarkMode,
-  WatermarkPosition,
   WhatsAppAccountRecord,
   WhatsAppChannelInfo,
   WhatsAppGroupInfo,
@@ -35,6 +33,7 @@ import { Drawer } from './Drawer';
 import { PlatformIcon } from './PlatformIcon';
 import { PrivacyValue } from './PrivacyValue';
 import { RefreshButton } from './RefreshButton';
+import { WatermarkStudio } from './WatermarkStudio';
 
 interface DestinationsTabProps {
   destinations: DestinationRecord[];
@@ -61,9 +60,42 @@ const DEFAULT_CUSTOM_WM: WatermarkConfig = {
   size: 4,
   color: '#FFFFFF',
   bgEnabled: true,
+  backdropStyle: 'pill',
+  pillColor: '',
+  shadowEnabled: true,
+  tileSpacing: 5,
   padding: 20,
   rotation: 0,
 };
+
+function normalizeCustomWatermark(raw?: Partial<WatermarkConfig> | null): WatermarkConfig {
+  return {
+    ...DEFAULT_CUSTOM_WM,
+    ...(raw ?? {}),
+    enabled: true,
+    text: typeof raw?.text === 'string' ? raw.text : DEFAULT_CUSTOM_WM.text,
+    color:
+      typeof raw?.color === 'string' && raw.color.trim()
+        ? raw.color
+        : DEFAULT_CUSTOM_WM.color,
+    opacity:
+      typeof raw?.opacity === 'number' && Number.isFinite(raw.opacity)
+        ? raw.opacity
+        : DEFAULT_CUSTOM_WM.opacity,
+    size:
+      typeof raw?.size === 'number' && Number.isFinite(raw.size)
+        ? raw.size
+        : DEFAULT_CUSTOM_WM.size,
+    padding:
+      typeof raw?.padding === 'number' && Number.isFinite(raw.padding)
+        ? raw.padding
+        : DEFAULT_CUSTOM_WM.padding,
+    rotation:
+      typeof raw?.rotation === 'number' && Number.isFinite(raw.rotation)
+        ? raw.rotation
+        : DEFAULT_CUSTOM_WM.rotation,
+  };
+}
 
 const PLATFORM_META: Record<
   DestinationType,
@@ -183,26 +215,49 @@ export function DestinationsTab({
   const [addingAllWa, setAddingAllWa] = useState(false);
   const [resolving, setResolving] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [savingWatermarkOnly, setSavingWatermarkOnly] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [logos, setLogos] = useState<MediaUploadRecord[]>([]);
 
   const activeScanAcc = waAccounts.find((a) => a.id === scanAccountId);
   const isWaConnected = activeScanAcc
     ? activeScanAcc.status === 'CONNECTED'
     : whatsappStatus?.status === 'CONNECTED';
 
-  useEffect(() => {
-    void api
-      .listUploads('logo')
-      .then((res) => setLogos(res.uploads))
-      .catch(() => {});
-  }, [drawerOpen]);
-
   const waAccountMap = useMemo(
     () => new Map(waAccounts.map((a) => [a.id, a])),
     [waAccounts]
   );
+
+  const editingDest = useMemo(
+    () => (editingDestId ? destinations.find((d) => d.id === editingDestId) ?? null : null),
+    [destinations, editingDestId]
+  );
+
+  function getWaHealth(accountId: string) {
+    const acc = waAccountMap.get(accountId);
+    const status =
+      acc?.status ??
+      (accountId === primaryWaId || waAccounts.length <= 1 ? whatsappStatus?.status : undefined) ??
+      'DISCONNECTED';
+    const online = status === 'CONNECTED';
+    const connecting = status === 'CONNECTING' || status === 'SCAN_QR';
+    return {
+      acc,
+      status,
+      online,
+      connecting,
+      accountId: acc?.id ?? accountId ?? primaryWaId,
+      label: acc?.label ?? 'WhatsApp',
+      statusLabel: online
+        ? 'Online'
+        : status === 'SCAN_QR'
+          ? 'Perlu QR'
+          : status === 'CONNECTING'
+            ? 'Menyambung'
+            : 'Offline',
+    };
+  }
 
   const savedChannelJids = useMemo(
     () =>
@@ -369,7 +424,7 @@ export function DestinationsTab({
     setName(dest.name);
     setWaAccountId(dest.waAccountId || primaryWaId);
     setWatermarkMode(dest.watermarkMode || 'inherit');
-    setCustomWm(dest.watermarkConfig ?? DEFAULT_CUSTOM_WM);
+    setCustomWm(normalizeCustomWatermark(dest.watermarkConfig));
     setHashtagMode(dest.hashtagMode ?? 'inherit');
     setHashtagAllowlistText((dest.hashtagAllowlist ?? []).join(', '));
     setChannelJid(String((dest.config as { channelJid?: string }).channelJid ?? ''));
@@ -381,6 +436,39 @@ export function DestinationsTab({
     setOutSecretHeader(String((dest.config as { secretHeader?: string }).secretHeader ?? 'X-RelayHub-Secret'));
     setOutSecretValue(String((dest.config as { secretValue?: string }).secretValue ?? ''));
     setDrawerOpen(true);
+  }
+
+  function handleSelectWatermarkMode(nextMode: DestinationWatermarkMode) {
+    if (nextMode === 'custom') {
+      setCustomWm((prev) => normalizeCustomWatermark(prev));
+    }
+    setWatermarkMode(nextMode);
+  }
+
+  async function handleSaveCustomWatermarkOnly() {
+    if (!editingDestId) return;
+    setSavingWatermarkOnly(true);
+    try {
+      const normalized = normalizeCustomWatermark(customWm);
+      await api.updateDestination(editingDestId, {
+        watermarkMode: 'custom',
+        watermarkConfig: normalized,
+      });
+      setCustomWm(normalized);
+      onNotify(`Watermark khusus untuk "${name.trim() || 'tujuan ini'}" tersimpan.`);
+      onReload();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setSavingWatermarkOnly(false);
+    }
+  }
+
+  function handleCardKeyDown(e: KeyboardEvent<HTMLDivElement>, dest: DestinationRecord) {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      openEditDrawer(dest);
+    }
   }
 
   async function handleQuickAddChannel(ch: WhatsAppChannelInfo) {
@@ -484,7 +572,7 @@ export function DestinationsTab({
                 : { webhookUrl: webhookUrl.trim() };
 
       const wmPayload =
-        watermarkMode === 'custom' ? { ...customWm, enabled: true } : null;
+        watermarkMode === 'custom' ? normalizeCustomWatermark(customWm) : null;
       const hashtagAllowlist = hashtagAllowlistText
         .split(',')
         .map((s) => s.trim().replace(/^#+/, '').trim())
@@ -555,6 +643,10 @@ export function DestinationsTab({
     setBusyId(dest.id);
     try {
       await api.deleteDestination(dest.id);
+      if (editingDestId === dest.id) {
+        setDrawerOpen(false);
+        setEditingDestId(null);
+      }
       onNotify(`Tujuan ${dest.name} dihapus.`);
       onReload();
     } catch (err) {
@@ -934,7 +1026,8 @@ export function DestinationsTab({
           {filteredDestinations.map((d) => {
             const meta = PLATFORM_META[d.type] ?? PLATFORM_META.discord;
             const routeCount = routeCountByDest.get(d.id) ?? 0;
-            const waAcc = waAccountMap.get(d.waAccountId);
+            const isWaDest = d.type === 'whatsapp-channel' || d.type === 'whatsapp-group';
+            const waHealth = isWaDest ? getWaHealth(d.waAccountId) : null;
             const targetSummary =
               d.type === 'whatsapp-channel'
                 ? String((d.config as { channelJid?: string }).channelJid ?? '')
@@ -957,23 +1050,30 @@ export function DestinationsTab({
                       ? String((d.config as { url?: string }).url ?? '')
                       : '';
 
-            const showExtraTags =
-              d.watermarkMode === 'custom' ||
-              d.watermarkMode === 'off' ||
-              ((d.type === 'whatsapp-channel' || d.type === 'whatsapp-group') &&
-                waAccounts.length > 1 &&
-                Boolean(waAcc));
+            const showMetaTags =
+              isWaDest || d.watermarkMode === 'custom' || d.watermarkMode === 'off';
 
             return (
               <article
                 key={d.id}
-                className={`surface-panel flex flex-col justify-between overflow-hidden transition-colors hover:border-[var(--border-strong)] ${
-                  d.enabled ? '' : 'opacity-65'
+                onClick={(e) => {
+                  if ((e.target as HTMLElement).closest('button, a, input, select')) return;
+                  openEditDrawer(d);
+                }}
+                className={`surface-panel flex cursor-pointer flex-col justify-between overflow-hidden transition-colors hover:border-[var(--border-strong)] ${
+                  d.enabled ? '' : 'opacity-70'
                 }`}
               >
                 <div className="space-y-3 p-4">
                   <div className="flex items-start justify-between gap-3">
-                    <div className="flex min-w-0 items-center gap-3">
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => openEditDrawer(d)}
+                      onKeyDown={(e) => handleCardKeyDown(e, d)}
+                      aria-label={`Buka detail dan edit ${d.name}`}
+                      className="-m-1 flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-lg p-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg-primary)]"
+                    >
                       <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)]">
                         <PlatformIcon platform={d.type} size={17} branded />
                       </span>
@@ -981,7 +1081,7 @@ export function DestinationsTab({
                         <h3 className="truncate text-sm font-semibold text-[var(--fg-primary)]">
                           {d.name}
                         </h3>
-                        <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[11px] text-[var(--fg-secondary)]">
+                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-[var(--fg-secondary)]">
                           <span>{meta.shortLabel}</span>
                           <span className="opacity-45">·</span>
                           <span
@@ -1042,8 +1142,43 @@ export function DestinationsTab({
                     )}
                   </div>
 
-                  {showExtraTags && (
+                  {showMetaTags && (
                     <div className="flex flex-wrap items-center gap-1.5">
+                      {waHealth && (
+                        <>
+                          <span
+                            className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono text-[10px] font-medium ${
+                              waHealth.online
+                                ? 'border-[var(--signal-live-border)] bg-[var(--signal-live-bg)] text-[var(--signal-live)]'
+                                : waHealth.connecting
+                                  ? 'border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)] text-[var(--signal-warn)]'
+                                  : 'border-[var(--signal-err-border)] bg-[var(--signal-err-bg)] text-[var(--signal-err)]'
+                            }`}
+                          >
+                            <span
+                              className={`h-1.5 w-1.5 rounded-full ${
+                                waHealth.online
+                                  ? 'bg-[var(--signal-live)]'
+                                  : waHealth.connecting
+                                    ? 'bg-[var(--signal-warn)]'
+                                    : 'bg-[var(--signal-err)]'
+                              }`}
+                            />
+                            {waHealth.statusLabel}
+                            {waAccounts.length > 1 && waHealth.acc ? ` · ${waHealth.acc.label}` : ''}
+                          </span>
+                          {!waHealth.online && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenQr(waHealth.accountId)}
+                              className="inline-flex items-center gap-1 rounded-full border border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)] px-2 py-0.5 font-mono text-[10px] font-medium text-[var(--signal-warn)] transition-colors hover:border-[var(--fg-primary)] hover:text-[var(--fg-primary)]"
+                            >
+                              <QrCode className="h-2.5 w-2.5" />
+                              Scan QR
+                            </button>
+                          )}
+                        </>
+                      )}
                       {d.watermarkMode === 'custom' && (
                         <span className="inline-flex items-center gap-1 rounded border border-[var(--signal-live-border)] bg-[var(--signal-live-bg)] px-2 py-0.5 font-mono text-[10px] text-[var(--signal-live)]">
                           <ImageIcon className="h-2.5 w-2.5" />
@@ -1055,13 +1190,6 @@ export function DestinationsTab({
                           Tanpa Watermark
                         </span>
                       )}
-                      {(d.type === 'whatsapp-channel' || d.type === 'whatsapp-group') &&
-                        waAccounts.length > 1 &&
-                        waAcc && (
-                          <span className="rounded border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2 py-0.5 font-mono text-[10px] text-[var(--fg-secondary)]">
-                            WA: {waAcc.label}
-                          </span>
-                        )}
                     </div>
                   )}
                 </div>
@@ -1086,7 +1214,7 @@ export function DestinationsTab({
                       className="btn-secondary !min-h-7 !px-2.5 !text-xs"
                     >
                       <Send className="h-3 w-3" />
-                      {busyId === d.id ? 'Kirim...' : 'Tes'}
+                      {busyId === d.id ? 'Kirim...' : 'Tes Kirim'}
                     </button>
                     <button
                       type="button"
@@ -1095,7 +1223,8 @@ export function DestinationsTab({
                       className="btn-secondary !min-h-7 !px-2.5 !text-xs"
                     >
                       <Edit3 className="h-3 w-3" />
-                      Edit
+                      Detail / Edit
+                      <ChevronRight className="h-3 w-3 opacity-70" />
                     </button>
                     <button
                       type="button"
@@ -1114,15 +1243,109 @@ export function DestinationsTab({
         </div>
       )}
 
-      {/* Add / Edit Destination Drawer */}
+      {/* Add / Inspect & Edit Destination Drawer */}
       <Drawer
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
-        title={editingDestId ? 'Edit Tujuan Pengiriman' : 'Tambah Tujuan'}
-        subtitle="Pilih platform pengiriman dan atur identitas tujuan serta preferensi watermark."
+        title={editingDest ? editingDest.name : 'Tambah Tujuan'}
+        subtitle={
+          editingDest
+            ? `${PLATFORM_META[type].label} · Kelola koneksi, watermark khusus, dan filter hashtag tujuan ini.`
+            : 'Pilih platform pengiriman dan atur identitas tujuan serta preferensi watermark.'
+        }
         wide
       >
         <form onSubmit={handleSubmit} className="space-y-5">
+          {editingDest &&
+            (() => {
+              const isWaEdit = type === 'whatsapp-channel' || type === 'whatsapp-group';
+              const waHealth = isWaEdit ? getWaHealth(waAccountId) : null;
+              const routeCount = routeCountByDest.get(editingDest.id) ?? 0;
+
+              return (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3.5 py-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-medium ${
+                        editingDest.enabled
+                          ? 'border-[var(--signal-live-border)] bg-[var(--signal-live-bg)] text-[var(--signal-live)]'
+                          : 'border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--fg-secondary)]'
+                      }`}
+                    >
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full ${
+                          editingDest.enabled ? 'bg-[var(--signal-live)]' : 'bg-[var(--fg-secondary)]'
+                        }`}
+                      />
+                      {editingDest.enabled ? 'Aktif' : 'Dijeda'}
+                    </span>
+
+                    {waHealth && (
+                      <>
+                        <span
+                          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-medium ${
+                            waHealth.online
+                              ? 'border-[var(--signal-live-border)] bg-[var(--signal-live-bg)] text-[var(--signal-live)]'
+                              : waHealth.connecting
+                                ? 'border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)] text-[var(--signal-warn)]'
+                                : 'border-[var(--signal-err-border)] bg-[var(--signal-err-bg)] text-[var(--signal-err)]'
+                          }`}
+                        >
+                          <span
+                            className={`h-1.5 w-1.5 rounded-full ${
+                              waHealth.online
+                                ? 'bg-[var(--signal-live)]'
+                                : waHealth.connecting
+                                  ? 'bg-[var(--signal-warn)]'
+                                  : 'bg-[var(--signal-err)]'
+                            }`}
+                          />
+                          WA {waHealth.statusLabel}
+                        </span>
+                        {!waHealth.online && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenQr(waHealth.accountId)}
+                            className="btn-secondary !min-h-7 !px-2.5 !text-[11px]"
+                          >
+                            <QrCode className="h-3 w-3" />
+                            Scan QR
+                          </button>
+                        )}
+                      </>
+                    )}
+
+                    <span className="font-mono text-[11px] tabular-nums text-[var(--fg-secondary)]">
+                      {routeCount} route
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={busyId === editingDest.id}
+                      onClick={() => void handleTestSend(editingDest)}
+                      className="btn-secondary !min-h-7 !px-2.5 !text-xs"
+                    >
+                      <Send className="h-3 w-3" />
+                      {busyId === editingDest.id ? 'Mengirim...' : 'Tes Kirim'}
+                    </button>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={editingDest.enabled}
+                      data-checked={editingDest.enabled}
+                      disabled={busyId === editingDest.id}
+                      onClick={() => void handleToggleEnabled(editingDest)}
+                      aria-label={editingDest.enabled ? `Jeda ${editingDest.name}` : `Aktifkan ${editingDest.name}`}
+                      className="toggle-switch shrink-0"
+                    >
+                      <span className="toggle-switch-knob" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
           {!editingDestId && (
             <div>
               <div className="mb-2 flex items-center justify-between gap-2">
@@ -1373,176 +1596,72 @@ export function DestinationsTab({
             </div>
           )}
 
-          {/* Per-Destination Watermark Override */}
-          <div className="space-y-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5">
-            <div>
-              <p className="text-xs font-semibold text-[var(--fg-primary)]">Watermark Foto & Video Khusus Tujuan Ini</p>
-              <p className="mt-0.5 text-[11px] text-[var(--fg-secondary)]">
-                Pilih apakah tujuan ini memakai watermark default workspace, watermark kustom berbeda, atau dimatikan.
-              </p>
-            </div>
+          {/* Per-Destination Watermark Override + Full WatermarkStudio */}
+          <div className="space-y-3">
+            <div className="space-y-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <p className="text-xs font-semibold text-[var(--fg-primary)]">
+                    Watermark Foto & Video Khusus Tujuan Ini
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-[var(--fg-secondary)]">
+                    Pilih apakah tujuan ini mengikuti watermark global workspace, memakai watermark khusus lewat Studio, atau dimatikan.
+                  </p>
+                </div>
+                {watermarkMode === 'custom' && editingDestId && (
+                  <button
+                    type="button"
+                    disabled={savingWatermarkOnly || submitting}
+                    onClick={() => void handleSaveCustomWatermarkOnly()}
+                    className="btn-secondary !min-h-7 shrink-0 !px-2.5 !text-[11px]"
+                  >
+                    <Check className="h-3 w-3" />
+                    {savingWatermarkOnly ? 'Menyimpan...' : 'Simpan Watermark'}
+                  </button>
+                )}
+              </div>
 
-            <div className="segmented-track w-full">
-              {(
-                [
-                  { value: 'inherit', label: 'Ikuti Default' },
-                  { value: 'custom', label: 'Custom Khusus' },
-                  { value: 'off', label: 'Nonaktif' },
-                ] as const
-              ).map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  data-active={watermarkMode === opt.value}
-                  onClick={() => setWatermarkMode(opt.value)}
-                  className="segmented-item flex-1 justify-center !min-h-7 !text-xs"
-                >
-                  {opt.label}
-                </button>
-              ))}
+              <div className="segmented-track w-full">
+                {(
+                  [
+                    { value: 'inherit', label: 'Ikut Global' },
+                    { value: 'custom', label: 'Watermark Khusus' },
+                    { value: 'off', label: 'Matikan' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    data-active={watermarkMode === opt.value}
+                    onClick={() => handleSelectWatermarkMode(opt.value)}
+                    className="segmented-item flex-1 justify-center !min-h-7 !text-xs"
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
             {watermarkMode === 'custom' && (
-              <div className="space-y-3 border-t border-[var(--border-hairline)] pt-3">
-                <div className="segmented-track w-full">
-                  {(
-                    [
-                      { value: 'text', label: 'Teks' },
-                      { value: 'logo', label: 'Logo PNG' },
-                      { value: 'logo-text', label: 'Logo + Teks' },
-                    ] as Array<{ value: WatermarkMode; label: string }>
-                  ).map((m) => (
-                    <button
-                      key={m.value}
-                      type="button"
-                      data-active={customWm.mode === m.value}
-                      onClick={() => setCustomWm({ ...customWm, mode: m.value })}
-                      className="segmented-item flex-1 justify-center !min-h-7 !text-[11px]"
-                    >
-                      {m.label}
-                    </button>
-                  ))}
-                </div>
-
-                {customWm.mode !== 'logo' && (
-                  <div>
-                    <label htmlFor="dest-wm-text" className="mb-1 block text-[11px] text-[var(--fg-secondary)]">
-                      Teks Watermark Khusus
-                    </label>
-                    <input
-                      id="dest-wm-text"
-                      type="text"
-                      maxLength={80}
-                      value={customWm.text}
-                      onChange={(e) => setCustomWm({ ...customWm, text: e.target.value })}
-                      placeholder="@namasaluran_ini"
-                      className="field-input !bg-[var(--bg-surface)] font-mono text-xs"
-                    />
-                  </div>
-                )}
-
-                {customWm.mode !== 'text' && (
-                  <div>
-                    <label htmlFor="dest-wm-logo" className="mb-1 block text-[11px] text-[var(--fg-secondary)]">
-                      Pilih Logo PNG (unggah logo di Settings → Auto Watermark Foto & Video)
-                    </label>
-                    <select
-                      id="dest-wm-logo"
-                      value={customWm.logoFilename ?? ''}
-                      onChange={(e) => setCustomWm({ ...customWm, logoFilename: e.target.value })}
-                      className="field-input !bg-[var(--bg-surface)] text-xs"
-                    >
-                      <option value="">-- Pilih Logo Tersimpan --</option>
-                      {logos.map((l) => (
-                        <option key={l.id} value={l.filename}>
-                          {l.originalName}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-
-                <div className="grid grid-cols-2 gap-2.5">
-                  <div>
-                    <label htmlFor="dest-wm-pos" className="mb-1 block text-[11px] text-[var(--fg-secondary)]">
-                      Posisi
-                    </label>
-                    <select
-                      id="dest-wm-pos"
-                      value={customWm.position}
-                      onChange={(e) =>
-                        setCustomWm({ ...customWm, position: e.target.value as WatermarkPosition })
-                      }
-                      className="field-input !bg-[var(--bg-surface)] text-xs"
-                    >
-                      <option value="bottom-right">Kanan Bawah</option>
-                      <option value="bottom-left">Kiri Bawah</option>
-                      <option value="top-right">Kanan Atas</option>
-                      <option value="top-left">Kiri Atas</option>
-                      <option value="center">Tengah</option>
-                      <option value="tile">Diagonal (Tile)</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label htmlFor="dest-wm-size" className="mb-1 block text-[11px] text-[var(--fg-secondary)]">
-                      Ukuran (Lv {customWm.size}/10)
-                    </label>
-                    <input
-                      id="dest-wm-size"
-                      type="range"
-                      min={1}
-                      max={10}
-                      step={1}
-                      value={customWm.size}
-                      onChange={(e) =>
-                        setCustomWm({
-                          ...customWm,
-                          size: Number(e.target.value),
-                          logoScale: customWm.mode === 'logo' ? Number(e.target.value) : customWm.logoScale,
-                        })
-                      }
-                      className="mt-2 w-full accent-[var(--signal-live)]"
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="dest-wm-op" className="mb-1 block text-[11px] text-[var(--fg-secondary)]">
-                      Opasitas ({Math.round(customWm.opacity * 100)}%)
-                    </label>
-                    <input
-                      id="dest-wm-op"
-                      type="range"
-                      min={10}
-                      max={100}
-                      step={5}
-                      value={Math.round(customWm.opacity * 100)}
-                      onChange={(e) =>
-                        setCustomWm({ ...customWm, opacity: Number(e.target.value) / 100 })
-                      }
-                      className="mt-2 w-full accent-[var(--signal-live)]"
-                    />
-                  </div>
-                  <div className="flex flex-col justify-center gap-1.5 pt-2">
-                    <label className="flex cursor-pointer items-center gap-2 text-[11px] text-[var(--fg-primary)]">
-                      <input
-                        type="checkbox"
-                        checked={customWm.applyToVideo !== false}
-                        onChange={(e) => setCustomWm({ ...customWm, applyToVideo: e.target.checked })}
-                        className="h-3.5 w-3.5 accent-[var(--signal-live)]"
-                      />
-                      Terapkan ke Video/GIF
-                    </label>
-                    <label className="flex cursor-pointer items-center gap-2 text-[11px] text-[var(--fg-primary)]">
-                      <input
-                        type="checkbox"
-                        checked={customWm.bgEnabled}
-                        disabled={customWm.position === 'tile'}
-                        onChange={(e) => setCustomWm({ ...customWm, bgEnabled: e.target.checked })}
-                        className="h-3.5 w-3.5 accent-[var(--fg-primary)]"
-                      />
-                      Latar pill kontras
-                    </label>
-                  </div>
-                </div>
+              <div className="min-w-0 space-y-2">
+                <WatermarkStudio
+                  value={customWm}
+                  onChange={(next) => {
+                    if (!next.enabled) {
+                      setWatermarkMode('off');
+                      return;
+                    }
+                    setCustomWm(next);
+                  }}
+                  onNotify={onNotify}
+                />
+                <p className="text-[11px] text-[var(--fg-secondary)]">
+                  Pengaturan di Watermark Studio akan ikut tersimpan saat kamu menekan{' '}
+                  <strong className="font-medium text-[var(--fg-primary)]">
+                    {editingDestId ? 'Simpan Perubahan' : `Simpan ${PLATFORM_META[type].shortLabel}`}
+                  </strong>
+                  .
+                </p>
               </div>
             )}
           </div>
@@ -1592,17 +1711,32 @@ export function DestinationsTab({
             )}
           </div>
 
-          <div className="flex justify-end gap-2 border-t border-[var(--border-hairline)] pt-4">
-            <button type="button" onClick={() => setDrawerOpen(false)} className="btn-secondary">
-              Batal
-            </button>
-            <button type="submit" disabled={submitting} className="btn-primary">
-              {submitting
-                ? 'Menyimpan...'
-                : editingDestId
-                  ? 'Simpan Perubahan'
-                  : `Simpan ${PLATFORM_META[type].shortLabel}`}
-            </button>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-hairline)] pt-4">
+            <div>
+              {editingDest && (
+                <button
+                  type="button"
+                  disabled={busyId === editingDest.id || submitting}
+                  onClick={() => void handleDelete(editingDest)}
+                  className="btn-danger !min-h-8 !px-3 !text-xs"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Hapus Tujuan
+                </button>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <button type="button" onClick={() => setDrawerOpen(false)} className="btn-secondary">
+                Batal
+              </button>
+              <button type="submit" disabled={submitting} className="btn-primary">
+                {submitting
+                  ? 'Menyimpan...'
+                  : editingDestId
+                    ? 'Simpan Perubahan'
+                    : `Simpan ${PLATFORM_META[type].shortLabel}`}
+              </button>
+            </div>
           </div>
         </form>
       </Drawer>

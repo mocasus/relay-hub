@@ -1,7 +1,10 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import {
+  AlertTriangle,
   Check,
   ChevronDown,
+  ChevronRight,
+  Clock,
   Copy,
   Eye,
   Layers,
@@ -188,6 +191,150 @@ const INTERVAL_PRESETS = [
   { sec: 900, label: '15m' },
 ] as const;
 
+const INSPECTOR_INTERVAL_PRESETS = [
+  { sec: 60, label: '1m' },
+  { sec: 300, label: '5m' },
+  { sec: 900, label: '15m' },
+  { sec: 1800, label: '30m' },
+  { sec: 3600, label: '60m' },
+] as const;
+
+function formatIntervalShort(sec: number): string {
+  if (!Number.isFinite(sec) || sec <= 0) return '90d';
+  if (sec >= 3600 && sec % 3600 === 0) return `${sec / 3600}j`;
+  if (sec >= 60 && sec % 60 === 0) return `${sec / 60}m`;
+  return `${sec}d`;
+}
+
+function getSourceHealth(source: SourceRecord): {
+  kind: 'error' | 'paused' | 'healthy';
+  label: string;
+  pillClass: string;
+  dotClass: string;
+} {
+  if (source.lastError) {
+    return {
+      kind: 'error',
+      label: 'Error',
+      pillClass:
+        'border-[var(--signal-err-border)] bg-[var(--signal-err-bg)] text-[var(--signal-err)]',
+      dotClass: 'bg-[var(--signal-err)]',
+    };
+  }
+  if (!source.enabled) {
+    return {
+      kind: 'paused',
+      label: 'Dijeda',
+      pillClass:
+        'border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--fg-secondary)]',
+      dotClass: 'bg-[var(--fg-secondary)]',
+    };
+  }
+  return {
+    kind: 'healthy',
+    label: 'Sehat',
+    pillClass:
+      'border-[var(--signal-live-border)] bg-[var(--signal-live-bg)] text-[var(--signal-live)]',
+    dotClass: 'bg-[var(--signal-live)]',
+  };
+}
+
+function formatHandlePrefix(raw: unknown): string {
+  const clean = String(raw ?? '').trim();
+  if (!clean) return '-';
+  if (/^https?:\/\//i.test(clean)) return clean;
+  return clean.startsWith('@') ? clean : `@${clean}`;
+}
+
+function getSourceConfigSummary(
+  source: SourceRecord,
+  webhookUrl: string
+): {
+  primaryLabel: string;
+  primaryValue: string;
+  copyValue: string;
+  sensitive?: boolean;
+  extras: Array<{ label: string; value: string }>;
+} {
+  const cfg = source.config as Record<string, unknown>;
+  const extras: Array<{ label: string; value: string }> = [];
+
+  switch (source.type) {
+    case 'x': {
+      const val = formatHandlePrefix(cfg.username);
+      if (typeof cfg.userId === 'string' && cfg.userId.trim()) {
+        extras.push({ label: 'User ID', value: cfg.userId.trim() });
+      }
+      return { primaryLabel: 'Akun X', primaryValue: val, copyValue: val === '-' ? '' : val, extras };
+    }
+    case 'youtube': {
+      const input = String(cfg.channelInput ?? cfg.channelId ?? '').trim() || '-';
+      if (typeof cfg.channelId === 'string' && cfg.channelId.trim() && cfg.channelId.trim() !== input) {
+        extras.push({ label: 'Channel ID', value: cfg.channelId.trim() });
+      }
+      return { primaryLabel: 'Channel YouTube', primaryValue: input, copyValue: input === '-' ? '' : input, extras };
+    }
+    case 'telegram-public': {
+      const val = formatHandlePrefix(cfg.channelUsername);
+      return { primaryLabel: 'Channel Telegram', primaryValue: val, copyValue: val === '-' ? '' : val, extras };
+    }
+    case 'bluesky': {
+      const val = formatHandlePrefix(cfg.handle);
+      return { primaryLabel: 'Handle Bluesky', primaryValue: val, copyValue: val === '-' ? '' : val, extras };
+    }
+    case 'instagram': {
+      const val = formatHandlePrefix(cfg.username);
+      if (typeof cfg.bridgeUrl === 'string' && cfg.bridgeUrl.trim()) {
+        extras.push({ label: 'RSS Bridge', value: cfg.bridgeUrl.trim() });
+      }
+      if (typeof cfg.sessionId === 'string' && cfg.sessionId.trim()) {
+        extras.push({ label: 'Cookie Session', value: 'Terpasang' });
+      }
+      return { primaryLabel: 'Profil Instagram', primaryValue: val, copyValue: val === '-' ? '' : val, extras };
+    }
+    case 'tiktok': {
+      const val = formatHandlePrefix(cfg.username);
+      if (typeof cfg.bridgeUrl === 'string' && cfg.bridgeUrl.trim()) {
+        extras.push({ label: 'RSS Bridge', value: cfg.bridgeUrl.trim() });
+      }
+      return { primaryLabel: 'Profil TikTok', primaryValue: val, copyValue: val === '-' ? '' : val, extras };
+    }
+    case 'threads': {
+      const val = formatHandlePrefix(cfg.username);
+      if (typeof cfg.bridgeUrl === 'string' && cfg.bridgeUrl.trim()) {
+        extras.push({ label: 'RSS Bridge', value: cfg.bridgeUrl.trim() });
+      }
+      return { primaryLabel: 'Profil Threads', primaryValue: val, copyValue: val === '-' ? '' : val, extras };
+    }
+    case 'github-releases': {
+      const repo = String(cfg.repo ?? '').trim() || '-';
+      extras.push({
+        label: 'Pre-release',
+        value: cfg.includePrereleases ? 'Disertakan' : 'Hanya rilis stabil',
+      });
+      return { primaryLabel: 'Repositori GitHub', primaryValue: repo, copyValue: repo === '-' ? '' : repo, extras };
+    }
+    case 'rss': {
+      const url = String(cfg.feedUrl ?? '').trim() || '-';
+      return { primaryLabel: 'URL RSS / Atom', primaryValue: url, copyValue: url === '-' ? '' : url, extras };
+    }
+    case 'webhook': {
+      if (typeof cfg.defaultAuthor === 'string' && cfg.defaultAuthor.trim()) {
+        extras.push({ label: 'Pengirim Default', value: cfg.defaultAuthor.trim() });
+      }
+      return {
+        primaryLabel: 'Endpoint Inbound Webhook',
+        primaryValue: webhookUrl,
+        copyValue: webhookUrl,
+        sensitive: true,
+        extras,
+      };
+    }
+    default:
+      return { primaryLabel: 'Target', primaryValue: source.name, copyValue: '', extras };
+  }
+}
+
 interface SourcesTabProps {
   sources: SourceRecord[];
   destinations: DestinationRecord[];
@@ -233,8 +380,11 @@ export function SourcesTab({
   const [submitting, setSubmitting] = useState(false);
   const [busyAction, setBusyAction] = useState<{
     id: string;
-    kind: 'sync' | 'force' | 'preview' | 'toggle' | 'delete' | 'webhook';
+    kind: 'sync' | 'force' | 'preview' | 'toggle' | 'delete' | 'webhook' | 'interval';
   } | null>(null);
+  const [inspectedSourceId, setInspectedSourceId] = useState<string | null>(null);
+  const [inspectorIntervalSec, setInspectorIntervalSec] = useState<number>(90);
+  const [copiedConfigId, setCopiedConfigId] = useState<string | null>(null);
   const [syncAllProgress, setSyncAllProgress] = useState<{
     running: boolean;
     total: number;
@@ -729,6 +879,11 @@ export function SourcesTab({
     setBusyAction({ id: source.id, kind: 'toggle' });
     try {
       await api.updateSource(source.id, { enabled: !source.enabled });
+      onNotify(
+        source.enabled
+          ? `Sumber "${source.name}" dijeda.`
+          : `Sumber "${source.name}" diaktifkan kembali.`
+      );
       onReload();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
@@ -737,11 +892,56 @@ export function SourcesTab({
     }
   }
 
+  async function handleSaveInterval(source: SourceRecord) {
+    const nextSec = Math.round(Number(inspectorIntervalSec));
+    if (!Number.isFinite(nextSec) || nextSec < 30 || nextSec > 86400) {
+      onNotify('Interval polling harus antara 30 detik hingga 86400 detik (24 jam).', true);
+      return;
+    }
+    setBusyAction({ id: source.id, kind: 'interval' });
+    try {
+      await api.updateSource(source.id, { pollIntervalSec: nextSec });
+      onNotify(`Interval "${source.name}" diperbarui ke ${nextSec} detik (${formatIntervalShort(nextSec)}).`);
+      onReload();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleCopyConfigValue(id: string, value: string, label: string) {
+    if (!value) return;
+    try {
+      await navigator.clipboard?.writeText(value);
+      setCopiedConfigId(id);
+      setTimeout(() => setCopiedConfigId((curr) => (curr === id ? null : curr)), 1800);
+      onNotify(`${label} disalin ke clipboard.`);
+    } catch {
+      onNotify('Gagal menyalin ke clipboard.', true);
+    }
+  }
+
+  function openSourceInspector(source: SourceRecord) {
+    setInspectedSourceId(source.id);
+    setInspectorIntervalSec(source.pollIntervalSec);
+  }
+
+  function handleRowKeyDown(e: KeyboardEvent<HTMLDivElement>, source: SourceRecord) {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      openSourceInspector(source);
+    }
+  }
+
   async function handleDelete(source: SourceRecord) {
     if (!window.confirm(`Hapus source "${source.name}" beserta semua route terkait?`)) return;
     setBusyAction({ id: source.id, kind: 'delete' });
     try {
       await api.deleteSource(source.id);
+      if (inspectedSourceId === source.id) {
+        setInspectedSourceId(null);
+      }
       onNotify(`Source ${source.name} dihapus.`);
       onReload();
     } catch (err) {
@@ -750,6 +950,17 @@ export function SourcesTab({
       setBusyAction(null);
     }
   }
+
+  const inspectedSource = useMemo(
+    () => (inspectedSourceId ? sources.find((s) => s.id === inspectedSourceId) ?? null : null),
+    [sources, inspectedSourceId]
+  );
+
+  useEffect(() => {
+    if (inspectedSource) {
+      setInspectorIntervalSec(inspectedSource.pollIntervalSec);
+    }
+  }, [inspectedSource?.id, inspectedSource?.pollIntervalSec]);
 
   const hasXSource = sources.some((s) => s.type === 'x');
   const activePlatform = SOURCE_PLATFORM_MAP[type];
@@ -1165,65 +1376,74 @@ export function SourcesTab({
             const isRowSyncing =
               (isRowBusy && busyAction.kind === 'sync') ||
               (isSyncingAll && syncAllProgress?.currentId === s.id);
-            const isRowForcing = isRowBusy && busyAction.kind === 'force';
             const isRowPreviewing = isRowBusy && busyAction.kind === 'preview';
+            const isRowWebhook = isRowBusy && busyAction.kind === 'webhook';
             const isRowLocked = isRowBusy || isSyncingAll;
             const syncBadge = rowSyncBadge[s.id];
             const inBackoff = Boolean(s.lastError && /auto-backoff/i.test(s.lastError));
+            const health = getSourceHealth(s);
+            const isInspected = inspectedSourceId === s.id;
 
             return (
-            <div
-              key={s.id}
-              className={`flex flex-col gap-2.5 px-3.5 py-2.5 transition-colors hover:bg-[var(--bg-hover)] lg:flex-row lg:items-center lg:justify-between ${
-                s.enabled ? '' : 'opacity-65'
-              } ${isRowSyncing ? 'bg-[var(--bg-elevated)]/60' : ''}`}
-            >
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span
-                    className={`h-2 w-2 shrink-0 rounded-full ${
-                      s.lastError
-                        ? 'bg-[var(--signal-err)]'
-                        : s.enabled
-                          ? 'bg-[var(--signal-live)]'
-                          : 'bg-[var(--fg-secondary)]'
-                    }`}
-                  />
-                  <PlatformIcon
-                    platform={s.type}
-                    size={14}
-                    branded={s.type !== 'x'}
-                  />
-                  <span className="truncate text-sm font-medium text-[var(--fg-primary)]">{s.name}</span>
-                  <span className="shrink-0 rounded border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-1.5 py-0.5 font-mono text-[10px] uppercase text-[var(--fg-secondary)]">
-                    {SOURCE_PLATFORM_MAP[s.type]?.shortLabel ?? s.type}
-                  </span>
-                  {!s.enabled && (
-                    <span className="font-mono text-[11px] text-[var(--fg-secondary)]">Dijeda</span>
-                  )}
-                  {!s.seeded && s.type !== 'webhook' && (
-                    <span className="font-mono text-[11px] text-[var(--fg-secondary)]">Seeding...</span>
-                  )}
-                  {inBackoff && (
-                    <span className="rounded border border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--signal-warn)]">
-                      Backoff
+              <div
+                key={s.id}
+                className={`flex flex-col gap-2.5 px-3.5 py-2.5 transition-colors hover:bg-[var(--bg-hover)] lg:flex-row lg:items-center lg:justify-between ${
+                  s.enabled ? '' : 'opacity-70'
+                } ${isRowSyncing || isInspected ? 'bg-[var(--bg-elevated)]/65' : ''}`}
+              >
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => openSourceInspector(s)}
+                  onKeyDown={(e) => handleRowKeyDown(e, s)}
+                  aria-label={`Buka inspektor sumber ${s.name}`}
+                  className="min-w-0 flex-1 cursor-pointer rounded-md py-0.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg-primary)]"
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <PlatformIcon
+                      platform={s.type}
+                      size={15}
+                      branded={s.type !== 'x'}
+                    />
+                    <span className="truncate text-sm font-medium text-[var(--fg-primary)]">{s.name}</span>
+                    <span className="shrink-0 rounded border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-1.5 py-0.5 font-mono text-[10px] uppercase text-[var(--fg-secondary)]">
+                      {SOURCE_PLATFORM_MAP[s.type]?.shortLabel ?? s.type}
                     </span>
-                  )}
-                  {syncBadge && (
                     <span
-                      className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${
-                        syncBadge.highlight === 'live'
-                          ? 'border-[var(--signal-live-border)] bg-[var(--signal-live-bg)] text-[var(--signal-live)]'
-                          : syncBadge.highlight === 'err'
-                            ? 'border-[var(--signal-err-border)] bg-[var(--signal-err-bg)] text-[var(--signal-err)]'
-                            : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--fg-secondary)]'
-                      }`}
+                      className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono text-[10px] font-medium ${health.pillClass}`}
                     >
-                      {syncBadge.label}
+                      <span className={`h-1.5 w-1.5 rounded-full ${health.dotClass}`} />
+                      {health.label}
                     </span>
-                  )}
-                  <span className="hidden text-[var(--border-strong)] sm:inline">·</span>
-                  <span className="font-mono text-[11px] tabular-nums text-[var(--fg-secondary)]">
+                    {s.lastError && !s.enabled && (
+                      <span className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2 py-0.5 font-mono text-[10px] text-[var(--fg-secondary)]">
+                        Dijeda
+                      </span>
+                    )}
+                    {!s.seeded && s.type !== 'webhook' && (
+                      <span className="font-mono text-[11px] text-[var(--fg-secondary)]">Seeding...</span>
+                    )}
+                    {inBackoff && (
+                      <span className="rounded border border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--signal-warn)]">
+                        Backoff
+                      </span>
+                    )}
+                    {syncBadge && (
+                      <span
+                        className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${
+                          syncBadge.highlight === 'live'
+                            ? 'border-[var(--signal-live-border)] bg-[var(--signal-live-bg)] text-[var(--signal-live)]'
+                            : syncBadge.highlight === 'err'
+                              ? 'border-[var(--signal-err-border)] bg-[var(--signal-err-bg)] text-[var(--signal-err)]'
+                              : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--fg-secondary)]'
+                        }`}
+                      >
+                        {syncBadge.label}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 pl-6 font-mono text-[11px] tabular-nums text-[var(--fg-secondary)]">
                     {s.type === 'webhook' ? (
                       <PrivacyValue
                         value={getWebhookUrl(s)}
@@ -1232,97 +1452,82 @@ export function SourcesTab({
                       />
                     ) : (
                       <span title={formatTime(s.lastPolledAt)}>
-                        {s.pollIntervalSec}d · Cek {formatRelativeTime(s.lastPolledAt)}
+                        Interval {formatIntervalShort(s.pollIntervalSec)} · Cek {formatRelativeTime(s.lastPolledAt)}
                       </span>
                     )}
-                  </span>
-                </div>
-                {s.lastError && (
-                  <p className="mt-1 break-words pl-4 text-xs leading-relaxed text-[var(--signal-err)]">
-                    {s.lastError}
-                  </p>
-                )}
-              </div>
+                  </div>
 
-              <div className="flex shrink-0 flex-wrap items-center gap-1">
-                {s.type === 'webhook' ? (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => void handleCopyWebhook(s)}
-                      className="btn-secondary !min-h-7 whitespace-nowrap !px-2 !text-xs"
-                    >
-                      {copiedId === s.id ? (
-                        <Check className="h-3 w-3 text-[var(--signal-live)]" />
-                      ) : (
-                        <Copy className="h-3 w-3" />
-                      )}
-                      {copiedId === s.id ? 'Disalin' : 'Salin URL'}
-                    </button>
+                  {s.lastError && (
+                    <p className="mt-1 line-clamp-1 pl-6 text-xs text-[var(--signal-err)]">
+                      {s.lastError}
+                    </p>
+                  )}
+                </div>
+
+                <div className="flex shrink-0 flex-wrap items-center gap-1 pl-6 lg:pl-0">
+                  {s.type === 'webhook' ? (
                     <button
                       type="button"
                       disabled={isRowLocked}
                       onClick={() => void handleTestWebhook(s)}
-                      className="btn-secondary !min-h-7 whitespace-nowrap !px-2 !text-xs"
+                      className="btn-secondary !min-h-7 whitespace-nowrap !px-2.5 !text-xs"
                     >
                       <Send className="h-3 w-3" />
-                      Tes Push
+                      {isRowWebhook ? 'Mengirim...' : 'Tes Push'}
                     </button>
-                  </>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      disabled={isRowLocked}
-                      onClick={() => void handleTest(s)}
-                      className="btn-secondary !min-h-7 whitespace-nowrap !px-2 !text-xs"
-                    >
-                      <Eye className="h-3 w-3" />
-                      {isRowPreviewing ? 'Memuat...' : 'Pratinjau'}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isRowLocked}
-                      onClick={() => void handleSync(s, false)}
-                      className="btn-secondary !min-h-7 whitespace-nowrap !px-2 !text-xs"
-                    >
-                      <RefreshCw className={`h-3 w-3 ${isRowSyncing ? 'spin-refresh' : ''}`} />
-                      {isRowSyncing ? 'Sync...' : 'Sync'}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isRowLocked}
-                      onClick={() => void handleSync(s, true)}
-                      className="btn-secondary !min-h-7 whitespace-nowrap !px-2 !text-xs"
-                      title="Kirim paksa 1 postingan terbaru ke semua route aktif"
-                    >
-                      <Send className="h-3 w-3" />
-                      {isRowForcing ? 'Mengirim...' : 'Kirim'}
-                    </button>
-                  </>
-                )}
-                <button
-                  type="button"
-                  disabled={isRowLocked}
-                  onClick={() => void handleToggle(s)}
-                  className="btn-ghost !min-h-7 !px-1.5"
-                  aria-label={s.enabled ? 'Jeda sumber' : 'Aktifkan sumber'}
-                  title={s.enabled ? 'Jeda sumber' : 'Aktifkan sumber'}
-                >
-                  {s.enabled ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-                </button>
-                <button
-                  type="button"
-                  disabled={isRowLocked}
-                  onClick={() => void handleDelete(s)}
-                  className="btn-danger !min-h-7 !px-1.5"
-                  aria-label={`Hapus ${s.name}`}
-                  title={`Hapus ${s.name}`}
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        disabled={isRowLocked}
+                        onClick={() => void handleTest(s)}
+                        className="btn-secondary !min-h-7 whitespace-nowrap !px-2.5 !text-xs"
+                      >
+                        <Eye className="h-3 w-3" />
+                        {isRowPreviewing ? 'Memuat...' : 'Pratinjau'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isRowLocked}
+                        onClick={() => void handleSync(s, false)}
+                        className="btn-secondary !min-h-7 whitespace-nowrap !px-2.5 !text-xs"
+                      >
+                        <RefreshCw className={`h-3 w-3 ${isRowSyncing ? 'spin-refresh' : ''}`} />
+                        {isRowSyncing ? 'Sync...' : 'Sync'}
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    disabled={isRowLocked}
+                    onClick={() => void handleToggle(s)}
+                    className="btn-ghost !min-h-7 !px-1.5"
+                    aria-label={s.enabled ? 'Jeda sumber' : 'Aktifkan sumber'}
+                    title={s.enabled ? 'Jeda sumber' : 'Aktifkan sumber'}
+                  >
+                    {s.enabled ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isRowLocked}
+                    onClick={() => void handleDelete(s)}
+                    className="btn-danger !min-h-7 !px-1.5"
+                    aria-label={`Hapus ${s.name}`}
+                    title={`Hapus ${s.name}`}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openSourceInspector(s)}
+                    className="btn-ghost !min-h-7 !px-1.5"
+                    aria-label={`Detail ${s.name}`}
+                    title="Buka inspektor sumber"
+                  >
+                    <ChevronRight className="h-4 w-4" />
+                  </button>
+                </div>
               </div>
-            </div>
             );
           })}
         </div>
@@ -1799,6 +2004,398 @@ export function SourcesTab({
             </button>
           </div>
         </form>
+      </Drawer>
+
+      {/* Source Inspector Drawer */}
+      <Drawer
+        open={Boolean(inspectedSource)}
+        onClose={() => setInspectedSourceId(null)}
+        title={inspectedSource?.name ?? 'Detail Sumber'}
+        subtitle={
+          inspectedSource
+            ? `${SOURCE_PLATFORM_MAP[inspectedSource.type]?.label ?? inspectedSource.type} · ${
+                inspectedSource.type === 'webhook'
+                  ? 'Inbound HTTP Webhook'
+                  : `Polling setiap ${formatIntervalShort(inspectedSource.pollIntervalSec)}`
+              }`
+            : undefined
+        }
+        wide
+      >
+        {inspectedSource &&
+          (() => {
+            const src = inspectedSource;
+            const platformMeta = SOURCE_PLATFORM_MAP[src.type];
+            const health = getSourceHealth(src);
+            const webhookUrl = src.type === 'webhook' ? getWebhookUrl(src) : '';
+            const configSummary = getSourceConfigSummary(src, webhookUrl);
+            const inBackoff = Boolean(src.lastError && /auto-backoff/i.test(src.lastError));
+            const isBusy = busyAction?.id === src.id;
+            const isSyncing =
+              (isBusy && busyAction.kind === 'sync') ||
+              (isSyncingAll && syncAllProgress?.currentId === src.id);
+            const isForcing = isBusy && busyAction.kind === 'force';
+            const isPreviewing = isBusy && busyAction.kind === 'preview';
+            const isSavingInterval = isBusy && busyAction.kind === 'interval';
+            const isWebhookBusy = isBusy && busyAction.kind === 'webhook';
+            const isLocked = isBusy || isSyncingAll;
+            const intervalDirty = inspectorIntervalSec !== src.pollIntervalSec;
+            const intervalValid =
+              Number.isFinite(inspectorIntervalSec) &&
+              inspectorIntervalSec >= 30 &&
+              inspectorIntervalSec <= 86400;
+
+            return (
+              <div className="space-y-5">
+                {/* Identity & Health Summary */}
+                <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-4">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+                        <PlatformIcon
+                          platform={src.type}
+                          size={18}
+                          branded={platformMeta?.branded ?? src.type !== 'x'}
+                        />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="truncate text-sm font-semibold text-[var(--fg-primary)]">
+                            {src.name}
+                          </h3>
+                          <span className="rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 font-mono text-[10px] uppercase text-[var(--fg-secondary)]">
+                            {platformMeta?.shortLabel ?? src.type}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 text-xs text-[var(--fg-secondary)]">
+                          {platformMeta?.caption ?? 'Sumber pantauan RelayHub'}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span
+                        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-medium ${health.pillClass}`}
+                      >
+                        <span className={`h-1.5 w-1.5 rounded-full ${health.dotClass}`} />
+                        {health.label}
+                      </span>
+                      {src.lastError && !src.enabled && (
+                        <span className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2 py-0.5 font-mono text-[10px] text-[var(--fg-secondary)]">
+                          Dijeda
+                        </span>
+                      )}
+                      {inBackoff && (
+                        <span className="rounded-full border border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)] px-2 py-0.5 font-mono text-[10px] text-[var(--signal-warn)]">
+                          Auto-Backoff
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="mt-3.5 grid grid-cols-2 gap-2.5 border-t border-[var(--border-hairline)] pt-3 sm:grid-cols-3">
+                    <div>
+                      <p className="text-[10px] uppercase tracking-wider text-[var(--fg-secondary)]">
+                        Status Pantauan
+                      </p>
+                      <p className="mt-0.5 font-mono text-xs text-[var(--fg-primary)]">
+                        {src.enabled ? 'Aktif' : 'Dijeda'}
+                        {src.type !== 'webhook' && !src.seeded ? ' · Seeding' : ''}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[10px] uppercase tracking-wider text-[var(--fg-secondary)]">
+                        {src.type === 'webhook' ? 'Mode Penerimaan' : 'Cek Terakhir'}
+                      </p>
+                      <p
+                        className="mt-0.5 font-mono text-xs tabular-nums text-[var(--fg-primary)]"
+                        title={src.lastPolledAt ? formatTime(src.lastPolledAt) : undefined}
+                      >
+                        {src.type === 'webhook'
+                          ? 'Push HTTP POST'
+                          : formatRelativeTime(src.lastPolledAt)}
+                      </p>
+                    </div>
+                    <div className="col-span-2 sm:col-span-1">
+                      <p className="text-[10px] uppercase tracking-wider text-[var(--fg-secondary)]">
+                        Ditambahkan
+                      </p>
+                      <p className="mt-0.5 font-mono text-xs tabular-nums text-[var(--fg-secondary)]">
+                        {formatTime(src.createdAt)}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Full Error Diagnostics Box */}
+                {src.lastError && (
+                  <div className="space-y-2.5 rounded-xl border border-[var(--signal-err-border)] bg-[var(--signal-err-bg)] p-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-xs font-semibold text-[var(--signal-err)]">
+                        <AlertTriangle className="h-4 w-4 shrink-0" />
+                        <span>Diagnostik Error Terakhir</span>
+                      </div>
+                      {inBackoff && (
+                        <span className="rounded border border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)] px-2 py-0.5 font-mono text-[10px] text-[var(--signal-warn)]">
+                          Auto-Backoff aktif
+                        </span>
+                      )}
+                    </div>
+                    <p className="rounded-lg border border-[var(--signal-err-border)]/60 bg-[var(--bg-canvas)]/80 p-2.5 font-mono text-xs leading-relaxed break-words whitespace-pre-wrap text-[var(--signal-err)]">
+                      {src.lastError}
+                    </p>
+                    {src.type === 'x' && !xConfigured && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                        <span className="text-[11px] text-[var(--fg-secondary)]">
+                          Guest Mode X sering terkena rate-limit. Pasang Cookie X di Settings agar stabil.
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setInspectedSourceId(null);
+                            onOpenSettings();
+                          }}
+                          className="btn-secondary !min-h-7 !px-2.5 !text-xs"
+                        >
+                          Pasang Cookie X
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Connected Config Summary */}
+                <div className="space-y-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-4">
+                  <p className="text-xs font-semibold text-[var(--fg-primary)]">
+                    Ringkasan Konfigurasi
+                  </p>
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2">
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[10px] uppercase tracking-wider text-[var(--fg-secondary)]">
+                        {configSummary.primaryLabel}
+                      </p>
+                      <p className="mt-0.5 truncate font-mono text-xs text-[var(--fg-primary)]">
+                        {configSummary.sensitive ? (
+                          <PrivacyValue
+                            value={configSummary.primaryValue}
+                            hidden={privacyHidden}
+                            label={configSummary.primaryLabel}
+                          />
+                        ) : (
+                          configSummary.primaryValue
+                        )}
+                      </p>
+                    </div>
+                    {configSummary.copyValue && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          src.type === 'webhook'
+                            ? void handleCopyWebhook(src)
+                            : void handleCopyConfigValue(
+                                src.id,
+                                configSummary.copyValue,
+                                configSummary.primaryLabel
+                              )
+                        }
+                        className="btn-secondary !min-h-7 shrink-0 !px-2.5 !text-xs"
+                      >
+                        {(src.type === 'webhook' ? copiedId === src.id : copiedConfigId === src.id) ? (
+                          <Check className="h-3 w-3 text-[var(--signal-live)]" />
+                        ) : (
+                          <Copy className="h-3 w-3" />
+                        )}
+                        {(src.type === 'webhook' ? copiedId === src.id : copiedConfigId === src.id)
+                          ? 'Disalin'
+                          : 'Salin'}
+                      </button>
+                    )}
+                  </div>
+
+                  {configSummary.extras.length > 0 && (
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      {configSummary.extras.map((extra) => (
+                        <div
+                          key={extra.label}
+                          className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2"
+                        >
+                          <p className="text-[10px] uppercase tracking-wider text-[var(--fg-secondary)]">
+                            {extra.label}
+                          </p>
+                          <p className="mt-0.5 truncate font-mono text-xs text-[var(--fg-primary)]">
+                            {extra.value}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {src.type === 'webhook' && (
+                    <p className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-2.5 font-mono text-[11px] leading-relaxed text-[var(--fg-secondary)]">
+                      POST JSON: {'{"title":"...", "text":"...", "url":"...", "media":[{"type":"image","url":"..."}]}'}
+                    </p>
+                  )}
+                </div>
+
+                {/* Inline Polling Interval Quick-Editor (non-webhook only) */}
+                {src.type !== 'webhook' && (
+                  <div className="space-y-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <Clock className="h-3.5 w-3.5 text-[var(--fg-secondary)]" />
+                        <p className="text-xs font-semibold text-[var(--fg-primary)]">
+                          Interval Polling
+                        </p>
+                      </div>
+                      <span className="font-mono text-[11px] tabular-nums text-[var(--fg-secondary)]">
+                        Saat ini: {src.pollIntervalSec}d ({formatIntervalShort(src.pollIntervalSec)})
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {INSPECTOR_INTERVAL_PRESETS.map((preset) => {
+                        const selected = inspectorIntervalSec === preset.sec;
+                        return (
+                          <button
+                            key={preset.sec}
+                            type="button"
+                            onClick={() => setInspectorIntervalSec(preset.sec)}
+                            className={`rounded-md border px-2.5 py-1 font-mono text-xs tabular-nums transition-colors ${
+                              selected
+                                ? 'border-[var(--signal-live-border)] bg-[var(--signal-live-bg)] font-medium text-[var(--signal-live)]'
+                                : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--fg-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]'
+                            }`}
+                          >
+                            {preset.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="relative flex-1 min-w-[140px]">
+                        <label htmlFor="inspector-poll-interval" className="sr-only">
+                          Interval cek kustom dalam detik
+                        </label>
+                        <input
+                          id="inspector-poll-interval"
+                          type="number"
+                          min={30}
+                          max={86400}
+                          value={inspectorIntervalSec}
+                          onChange={(e) => setInspectorIntervalSec(Number(e.target.value))}
+                          className="field-input !min-h-8 !bg-[var(--bg-surface)] pr-14 font-mono text-xs tabular-nums"
+                        />
+                        <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 font-mono text-[11px] text-[var(--fg-secondary)]">
+                          detik
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={!intervalDirty || !intervalValid || isLocked}
+                        onClick={() => void handleSaveInterval(src)}
+                        className="btn-primary !min-h-8 shrink-0 !px-3.5 !text-xs"
+                      >
+                        {isSavingInterval ? 'Menyimpan...' : 'Simpan Interval'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Quick Actions Section */}
+                <div className="space-y-2.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-4">
+                  <p className="text-xs font-semibold text-[var(--fg-primary)]">Aksi Cepat</p>
+                  {src.type === 'webhook' ? (
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      <button
+                        type="button"
+                        disabled={isLocked}
+                        onClick={() => void handleTestWebhook(src)}
+                        className="btn-primary !min-h-9 justify-center !text-xs"
+                      >
+                        <Send className="h-3.5 w-3.5" />
+                        {isWebhookBusy ? 'Mengirim Tes...' : 'Tes Push Webhook'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyWebhook(src)}
+                        className="btn-secondary !min-h-9 justify-center !text-xs"
+                      >
+                        {copiedId === src.id ? (
+                          <Check className="h-3.5 w-3.5 text-[var(--signal-live)]" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" />
+                        )}
+                        {copiedId === src.id ? 'URL Disalin' : 'Salin Webhook URL'}
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="grid gap-2 sm:grid-cols-3">
+                      <button
+                        type="button"
+                        disabled={isLocked}
+                        onClick={() => void handleSync(src, false)}
+                        className="btn-primary !min-h-9 justify-center !text-xs"
+                      >
+                        <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? 'spin-refresh' : ''}`} />
+                        {isSyncing ? 'Menyinkronkan...' : 'Sync Sekarang'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isLocked}
+                        onClick={() => void handleTest(src)}
+                        className="btn-secondary !min-h-9 justify-center !text-xs"
+                      >
+                        <Eye className="h-3.5 w-3.5" />
+                        {isPreviewing ? 'Memuat...' : 'Pratinjau Post Terbaru'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isLocked}
+                        onClick={() => void handleSync(src, true)}
+                        className="btn-secondary !min-h-9 justify-center !text-xs"
+                        title="Kirim paksa 1 postingan terbaru ke semua route aktif"
+                      >
+                        <Send className="h-3.5 w-3.5" />
+                        {isForcing ? 'Mengirim...' : 'Kirim Post Terbaru'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* Drawer Footer */}
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-hairline)] pt-4">
+                  <button
+                    type="button"
+                    disabled={isLocked}
+                    onClick={() => void handleDelete(src)}
+                    className="btn-danger !min-h-8 !px-3 !text-xs"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Hapus Sumber
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isLocked}
+                    onClick={() => void handleToggle(src)}
+                    className="btn-secondary !min-h-8 !px-3.5 !text-xs"
+                  >
+                    {src.enabled ? (
+                      <>
+                        <Pause className="h-3.5 w-3.5" />
+                        Jeda Sumber
+                      </>
+                    ) : (
+                      <>
+                        <Play className="h-3.5 w-3.5" />
+                        Aktifkan Sumber
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
       </Drawer>
 
       {/* Rich Media & Selective Post Preview Drawer */}
