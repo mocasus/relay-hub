@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import * as p from '@clack/prompts';
 import { envConfig } from '../server/config.js';
 import { getBoolFlag, getIntFlag, getStringFlag, type ParsedArgs } from './args.js';
 import { RelayHubClient } from './client.js';
@@ -14,6 +15,11 @@ import {
 import { ansi, formatKeyValue } from './format.js';
 import { copyTextToClipboard, detectLanEndpoints, pickPrimaryBrowserUrl } from './network.js';
 import type { CommandContext } from './commands/index.js';
+import {
+  canUseClackDisplay,
+  formatClackIntroTitle,
+  withClackSpinner,
+} from './clack-ui.js';
 
 export interface DaemonStatus {
   running: boolean;
@@ -293,6 +299,7 @@ export async function runDaemonCommand(parsed: ParsedArgs, ctx: CommandContext):
   const port = getIntFlag(parsed.flags, 'port') ?? envConfig.port;
   const serveGui = !getBoolFlag(parsed.flags, 'no-gui');
   const s = ansi(ctx.color);
+  const useClack = canUseClackDisplay(ctx);
 
   if (action === 'status') {
     const status = await getDaemonStatus(dataDir);
@@ -301,6 +308,19 @@ export async function runDaemonCommand(parsed: ParsedArgs, ctx: CommandContext):
       return status.running ? 0 : 1;
     }
     if (!status.running) {
+      if (useClack) {
+        p.intro(formatClackIntroTitle(ctx.color, 'Daemon Status'));
+        p.log.warn(`Daemon saat ini ${s.muted('○ STOPPED')}`);
+        p.note(
+          [
+            `Mulai   : ${s.primary('relayhub daemon start')}`,
+            ...(fs.existsSync(status.logPath) ? [`Cek log : ${s.secondary('relayhub daemon logs')}`] : []),
+          ].join('\n'),
+          'Langkah Berikutnya'
+        );
+        p.outro('Daemon tidak aktif.');
+        return 0;
+      }
       ctx.io.stdout(`${s.bold('RELAYHUB DAEMON')}  ${s.muted('○ STOPPED')}\n`);
       ctx.io.stdout(`${s.muted('Jalankan:')} npm run daemon -- start\n`);
       if (fs.existsSync(status.logPath)) {
@@ -310,6 +330,7 @@ export async function runDaemonCommand(parsed: ParsedArgs, ctx: CommandContext):
     }
     const displayUrl = status.url?.replace('127.0.0.1', 'localhost') ?? `http://localhost:${port}`;
     const rows: Array<[string, string]> = [
+      ['Status', s.live('● RUNNING')],
       ['PID', String(status.pid)],
       ['Local', s.primary(displayUrl)],
     ];
@@ -321,15 +342,32 @@ export async function runDaemonCommand(parsed: ParsedArgs, ctx: CommandContext):
       ['Uptime', formatUptime(status.uptimeSec)],
       ['Log File', s.secondary(status.logPath)]
     );
+    if (useClack) {
+      p.intro(formatClackIntroTitle(ctx.color, 'Daemon Status'));
+      p.note(formatKeyValue(rows, { color: ctx.color }), 'Background Daemon');
+      p.outro(`Attach TUI: ${s.bold('relayhub')} · Hentikan: ${s.secondary('relayhub daemon stop')}`);
+      return 0;
+    }
     ctx.io.stdout(
       `${s.bold('RELAYHUB DAEMON')}  ${s.live('● RUNNING')}\n` +
-        `${formatKeyValue(rows, { color: ctx.color })}\n`
+        `${formatKeyValue(rows.slice(1), { color: ctx.color })}\n`
     );
     return 0;
   }
 
   if (action === 'start') {
-    const res = await startDaemon({ port, dataDir, serveGui });
+    if (useClack) {
+      p.intro(formatClackIntroTitle(ctx.color, 'Start Daemon'));
+    }
+    const res = await withClackSpinner(
+      useClack,
+      `Menyalakan RelayHub daemon di :${port}...`,
+      (r) =>
+        r.alreadyRunning
+          ? `Daemon sudah berjalan (PID ${r.status.pid ?? '-'})`
+          : `Daemon aktif di background (PID ${r.status.pid ?? '-'})`,
+      () => startDaemon({ port, dataDir, serveGui })
+    );
     if (ctx.json) {
       ctx.printJson(res);
       return 0;
@@ -363,9 +401,14 @@ export async function runDaemonCommand(parsed: ParsedArgs, ctx: CommandContext):
     rows.push(
       ['Mode', res.status.guiEnabled ? 'Web GUI + Engine' : 'Headless Engine'],
       ['Log File', s.secondary(res.status.logPath)],
-      ['Attach TUI', s.secondary('npm start  (pilih [1] CLI TUI)')],
-      ['Hentikan', s.secondary('npm run daemon -- stop')]
+      ['Attach TUI', s.secondary('relayhub  (atau npm start)')],
+      ['Hentikan', s.secondary('relayhub daemon stop')]
     );
+    if (useClack) {
+      p.note(formatKeyValue([['Status', badge], ...rows], { color: ctx.color }), 'RelayHub Daemon');
+      p.outro(`Dashboard siap di ${s.primary(displayUrl)}`);
+      return 0;
+    }
     ctx.io.stdout(
       `\n${s.bold('RELAYHUB DAEMON')}  ${badge}\n` +
         `${formatKeyValue(rows, { color: ctx.color })}\n`
@@ -374,10 +417,35 @@ export async function runDaemonCommand(parsed: ParsedArgs, ctx: CommandContext):
   }
 
   if (action === 'stop') {
-    const res = await stopDaemon({ dataDir });
+    if (useClack) {
+      p.intro(formatClackIntroTitle(ctx.color, 'Stop Daemon'));
+    }
+    const res = await withClackSpinner(
+      useClack,
+      'Menghentikan RelayHub daemon...',
+      (r) =>
+        !r.wasRunning
+          ? 'Daemon tidak sedang berjalan.'
+          : r.stopped
+            ? `Daemon PID ${r.pid} dihentikan.`
+            : `Gagal menghentikan PID ${r.pid}.`,
+      () => stopDaemon({ dataDir })
+    );
     if (ctx.json) {
       ctx.printJson(res);
       return 0;
+    }
+    if (useClack) {
+      if (!res.wasRunning) {
+        p.outro('Tidak ada proses daemon yang aktif.');
+        return 0;
+      }
+      if (res.stopped) {
+        p.outro(`Daemon berhenti bersih (PID ${res.pid}).`);
+        return 0;
+      }
+      p.log.error(`Gagal menghentikan daemon PID ${res.pid}.`);
+      return 1;
     }
     if (!res.wasRunning) {
       ctx.io.stdout(`${s.muted('Daemon RelayHub tidak sedang berjalan.')}\n`);
@@ -392,8 +460,21 @@ export async function runDaemonCommand(parsed: ParsedArgs, ctx: CommandContext):
   }
 
   if (action === 'restart') {
-    await stopDaemon({ dataDir });
-    const res = await startDaemon({ port, dataDir, serveGui });
+    if (useClack) {
+      p.intro(formatClackIntroTitle(ctx.color, 'Restart Daemon'));
+    }
+    await withClackSpinner(
+      useClack,
+      'Menghentikan daemon lama...',
+      'Daemon lama dihentikan.',
+      () => stopDaemon({ dataDir })
+    );
+    const res = await withClackSpinner(
+      useClack,
+      `Menyalakan ulang daemon di :${port}...`,
+      (r) => `Daemon aktif kembali (PID ${r.status.pid ?? '-'}).`,
+      () => startDaemon({ port, dataDir, serveGui })
+    );
     if (ctx.json) {
       ctx.printJson({ restarted: true, ...res });
       return 0;
@@ -404,6 +485,17 @@ export async function runDaemonCommand(parsed: ParsedArgs, ctx: CommandContext):
       res.status.guiEnabled && !getBoolFlag(parsed.flags, 'no-copy')
         ? copyTextToClipboard(netInfo.url, { isTty: ctx.io.isTty, writeStdout: ctx.io.stdout })
         : { copied: false, method: null };
+    if (useClack) {
+      const rows: Array<[string, string]> = [
+        ['PID', String(res.status.pid ?? '-')],
+        ['Local', s.primary(displayUrl)],
+        ...(netInfo.endpoint ? [['Network', s.live(netInfo.endpoint.url)] as [string, string]] : []),
+        ...(clip.copied ? [['Clipboard', `${s.live('● Disalin')} ${s.secondary(netInfo.url)}`] as [string, string]] : []),
+      ];
+      p.note(formatKeyValue(rows, { color: ctx.color }), 'Daemon Restarted');
+      p.outro(`Dashboard siap di ${s.primary(displayUrl)}`);
+      return 0;
+    }
     const netNote = netInfo.endpoint ? ` · Network ${netInfo.endpoint.url}` : '';
     const clipNote = clip.copied ? ' · URL disalin ke clipboard' : '';
     ctx.io.stdout(

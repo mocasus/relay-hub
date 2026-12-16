@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import * as p from '@clack/prompts';
 import { envConfig } from '../../server/config.js';
 import { createApp } from '../../server/index.js';
 import { logger } from '../../server/logger.js';
@@ -17,6 +18,7 @@ import {
 import { ansi, formatKeyValue, formatModeBadge, formatStatusBadge, formatTable } from '../format.js';
 import { copyTextToClipboard, pickPrimaryBrowserUrl } from '../network.js';
 import type { CommandContext } from './index.js';
+import { canUseClackDisplay, formatClackIntroTitle } from '../clack-ui.js';
 
 function openBrowserUrl(url: string): void {
   const platform = process.platform;
@@ -126,10 +128,17 @@ export async function runServerMode(
   kvRows.push(['Data Dir', s.secondary(dataDir)]);
   kvRows.push(['Attach CLI', s.secondary(`npm run cli -- --url ${url}`)]);
 
-  ctx.io.stdout(
-    `\n${s.bold('RELAYHUB')} ${s.muted('v2.3.0')} ${opts.serveGui ? s.live('● WEB GUI + API') : s.warn('● HEADLESS SERVER')}\n` +
-      `${formatKeyValue(kvRows, { color: ctx.color })}\n\nTekan Ctrl+C untuk menghentikan server.\n`
-  );
+  if (canUseClackDisplay(ctx)) {
+    const modeTitle = opts.serveGui ? 'Web GUI + API Server' : 'Headless Server';
+    p.intro(formatClackIntroTitle(ctx.color, modeTitle));
+    p.note(formatKeyValue(kvRows, { color: ctx.color }), opts.serveGui ? '● WEB GUI + API' : '● HEADLESS SERVER');
+    p.log.info('Tekan Ctrl+C untuk menghentikan server dengan aman.');
+  } else {
+    ctx.io.stdout(
+      `\n${s.bold('RELAYHUB')} ${s.muted('v2.3.0')} ${opts.serveGui ? s.live('● WEB GUI + API') : s.warn('● HEADLESS SERVER')}\n` +
+        `${formatKeyValue(kvRows, { color: ctx.color })}\n\nTekan Ctrl+C untuk menghentikan server.\n`
+    );
+  }
 
   if (opts.serveGui && getBoolFlag(parsed.flags, 'open')) {
     openBrowserUrl(url);
@@ -197,20 +206,27 @@ export async function runStatusCommand(_parsed: ParsedArgs, ctx: CommandContext)
 
     const s = ansi(ctx.color);
     const waLabel = ov.whatsapp.phone ? `${ov.whatsapp.status} (${ov.whatsapp.phone})` : ov.whatsapp.status;
+    const kv = formatKeyValue(
+      [
+        ['Server', rt.url],
+        ['Workspace', rt.client.getWorkspaceId()],
+        ['WhatsApp', `${formatStatusBadge(ov.whatsapp.status, ctx.color)}  ${s.secondary(waLabel)}`],
+        ['X Auth', ov.xAuth.configured ? s.live('● COOKIE AKTIF') : s.warn('● GUEST MODE')],
+        ['Pipeline', `${ov.counts.sources} Sources -> ${ov.counts.routes} Routes -> ${ov.counts.destinations} Destinations`],
+        ['Queue', `Draft: ${ov.counts.drafts}  Pending: ${ov.counts.pending}  Delivered 24h: ${ov.counts.delivered24h}  Failed: ${ov.counts.failed}`],
+      ],
+      { color: ctx.color }
+    );
+    if (canUseClackDisplay(ctx)) {
+      p.intro(formatClackIntroTitle(ctx.color, `Status · ${rt.mode.toUpperCase()}`));
+      p.note(kv, formatModeBadge(ov.relayMode, ctx.color));
+      p.outro(`Jalankan ${s.bold('relayhub')} untuk TUI atau ${s.bold('relayhub setup')} untuk wizard.`);
+      return 0;
+    }
     ctx.io.stdout(
       `${s.bold('RELAYHUB STATUS')}  ${s.muted(`[${rt.mode.toUpperCase()}]`)}  ${formatModeBadge(ov.relayMode, ctx.color)}\n` +
         `${s.muted('─'.repeat(56))}\n` +
-        `${formatKeyValue(
-          [
-            ['Server', rt.url],
-            ['Workspace', rt.client.getWorkspaceId()],
-            ['WhatsApp', `${formatStatusBadge(ov.whatsapp.status, ctx.color)}  ${s.secondary(waLabel)}`],
-            ['X Auth', ov.xAuth.configured ? s.live('● COOKIE AKTIF') : s.warn('● GUEST MODE')],
-            ['Pipeline', `${ov.counts.sources} Sources -> ${ov.counts.routes} Routes -> ${ov.counts.destinations} Destinations`],
-            ['Queue', `Draft: ${ov.counts.drafts}  Pending: ${ov.counts.pending}  Delivered 24h: ${ov.counts.delivered24h}  Failed: ${ov.counts.failed}`],
-          ],
-          { color: ctx.color }
-        )}\n`
+        `${kv}\n`
     );
     return 0;
   } finally {

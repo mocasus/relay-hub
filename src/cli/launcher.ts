@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type { AddressInfo } from 'node:net';
+import * as p from '@clack/prompts';
 import { envConfig } from '../server/config.js';
 import { createApp } from '../server/index.js';
 import { logger } from '../server/logger.js';
@@ -12,16 +13,22 @@ import {
   resolveDefaultDataDir,
   writeRuntimeFile,
 } from './config.js';
-import { ansi, stripAnsi } from './format.js';
+import { ansi, formatKeyValue, stripAnsi } from './format.js';
 import type { RuntimeHandle } from './runtime.js';
 import { stringDisplayWidth } from './tui/core/buffer.js';
-import { parseInputChunk } from './tui/core/input.js';
 import type { CommandContext } from './commands/index.js';
 import { runServerMode } from './commands/core.js';
 import { startDaemon } from './daemon.js';
 import { copyTextToClipboard, pickPrimaryBrowserUrl } from './network.js';
+import {
+  canUseClackDisplay,
+  formatClackIntroTitle,
+  withClackSpinner,
+} from './clack-ui.js';
+import { runSetupWizard } from './clack-wizard.js';
 
 export type LaunchChoice = 'cli' | 'gui' | 'both' | 'headless' | 'daemon';
+export type LauncherAction = LaunchChoice | 'setup';
 
 export interface LaunchOption {
   key: string;
@@ -142,126 +149,50 @@ export async function promptLaunchChoice(opts?: {
   color?: boolean;
   port?: number;
   serverRunning?: boolean;
-}): Promise<LaunchChoice | null> {
+}): Promise<LauncherAction | null> {
   if (!process.stdin.isTTY || !process.stdout.isTTY) {
     return 'gui';
   }
 
-  let selected = 0;
+  const color = opts?.color ?? true;
+  const port = opts?.port ?? envConfig.port;
+  const serverRunning = Boolean(opts?.serverRunning);
+  const s = ansi(color);
 
-  const getTopPad = () => {
-    const rows = Math.max(20, process.stdout.rows || 24);
-    const cardHeight = 8 + LAUNCH_OPTIONS.length * 3;
-    return Math.max(0, Math.floor((rows - cardHeight) / 2));
-  };
+  const statusTag = serverRunning
+    ? s.live(`● :${port} AKTIF`)
+    : s.muted(`○ :${port} SIAP`);
+  p.intro(`${formatClackIntroTitle(color)}  ${statusTag}`);
 
-  const draw = () => {
-    process.stdout.write('\x1b[?2026h\x1b[2J\x1b[H');
-    process.stdout.write(
-      renderLauncherMenu(selected, {
-        ...opts,
-        width: process.stdout.columns || 80,
-        height: process.stdout.rows || 24,
-      })
+  if (serverRunning) {
+    p.log.info(
+      `Server aktif terdeteksi di ${s.primary(`http://localhost:${port}`)} — pilih CLI TUI untuk attach tanpa mematikan server.`
     );
-    process.stdout.write('\x1b[?2026l');
-  };
+  }
 
-  return new Promise<LaunchChoice | null>((resolve) => {
-    const onResize = () => draw();
-
-    const cleanup = () => {
-      process.stdin.off('data', onData);
-      process.stdout.off('resize', onResize);
-      process.off('SIGINT', onCancel);
-      process.off('SIGTERM', onCancel);
-      try {
-        process.stdout.write('\x1b[?1006l\x1b[?1000l\x1b[?25h\x1b[0m\x1b[?1049l');
-      } catch {
-        // ignore
-      }
-      try {
-        if (process.stdin.isTTY && typeof process.stdin.setRawMode === 'function') {
-          process.stdin.setRawMode(false);
-        }
-        process.stdin.pause();
-      } catch {
-        // ignore
-      }
-    };
-
-    const finish = (choice: LaunchChoice | null) => {
-      cleanup();
-      resolve(choice);
-    };
-
-    const onCancel = () => finish(null);
-
-    const onData = (chunk: Buffer) => {
-      const events = parseInputChunk(chunk);
-      for (const evt of events) {
-        if (evt.type === 'mouse') {
-          if (evt.action === 'wheelUp') {
-            selected = (selected - 1 + LAUNCH_OPTIONS.length) % LAUNCH_OPTIONS.length;
-            draw();
-            return;
-          }
-          if (evt.action === 'wheelDown') {
-            selected = (selected + 1) % LAUNCH_OPTIONS.length;
-            draw();
-            return;
-          }
-          if (evt.action === 'left' && !evt.release) {
-            const firstOptY = getTopPad() + 5;
-            const rel = evt.y - firstOptY;
-            if (rel >= 0) {
-              const idx = Math.floor(rel / 3);
-              if (idx >= 0 && idx < LAUNCH_OPTIONS.length && rel % 3 < 2) {
-                finish(LAUNCH_OPTIONS[idx].id);
-                return;
-              }
-            }
-          }
-          continue;
-        }
-        if (evt.type !== 'key') continue;
-        if ((evt.ctrl && evt.name === 'c') || evt.name === 'q' || evt.name === 'escape') {
-          finish(null);
-          return;
-        }
-        if (evt.name === 'up' || evt.name === 'k') {
-          selected = (selected - 1 + LAUNCH_OPTIONS.length) % LAUNCH_OPTIONS.length;
-          draw();
-          return;
-        }
-        if (evt.name === 'down' || evt.name === 'j') {
-          selected = (selected + 1) % LAUNCH_OPTIONS.length;
-          draw();
-          return;
-        }
-        if (evt.name === 'enter') {
-          finish(LAUNCH_OPTIONS[selected].id);
-          return;
-        }
-        const quickIdx = LAUNCH_OPTIONS.findIndex((o) => o.key === evt.name);
-        if (quickIdx >= 0) {
-          finish(LAUNCH_OPTIONS[quickIdx].id);
-          return;
-        }
-      }
-    };
-
-    process.stdout.write('\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1006h');
-    if (process.stdin.isTTY && typeof process.stdin.setRawMode === 'function') {
-      process.stdin.setRawMode(true);
-    }
-    process.stdin.resume();
-    process.stdin.on('data', onData);
-    process.stdout.on('resize', onResize);
-    process.once('SIGINT', onCancel);
-    process.once('SIGTERM', onCancel);
-    draw();
+  const selected = await p.select<LauncherAction>({
+    message: 'Pilih mode RelayHub yang ingin dijalankan',
+    initialValue: serverRunning ? 'cli' : 'daemon',
+    options: [
+      ...LAUNCH_OPTIONS.map((opt) => ({
+        value: opt.id as LauncherAction,
+        label: `[${opt.key}] ${opt.label}`,
+        hint: opt.desc,
+      })),
+      {
+        value: 'setup',
+        label: '[6] Setup & Quick Ops Wizard',
+        hint: 'Konfigurasi interaktif sumber, tujuan, route, broadcast & daemon',
+      },
+    ],
   });
+
+  if (p.isCancel(selected)) {
+    p.cancel('Launcher dibatalkan.');
+    return null;
+  }
+
+  return selected;
 }
 
 async function runBothGuiAndTui(parsed: ParsedArgs, ctx: CommandContext): Promise<number> {
@@ -391,6 +322,9 @@ export async function runLaunchCommand(parsed: ParsedArgs, ctx: CommandContext):
 
   if (!choice) return 0;
 
+  if (choice === 'setup') {
+    return runSetupWizard(parsed, ctx);
+  }
   if (choice === 'gui') {
     return runServerMode(parsed, ctx, { serveGui: true });
   }
@@ -399,11 +333,41 @@ export async function runLaunchCommand(parsed: ParsedArgs, ctx: CommandContext):
   }
   if (choice === 'daemon') {
     const dataDir = resolveDefaultDataDir(getStringFlag(parsed.flags, 'data-dir'));
-    const res = await startDaemon({ port, dataDir, serveGui: true });
+    const useClack = canUseClackDisplay(ctx);
+    const res = await withClackSpinner(
+      useClack,
+      `Menyalakan RelayHub daemon di :${port}...`,
+      (r) =>
+        r.alreadyRunning
+          ? `RelayHub daemon sudah berjalan (PID ${r.status.pid ?? '-'})`
+          : `RelayHub daemon aktif di background (PID ${r.status.pid ?? '-'})`,
+      () => startDaemon({ port, dataDir, serveGui: true })
+    );
     const s = ansi(ctx.color);
     const displayUrl = res.status.url?.replace('127.0.0.1', 'localhost') ?? `http://localhost:${port}`;
     const netInfo = pickPrimaryBrowserUrl(port);
     const clip = copyTextToClipboard(netInfo.url, { isTty: ctx.io.isTty, writeStdout: ctx.io.stdout });
+
+    if (useClack) {
+      const rows: Array<[string, string]> = [
+        ['Status', res.alreadyRunning ? s.warn('● SUDAH AKTIF') : s.live('● BERJALAN DI BACKGROUND')],
+        ['PID', String(res.status.pid ?? '-')],
+        ['Local', s.primary(displayUrl)],
+        ...(netInfo.endpoint
+          ? [['Network', `${s.live(netInfo.endpoint.url)} ${s.muted(`(${netInfo.endpoint.interfaceName})`)}`] as [string, string]]
+          : []),
+        ...(clip.copied
+          ? [['Clipboard', `${s.live('● Otomatis disalin')} ${s.secondary(netInfo.url)}`] as [string, string]]
+          : []),
+        ['Log File', s.secondary(res.status.logPath)],
+        ['Attach TUI', s.secondary('relayhub  (keluar TUI tidak mematikan daemon)')],
+        ['Hentikan', s.secondary('relayhub daemon stop')],
+      ];
+      p.note(formatKeyValue(rows, { color: ctx.color }), 'RelayHub Background Daemon');
+      p.outro(`Buka dashboard di ${s.primary(displayUrl)} atau jalankan ${s.bold('relayhub setup')}.`);
+      return 0;
+    }
+
     const badge = res.alreadyRunning ? s.warn('● SUDAH AKTIF') : s.live('● BERJALAN DI BACKGROUND');
     const netLine = netInfo.endpoint
       ? `  Network    : ${s.live(netInfo.endpoint.url)} ${s.muted(`(${netInfo.endpoint.interfaceName})`)}\n`

@@ -160,7 +160,7 @@ export function renderOverlay(buf: CellBuffer, state: TuiState): void {
     buf.drawBox(x, y, w, h, {
       borderStyle: { fg: THEME.borderFocus, bg: THEME.bgSurface },
       fillStyle: { fg: THEME.fgPrimary, bg: THEME.bgSurface },
-      title,
+      title: title.startsWith('◆ ') ? title : `◆ ${title}`,
       titleStyle: { fg: THEME.fgPrimary, bg: THEME.bgSurface, bold: true },
       rightTitle,
       rightTitleStyle: { fg: THEME.fgMuted, bg: THEME.bgSurface },
@@ -535,26 +535,35 @@ export function renderOverlay(buf: CellBuffer, state: TuiState): void {
       const focused = idx === ov.focusedIndex;
       const reqMark = field.required ? ' *' : '';
       const optHint = field.options ? ' (←/→ pilih)' : '';
+      const stepGlyph = focused ? '◆ ' : field.value ? '◇ ' : '○ ';
       buf.writeText(
         r.x,
         y,
+        stepGlyph,
+        { fg: focused ? THEME.signalLive : THEME.fgMuted, bg: THEME.bgSurface, bold: focused },
+        2
+      );
+      buf.writeText(
+        r.x + 2,
+        y,
         `${field.label}${reqMark}${optHint}`,
         { fg: focused ? THEME.fgPrimary : THEME.fgSecondary, bg: THEME.bgSurface, bold: focused },
-        r.w
+        Math.max(1, r.w - 2)
       );
       const inputBg = focused ? THEME.bgSelected : THEME.bgElevated;
-      buf.fillRect(r.x, y + 1, r.w, 1, { bg: inputBg });
+      buf.writeText(r.x, y + 1, '│', { fg: focused ? THEME.signalLive : THEME.borderDim, bg: THEME.bgSurface }, 1);
+      buf.fillRect(r.x + 2, y + 1, Math.max(1, r.w - 2), 1, { bg: inputBg });
       const shown = field.masked
         ? '•'.repeat(field.value.length)
         : field.value || field.placeholder || '';
       const isPlaceholder = !field.value && Boolean(field.placeholder);
-      const display = focused ? `${truncateWidth(shown, r.w - 3)}▏` : truncateWidth(shown, r.w - 2);
+      const display = focused ? `${truncateWidth(shown, Math.max(1, r.w - 5))}▏` : truncateWidth(shown, Math.max(1, r.w - 4));
       buf.writeText(
-        r.x + 1,
+        r.x + 3,
         y + 1,
         display,
         { fg: isPlaceholder && !focused ? THEME.fgMuted : THEME.fgPrimary, bg: inputBg },
-        r.w - 2
+        Math.max(1, r.w - 4)
       );
       y += 3;
     });

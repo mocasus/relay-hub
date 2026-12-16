@@ -2,6 +2,15 @@ import { describe, expect, it } from 'vitest';
 import { LAUNCH_OPTIONS, renderLauncherMenu } from '../src/cli/launcher.js';
 import { parseEditorCommandLine } from '../src/cli/tui/core/editor.js';
 import { runCli } from '../src/cli/commands/index.js';
+import {
+  formatClackIntroTitle,
+  validateBroadcastText,
+  validateGitHubRepo,
+  validateHandleInput,
+  validateHttpUrl,
+  validateIntervalSeconds,
+  validateWhatsAppTarget,
+} from '../src/cli/clack-ui.js';
 
 describe('Interactive RelayHub Launcher & Polish', () => {
   it('renders clean zero-emoji launcher menu with all 5 interface modes and narrow truncation', () => {
@@ -41,7 +50,7 @@ describe('Interactive RelayHub Launcher & Polish', () => {
     });
   });
 
-  it('documents launch/start command in --help output', async () => {
+  it('documents launch/start and setup wizard commands in --help output', async () => {
     let stdout = '';
     const code = await runCli(['--help', '--no-color'], {
       stdout: (s) => (stdout += s),
@@ -50,5 +59,48 @@ describe('Interactive RelayHub Launcher & Polish', () => {
     });
     expect(code).toBe(0);
     expect(stdout).toContain('launch');
+    expect(stdout).toContain('setup');
+  });
+
+  it('rejects interactive setup wizard cleanly in non-TTY or --json mode', async () => {
+    let stderr = '';
+    const code = await runCli(['setup'], {
+      stdout: () => {},
+      stderr: (s) => (stderr += s),
+      isTty: false,
+    });
+    expect(code).toBe(2);
+    expect(stderr).toContain('TTY');
+  });
+
+  it('validates Clack wizard fields accurately with zero emojis in chrome', () => {
+    const title = formatClackIntroTitle(false, 'Setup Wizard');
+    expect(title).toContain('RELAYHUB v2.3.0');
+    expect(/\p{Extended_Pictographic}/u.test(title)).toBe(false);
+
+    expect(validateHandleInput('@openai')).toBeUndefined();
+    expect(validateHandleInput('bad handle')).toBeDefined();
+    expect(validateHandleInput('')).toBeDefined();
+
+    expect(validateHttpUrl('https://example.com/rss.xml')).toBeUndefined();
+    expect(validateHttpUrl('ftp://invalid.com')).toBeDefined();
+    expect(validateHttpUrl('not-a-url')).toBeDefined();
+
+    expect(validateGitHubRepo('vercel/next.js')).toBeUndefined();
+    expect(validateGitHubRepo('missing-slash')).toBeDefined();
+
+    expect(validateIntervalSeconds('180')).toBeUndefined();
+    expect(validateIntervalSeconds('5')).toBeDefined();
+    expect(validateIntervalSeconds('abc')).toBeDefined();
+
+    expect(validateWhatsAppTarget('1203630000000@newsletter', 'channel')).toBeUndefined();
+    expect(validateWhatsAppTarget('https://whatsapp.com/channel/abc123', 'channel')).toBeUndefined();
+    expect(validateWhatsAppTarget('12345', 'channel')).toBeDefined();
+    expect(validateWhatsAppTarget('1203630000000@g.us', 'group')).toBeUndefined();
+    expect(validateWhatsAppTarget('1203630000000@newsletter', 'group')).toBeDefined();
+
+    expect(validateBroadcastText('Halo semuanya')).toBeUndefined();
+    expect(validateBroadcastText('   ')).toBeDefined();
+    expect(validateBroadcastText('a'.repeat(4097))).toBeDefined();
   });
 });

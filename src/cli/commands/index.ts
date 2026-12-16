@@ -4,6 +4,7 @@ import { ansi, shouldUseColor } from '../format.js';
 import { resolveRuntime, type RuntimeHandle, type RuntimeOptions } from '../runtime.js';
 import { runLaunchCommand } from '../launcher.js';
 import { runDaemonCommand } from '../daemon.js';
+import { runSetupWizard } from '../clack-wizard.js';
 import {
   runLogsCommand,
   runModeCommand,
@@ -49,7 +50,8 @@ export function renderHelpText(color: boolean): string {
     '',
     `${s.secondary('USAGE')}`,
     '  relayhub                        Buka Split Ops Console TUI (Smart Attach / Embedded)',
-    '  relayhub launch                 Buka menu interaktif pilih mode (CLI / Web GUI / Keduanya / Headless)',
+    '  relayhub launch                 Buka menu interaktif pilih mode (Clack Prompt)',
+    '  relayhub setup                  Jalankan Setup & Quick Ops Wizard interaktif (Clack)',
     '  relayhub tui                    Buka Split Ops Console TUI',
     '  relayhub gui [--port N] [--open] Jalankan Web GUI + API server',
     '  relayhub server [--no-gui]      Jalankan server foreground (headless dengan --no-gui)',
@@ -142,6 +144,10 @@ export async function runCli(
       case 'launch':
       case 'start':
         return await runLaunchCommand(parsed, ctx);
+      case 'setup':
+      case 'wizard':
+      case 'init':
+        return await runSetupWizard(parsed, ctx);
       case 'gui':
         return await runServerMode(parsed, ctx, { serveGui: true });
       case 'server':

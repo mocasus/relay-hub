@@ -15,7 +15,14 @@ import {
   formatTable,
   truncatePlain,
 } from '../format.js';
+import * as p from '@clack/prompts';
 import type { CommandContext } from './index.js';
+import {
+  canUseClackPrompts,
+  ClackCancelError,
+  formatClackIntroTitle,
+} from '../clack-ui.js';
+import { runInteractiveDestAdd, runInteractiveSourceAdd } from '../clack-wizard.js';
 
 function buildSourceConfig(type: SourceType, target: string, parsed: ParsedArgs): SourceConfig {
   const rawJson = getStringFlag(parsed.flags, 'config');
@@ -120,6 +127,17 @@ export async function runSourcesCommand(parsed: ParsedArgs, ctx: CommandContext)
     if (action === 'add') {
       const type = getStringFlag(parsed.flags, 'type') as SourceType | undefined;
       const target = getStringFlag(parsed.flags, 'target') ?? parsed.positionals[2] ?? '';
+      if (!type && !target && !getStringFlag(parsed.flags, 'config') && canUseClackPrompts(ctx)) {
+        p.intro(formatClackIntroTitle(ctx.color, 'Tambah Sumber Baru'));
+        try {
+          await runInteractiveSourceAdd(rt, ctx.color);
+          p.outro('Sumber selesai dikonfigurasi.');
+          return 0;
+        } catch (err) {
+          if (err instanceof ClackCancelError) return 0;
+          throw err;
+        }
+      }
       if (!type || (!target && type !== 'webhook' && !getStringFlag(parsed.flags, 'config'))) {
         ctx.io.stderr(
           'Gunakan: relayhub sources add --type <x|rss|youtube|telegram-public|bluesky|instagram|tiktok|threads|github-releases|webhook> --target <handle/url> [--name <label>] [--interval <sec>]\n'
@@ -370,6 +388,17 @@ export async function runDestCommand(parsed: ParsedArgs, ctx: CommandContext): P
       const type = getStringFlag(parsed.flags, 'type') as DestinationType | undefined;
       const name = getStringFlag(parsed.flags, 'name');
       const target = getStringFlag(parsed.flags, 'target') ?? parsed.positionals[2] ?? '';
+      if (!type && !name && !target && !getStringFlag(parsed.flags, 'config') && canUseClackPrompts(ctx)) {
+        p.intro(formatClackIntroTitle(ctx.color, 'Tambah Tujuan Baru'));
+        try {
+          await runInteractiveDestAdd(rt, ctx.color);
+          p.outro('Tujuan selesai dikonfigurasi.');
+          return 0;
+        } catch (err) {
+          if (err instanceof ClackCancelError) return 0;
+          throw err;
+        }
+      }
       if (!type || !name) {
         ctx.io.stderr(
           'Gunakan: relayhub dest add --type <whatsapp-channel|whatsapp-group|telegram|discord|webhook-out> --name <label> --target <jid/url> [--account <id>]\n'

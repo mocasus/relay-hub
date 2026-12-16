@@ -120,11 +120,14 @@ export function renderShellFrame(
   const buf = new CellBuffer(W, H, { fg: THEME.fgPrimary, bg: THEME.bgCanvas });
   const hitRegions: HitRegion[] = [];
 
-  // Row 0: Top Status Bar (balanced symmetric middots, elevated True-Black surface)
+  // Row 0: Top Status Bar (Clack-aligned emerald diamond, balanced symmetric middots, elevated True-Black surface)
   buf.fillRect(0, 0, W, 1, { bg: THEME.bgSurface });
   let x = 2;
   x += buf.writeText(x, 0, '◆ ', { fg: THEME.signalLive, bg: THEME.bgSurface, bold: true });
   x += buf.writeText(x, 0, 'RELAYHUB', { fg: THEME.fgPrimary, bg: THEME.bgSurface, bold: true });
+  if (W >= 112) {
+    x += buf.writeText(x, 0, ' v2.3.0', { fg: THEME.fgMuted, bg: THEME.bgSurface });
+  }
   x += buf.writeText(x, 0, ' · ', { fg: THEME.borderMuted, bg: THEME.bgSurface });
   x += buf.writeText(x, 0, state.workspaceId, { fg: THEME.fgSecondary, bg: THEME.bgSurface });
   x += buf.writeText(x, 0, ' · ', { fg: THEME.borderMuted, bg: THEME.bgSurface });
@@ -249,7 +252,10 @@ export function renderShellFrame(
       tx += label.length + 1;
     }
   }
-  if (W >= 104 && tx + 9 < W) {
+  if (W >= 122 && tx + 24 < W) {
+    buf.writeText(W - 24, 1, ' ^K Palette ', { fg: THEME.fgMuted, bg: THEME.bgSurface }, 12);
+    buf.writeText(W - 10, 1, ' ? Help ', { fg: THEME.fgMuted, bg: THEME.bgSurface }, 8);
+  } else if (W >= 104 && tx + 9 < W) {
     buf.writeText(W - 9, 1, ' ? Help ', { fg: THEME.fgMuted, bg: THEME.bgSurface }, 8);
   }
 
@@ -305,7 +311,7 @@ export function renderShellFrame(
         fg: state.focusedPane === 'list' ? THEME.borderFocus : THEME.borderDim,
         bg: THEME.bgCanvas,
       },
-      title: state.focusedPane === 'list' ? `● ${listTitle}` : listTitle,
+      title: state.focusedPane === 'list' ? `◆ ${listTitle}` : `◇ ${listTitle}`,
       titleStyle: {
         fg: state.focusedPane === 'list' ? THEME.fgPrimary : THEME.fgSecondary,
         bg: THEME.bgCanvas,
@@ -318,7 +324,7 @@ export function renderShellFrame(
         bg: THEME.bgSurface,
       },
       fillStyle: { fg: THEME.fgPrimary, bg: THEME.bgSurface },
-      title: state.focusedPane === 'inspector' ? '● INSPECTOR' : 'INSPECTOR',
+      title: state.focusedPane === 'inspector' ? '◆ INSPECTOR' : '◇ INSPECTOR',
       titleStyle: {
         fg: state.focusedPane === 'inspector' ? THEME.fgPrimary : THEME.fgSecondary,
         bg: THEME.bgSurface,
@@ -358,7 +364,7 @@ export function renderShellFrame(
         fg: state.focusedPane === 'stream' ? THEME.borderFocus : THEME.borderDim,
         bg: THEME.bgCanvas,
       },
-      title: `LIVE STREAM · SSE (${countLabel})`,
+      title: `${state.focusedPane === 'stream' ? '◆' : '◇'} LIVE STREAM · SSE (${countLabel})`,
       titleStyle: {
         fg: state.focusedPane === 'stream' ? THEME.fgPrimary : THEME.fgSecondary,
         bg: THEME.bgCanvas,

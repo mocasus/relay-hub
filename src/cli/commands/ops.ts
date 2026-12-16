@@ -11,7 +11,14 @@ import {
   formatTable,
   truncatePlain,
 } from '../format.js';
+import * as p from '@clack/prompts';
 import type { CommandContext } from './index.js';
+import {
+  canUseClackPrompts,
+  ClackCancelError,
+  formatClackIntroTitle,
+} from '../clack-ui.js';
+import { runInteractiveCompose } from '../clack-wizard.js';
 
 function findByPrefix<T extends { id: string }>(list: T[], rawId: string): T | undefined {
   return list.find((item) => item.id === rawId || item.id.startsWith(rawId));
@@ -317,6 +324,21 @@ export async function runComposeCommand(parsed: ParsedArgs, ctx: CommandContext)
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean);
+
+  if (!text && destinationIds.length === 0 && canUseClackPrompts(ctx)) {
+    const rt = await ctx.openRuntime({ startLoops: false, silentLogs: true });
+    try {
+      p.intro(formatClackIntroTitle(ctx.color, 'Compose Broadcast'));
+      await runInteractiveCompose(rt);
+      p.outro('Selesai.');
+      return 0;
+    } catch (err) {
+      if (err instanceof ClackCancelError) return 0;
+      throw err;
+    } finally {
+      await rt.close();
+    }
+  }
 
   if (!text || destinationIds.length === 0) {
     ctx.io.stderr(
