@@ -49,6 +49,7 @@
     "@animate-ui/react": "^2.5.1",
     "@base-ui/react": "^1.9.0",
     "@whiskeysockets/baileys": "^6.7.16",
+    "animejs": "^5.0.1",
     "compression": "^1.8.2",
     "dotenv": "^16.4.7",
     "express": "^5.1.0",

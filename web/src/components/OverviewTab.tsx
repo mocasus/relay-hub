@@ -45,6 +45,7 @@ import type {
 import { parseXCookieInput } from '../../../src/shared/x-cookie';
 import { api, formatRelativeTime, formatTime } from '../api';
 import { AnimatedNumber } from './AnimatedNumber';
+import { AnimeTitle } from './AnimeTitle';
 import { Drawer } from './Drawer';
 import { PlatformIcon } from './PlatformIcon';
 import { PrivacyValue } from './PrivacyValue';
@@ -421,9 +422,10 @@ export function OverviewTab({
       <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-2xl font-semibold tracking-[-0.03em] text-[var(--fg-primary)]">
-              Overview
-            </h1>
+            <AnimeTitle
+              text="Overview"
+              className="text-2xl font-semibold tracking-[-0.03em] text-[var(--fg-primary)]"
+            />
             <span
               style={
                 relayMode === 'autopilot'

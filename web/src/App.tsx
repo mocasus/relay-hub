@@ -1,7 +1,16 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import { ThemeToggler } from '@animate-ui/react/primitives/effects/theme-toggler';
+import { RippleButton, RippleButtonRipples } from '@animate-ui/react/primitives/buttons/ripple';
+import {
+  ReducedMotionConfig,
+  blur,
+  scale,
+  shift,
+  useMotionTokens,
+  useShouldReduceMotion,
+} from '@animate-ui/react/utils/motion';
 import {
   Activity,
   AlertTriangle,
@@ -27,6 +36,7 @@ import {
 import type {
   DeliveryRecord,
   DeliveryStatus,
+  DeliveryStatusCounts,
   DestinationRecord,
   OverviewResponse,
   RelayMode,
@@ -138,8 +148,17 @@ const ENGINE_MODES: Array<{
 ];
 
 export function App() {
-  const prefersReducedMotion = useReducedMotion();
-  const [tab, setTab] = useState<TabKey>('overview');
+  const prefersReducedMotion = useShouldReduceMotion();
+  const { spring, transition } = useMotionTokens();
+  const [[tab, tabDir], setTabState] = useState<[TabKey, number]>(['overview', 1]);
+  const selectTab = useCallback((nextTab: TabKey) => {
+    setTabState(([currTab]) => {
+      if (currTab === nextTab) return [currTab, 0];
+      const currIdx = NAV_ITEMS.findIndex((item) => item.key === currTab);
+      const nextIdx = NAV_ITEMS.findIndex((item) => item.key === nextTab);
+      return [nextTab, nextIdx >= currIdx ? 1 : -1];
+    });
+  }, []);
   const [theme, setTheme] = useState<ThemeMode>(() => {
     if (typeof window === 'undefined') return 'dark';
     return window.localStorage.getItem('relayhub-theme') === 'light' ? 'light' : 'dark';
@@ -170,7 +189,9 @@ export function App() {
   const [destinations, setDestinations] = useState<DestinationRecord[]>([]);
   const [routes, setRoutes] = useState<RouteRecord[]>([]);
   const [deliveries, setDeliveries] = useState<DeliveryRecord[]>([]);
+  const [deliveryCounts, setDeliveryCounts] = useState<DeliveryStatusCounts | null>(null);
   const [queueFilter, setQueueFilter] = useState<DeliveryStatus | ''>('');
+  const [queueLimit, setQueueLimit] = useState<number>(100);
   const [loading, setLoading] = useState(false);
   const [switchingMode, setSwitchingMode] = useState(false);
   const [optimisticMode, setOptimisticMode] = useState<RelayMode | null>(null);
@@ -344,7 +365,7 @@ export function App() {
         api.listSources(),
         api.listDestinations(),
         api.listRoutes(),
-        api.listDeliveries(queueFilter || undefined),
+        api.listDeliveries(queueFilter || undefined, queueLimit),
       ]);
       if (wsRes.workspaces.length > 0) setWorkspaces(wsRes.workspaces);
       setWaAccounts(waRes.accounts);
@@ -354,12 +375,13 @@ export function App() {
       setDestinations(dst.destinations);
       setRoutes(rts.routes);
       setDeliveries(dlv.deliveries);
+      if (dlv.counts) setDeliveryCounts(dlv.counts);
     } catch (err) {
       notify(err instanceof Error ? err.message : String(err), true);
     } finally {
       setLoading(false);
     }
-  }, [queueFilter, notify]);
+  }, [queueFilter, queueLimit, notify]);
 
   const handleSelectWorkspace = useCallback(
     (nextId: string) => {
@@ -499,7 +521,7 @@ export function App() {
       const idx = Number(e.key) - 1;
       if (e.key >= '1' && e.key <= '8' && NAV_ITEMS[idx]) {
         e.preventDefault();
-        setTab(NAV_ITEMS[idx].key);
+        selectTab(NAV_ITEMS[idx].key);
         return;
       }
       if (e.key === '[') {
@@ -519,7 +541,7 @@ export function App() {
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [authStatus.checked, authStatus.authenticated, loadAll]);
+  }, [authStatus.checked, authStatus.authenticated, loadAll, selectTab]);
 
   const wa = overview?.whatsapp;
   const waConnected = wa?.status === 'CONNECTED';
@@ -581,7 +603,37 @@ export function App() {
     );
   }
 
+  const workspaceTabVariants = {
+    initial: (dir: number) =>
+      prefersReducedMotion
+        ? { opacity: 0, filter: blur.disclosure }
+        : {
+            opacity: 0,
+            y: dir * shift.tabs,
+            scale: 0.994,
+            filter: blur.disclosure,
+          },
+    animate: {
+      opacity: 1,
+      y: 0,
+      scale: 1,
+      filter: 'blur(0px)',
+      transition: transition.panelIn,
+    },
+    exit: (dir: number) =>
+      prefersReducedMotion
+        ? { opacity: 0, filter: blur.disclosure, transition: transition.panelOut }
+        : {
+            opacity: 0,
+            y: dir * -Math.round(shift.tabs * 0.65),
+            scale: 0.996,
+            filter: blur.disclosure,
+            transition: transition.panelOut,
+          },
+  };
+
   return (
+    <ReducedMotionConfig>
     <ThemeToggler
       theme={theme}
       resolvedTheme={theme}
@@ -611,7 +663,7 @@ export function App() {
             {/* Collapsible Architectural Left Navigation Rail (Base UI Menu/Popover/Tooltip + Motion) */}
             <Sidebar
               tab={tab}
-              onSelectTab={setTab}
+              onSelectTab={selectTab}
               getCount={getCount}
               collapsed={sidebarCollapsed}
               onToggleCollapse={() => setSidebarCollapsed((v) => !v)}
@@ -737,7 +789,7 @@ export function App() {
 
               <button
                 type="button"
-                onClick={() => (waConnected ? setTab('settings') : openQrFor())}
+                onClick={() => (waConnected ? selectTab('settings') : openQrFor())}
                 className="inline-flex min-h-8 items-center gap-2 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--fg-primary)] transition-colors hover:border-[var(--border-strong)] sm:px-3"
                 title={wa?.detail || 'Status koneksi WhatsApp'}
               >
@@ -767,7 +819,7 @@ export function App() {
 
               <button
                 type="button"
-                onClick={() => setTab('settings')}
+                onClick={() => selectTab('settings')}
                 className="hidden min-h-8 items-center gap-2 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs text-[var(--fg-primary)] transition-colors hover:border-[var(--border-strong)] md:inline-flex"
                 title={xConfigured ? 'Cookie X aktif' : 'Guest Mode — klik untuk tempel Cookie X'}
               >
@@ -857,39 +909,61 @@ export function App() {
             {NAV_ITEMS.map(({ key, label, icon: Icon }) => {
               const active = tab === key;
               return (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => setTab(key)}
-                  aria-current={active ? 'page' : undefined}
-                  className={`relative inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-md px-3 text-xs font-medium transition-colors ${
-                    active
-                      ? 'text-[var(--fg-primary)]'
-                      : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
-                  }`}
-                >
+                <div key={key} className="relative shrink-0">
                   {active && (
-                    <motion.span
-                      layoutId="mobile-nav-pill"
-                      transition={
-                        prefersReducedMotion
-                          ? { duration: 0 }
-                          : { duration: 0.22, ease: [0.23, 1, 0.32, 1] }
-                      }
-                      aria-hidden="true"
-                      className="absolute inset-0 rounded-md border border-[var(--border-strong)] bg-[var(--bg-active)]"
-                    />
+                    <>
+                      <motion.span
+                        layoutId="mobile-nav-pill"
+                        transition={prefersReducedMotion ? transition.instant : spring.thumb}
+                        aria-hidden="true"
+                        className="liquid-pill-active !rounded-lg"
+                      />
+                      <motion.span
+                        layoutId="mobile-nav-meniscus"
+                        transition={prefersReducedMotion ? transition.instant : spring.thumb}
+                        aria-hidden="true"
+                        className="liquid-meniscus"
+                      />
+                    </>
                   )}
-                  <Icon className="relative z-10 h-3.5 w-3.5" strokeWidth={1.7} />
-                  <span className="relative z-10">{label}</span>
-                </button>
+                  <RippleButton
+                    type="button"
+                    tapScale={scale.choice}
+                    transition={spring.press}
+                    onClick={() => selectTab(key)}
+                    aria-current={active ? 'page' : undefined}
+                    className={`relative z-10 inline-flex min-h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors ${
+                      active
+                        ? 'text-[var(--fg-primary)]'
+                        : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
+                    }`}
+                  >
+                    <RippleButtonRipples scale={8} className="liquid-ripple-wave" />
+                    <Icon
+                      className={`relative z-10 h-3.5 w-3.5 ${
+                        active ? 'text-[var(--signal-live)]' : ''
+                      }`}
+                      strokeWidth={active ? 2 : 1.7}
+                    />
+                    <span className="relative z-10">{label}</span>
+                  </RippleButton>
+                </div>
               );
             })}
           </nav>
         </header>
 
         <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-6 sm:px-8 sm:py-8">
-          <div key={tab} className="animate-view">
+          <div className="relative overflow-x-clip">
+            <AnimatePresence mode="wait" initial={false} custom={tabDir}>
+              <motion.div
+                key={tab}
+                custom={tabDir}
+                variants={workspaceTabVariants}
+                initial="initial"
+                animate="animate"
+                exit="exit"
+              >
             {tab === 'overview' && (
               <OverviewTab
                 overview={overview}
@@ -902,7 +976,7 @@ export function App() {
                 onTogglePrivacy={() => setPrivacyHidden((v) => !v)}
                 onRefresh={loadAll}
                 onOpenQr={() => openQrFor()}
-                onNavigate={(target) => setTab(target)}
+                onNavigate={(target) => selectTab(target)}
                 onNotify={notify}
               />
             )}
@@ -935,7 +1009,7 @@ export function App() {
                   destinations={destinations}
                   xConfigured={xConfigured}
                   privacyHidden={privacyHidden}
-                  onOpenSettings={() => setTab('settings')}
+                  onOpenSettings={() => selectTab('settings')}
                   onReload={() => void loadAll()}
                   onNotify={notify}
                 />
@@ -950,7 +1024,7 @@ export function App() {
                   whatsappStatus={wa ?? null}
                   privacyHidden={privacyHidden}
                   onOpenQr={(accId) => openQrFor(accId)}
-                  onNavigateRoutes={() => setTab('routes')}
+                  onNavigateRoutes={() => selectTab('routes')}
                   onReload={() => void loadAll()}
                   onNotify={notify}
                 />
@@ -969,9 +1043,14 @@ export function App() {
               {tab === 'queue' && (
                 <QueueTab
                   deliveries={deliveries}
+                  counts={deliveryCounts}
+                  sources={sources}
+                  destinations={destinations}
                   filterStatus={queueFilter}
+                  limit={queueLimit}
                   loading={loading}
                   onFilterChange={setQueueFilter}
+                  onLoadMore={() => setQueueLimit((prev) => Math.min(200, prev + 50))}
                   onReload={loadAll}
                   onNotify={notify}
                 />
@@ -1011,6 +1090,8 @@ export function App() {
                 />
               )}
             </Suspense>
+              </motion.div>
+            </AnimatePresence>
           </div>
         </main>
         </div>
@@ -1084,7 +1165,7 @@ export function App() {
             sources={sources}
             destinations={destinations}
             onClose={() => setCmdOpen(false)}
-            onNavigate={(nextTab) => setTab(nextTab)}
+            onNavigate={(nextTab) => selectTab(nextTab)}
             onSelectMode={(mode) => void handleModeChange(mode)}
             onSelectWorkspace={handleSelectWorkspace}
             onSyncSource={(src) => void handleSyncSourceFromCmd(src)}
@@ -1127,5 +1208,6 @@ export function App() {
         );
       }}
     </ThemeToggler>
+    </ReducedMotionConfig>
   );
 }

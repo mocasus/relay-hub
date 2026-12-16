@@ -1,7 +1,8 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { motion } from 'motion/react';
 import { Menu } from '@animate-ui/react/primitives/base-ui/menu';
 import { Tooltip } from '@animate-ui/react/primitives/base-ui/tooltip';
+import { RippleButton, RippleButtonRipples } from '@animate-ui/react/primitives/buttons/ripple';
 import {
   ReducedMotionConfig,
   scale,
@@ -33,6 +34,7 @@ import type { TabKey, ThemeMode } from '../App';
 import { WorkspaceSwitcher } from './WorkspaceSwitcher';
 import { ThemeIconSwap } from './ThemeIconSwap';
 import { TrakteerMark } from './trakteer-shared';
+import { useFinePointer } from '../utils/useFinePointer';
 
 interface NavBadge {
   text: string;
@@ -178,7 +180,9 @@ export function Sidebar({
   onNotify,
 }: SidebarProps) {
   const prefersReducedMotion = useShouldReduceMotion();
+  const hasFinePointer = useFinePointer();
   const { spring, transition } = useMotionTokens();
+  const [hoveredTab, setHoveredTab] = useState<TabKey | null>(null);
   const activeModeMeta = ENGINE_MODES.find((m) => m.key === relayMode) ?? ENGINE_MODES[0];
 
   return (
@@ -266,9 +270,10 @@ export function Sidebar({
             )}
           </div>
 
-          {/* Airy Borderless Navigation List */}
+          {/* Airy Borderless Navigation List with Liquid Glass Glide & Water Ripple */}
           <nav
             aria-label="Navigasi utama"
+            onMouseLeave={() => setHoveredTab(null)}
             className={`no-scrollbar flex-1 overflow-y-auto pt-2 pb-4 ${
               collapsed ? 'px-2.5' : 'px-3'
             }`}
@@ -294,6 +299,7 @@ export function Sidebar({
                   <div className="space-y-0.5">
                     {group.items.map(({ key, label, shortcut, icon: Icon }) => {
                       const active = tab === key;
+                      const hovered = hasFinePointer && hoveredTab === key && !active;
                       const badge = getCount(key);
                       return (
                         <RailTooltip
@@ -302,70 +308,122 @@ export function Sidebar({
                           shortcut={shortcut}
                           enabled={collapsed}
                         >
-                          <motion.button
-                            type="button"
-                            whileTap={prefersReducedMotion ? undefined : { scale: scale.choice }}
-                            transition={spring.press}
-                            onClick={() => onSelectTab(key)}
-                            aria-current={active ? 'page' : undefined}
-                            className={`group relative flex h-9 w-full items-center rounded-[10px] text-[13.5px] transition-colors ${
-                              collapsed ? 'justify-center px-0' : 'justify-between px-2.5'
-                            } ${
-                              active
-                                ? 'font-medium text-[var(--fg-primary)]'
-                                : 'font-normal text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
-                            }`}
+                          <div
+                            className="relative w-full"
+                            onMouseEnter={hasFinePointer ? () => setHoveredTab(key) : undefined}
                           >
-                            {active && (
+                            {hovered && (
                               <motion.span
-                                layoutId="sidebar-active-pill"
+                                layoutId="sidebar-hover-pill"
                                 transition={
-                                  prefersReducedMotion ? transition.instant : spring.selection
+                                  prefersReducedMotion ? transition.instant : spring.highlight
                                 }
                                 aria-hidden="true"
-                                className="sidebar-active-pill"
+                                className="sidebar-hover-pill"
                               />
                             )}
 
-                            <span
-                              className={`relative z-10 flex items-center ${
-                                collapsed ? 'justify-center' : 'min-w-0 gap-2.5'
+                            {active && (
+                              <>
+                                <motion.span
+                                  layoutId="sidebar-active-pill"
+                                  transition={
+                                    prefersReducedMotion ? transition.instant : spring.thumb
+                                  }
+                                  aria-hidden="true"
+                                  className="sidebar-active-pill"
+                                />
+                                <motion.span
+                                  layoutId="sidebar-active-rail"
+                                  transition={
+                                    prefersReducedMotion ? transition.instant : spring.thumb
+                                  }
+                                  aria-hidden="true"
+                                  className={
+                                    collapsed
+                                      ? 'sidebar-liquid-rail-collapsed'
+                                      : 'sidebar-liquid-rail'
+                                  }
+                                />
+                              </>
+                            )}
+
+                            <RippleButton
+                              type="button"
+                              tapScale={scale.choice}
+                              transition={spring.press}
+                              onClick={() => onSelectTab(key)}
+                              aria-current={active ? 'page' : undefined}
+                              className={`group relative z-10 flex h-9 w-full cursor-pointer items-center rounded-[10px] text-[13.5px] transition-colors ${
+                                collapsed ? 'justify-center px-0' : 'justify-between pl-3 pr-2.5'
+                              } ${
+                                active
+                                  ? 'font-medium text-[var(--fg-primary)]'
+                                  : 'font-normal text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
                               }`}
                             >
-                              <Icon
-                                className={`h-[15px] w-[15px] shrink-0 transition-colors ${
-                                  active
-                                    ? 'text-[var(--fg-primary)]'
-                                    : 'text-[var(--fg-secondary)] group-hover:text-[var(--fg-primary)]'
-                                }`}
-                                strokeWidth={active ? 2 : 1.7}
-                              />
-                              {!collapsed && <span className="truncate">{label}</span>}
-                            </span>
+                              <RippleButtonRipples scale={9} className="liquid-ripple-wave" />
 
-                            {!collapsed && badge && (
                               <span
-                                className={`relative z-10 rounded-full px-1.5 py-0.5 font-mono text-[10px] leading-none tabular-nums ${
-                                  badge.danger
-                                    ? 'bg-[var(--signal-err-bg)] text-[var(--signal-err)]'
-                                    : active
-                                      ? 'bg-[var(--bg-elevated)] text-[var(--fg-primary)]'
-                                      : 'text-[var(--fg-secondary)]/85'
+                                className={`relative z-10 flex items-center ${
+                                  collapsed ? 'justify-center' : 'min-w-0 gap-2.5'
                                 }`}
                               >
-                                {badge.text}
+                                <motion.span
+                                  aria-hidden="true"
+                                  animate={{
+                                    transform:
+                                      active && !prefersReducedMotion ? 'scale(1.08)' : 'scale(1)',
+                                  }}
+                                  transition={
+                                    prefersReducedMotion ? transition.instant : spring.checkPop
+                                  }
+                                  className="inline-flex shrink-0 items-center justify-center"
+                                >
+                                  <Icon
+                                    className={`h-[15px] w-[15px] shrink-0 transition-colors ${
+                                      active
+                                        ? 'text-[var(--signal-live)]'
+                                        : 'text-[var(--fg-secondary)] group-hover:text-[var(--fg-primary)]'
+                                    }`}
+                                    style={
+                                      active
+                                        ? {
+                                            filter:
+                                              'drop-shadow(0 0 6px color-mix(in srgb, var(--signal-live) 45%, transparent))',
+                                          }
+                                        : undefined
+                                    }
+                                    strokeWidth={active ? 2.05 : 1.7}
+                                  />
+                                </motion.span>
+                                {!collapsed && <span className="truncate">{label}</span>}
                               </span>
-                            )}
 
-                            {collapsed && badge && (
-                              <span
-                                aria-hidden="true"
-                                className={`absolute top-1.5 right-1.5 z-10 h-1.5 w-1.5 rounded-full ${
-                                  badge.danger ? 'bg-[var(--signal-err)]' : 'bg-[var(--signal-live)]'
-                                }`}
-                              />
-                            )}
-                          </motion.button>
+                              {!collapsed && badge && (
+                                <span
+                                  className={`relative z-10 rounded-full px-1.5 py-0.5 font-mono text-[10px] leading-none tabular-nums ${
+                                    badge.danger
+                                      ? 'bg-[var(--signal-err-bg)] text-[var(--signal-err)]'
+                                      : active
+                                        ? 'bg-[var(--bg-elevated)] text-[var(--fg-primary)]'
+                                        : 'text-[var(--fg-secondary)]/85'
+                                  }`}
+                                >
+                                  {badge.text}
+                                </span>
+                              )}
+
+                              {collapsed && badge && (
+                                <span
+                                  aria-hidden="true"
+                                  className={`absolute top-1.5 right-1.5 z-10 h-1.5 w-1.5 rounded-full ${
+                                    badge.danger ? 'bg-[var(--signal-err)]' : 'bg-[var(--signal-live)]'
+                                  }`}
+                                />
+                              )}
+                            </RippleButton>
+                          </div>
                         </RailTooltip>
                       );
                     })}
