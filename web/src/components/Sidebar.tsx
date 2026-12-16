@@ -21,6 +21,7 @@ import {
   PanelLeftOpen,
   PauseCircle,
   PenSquare,
+  Phone,
   PlayCircle,
   Radio,
   Search,
@@ -92,7 +93,8 @@ const NAV_GROUPS: Array<{
     label: 'Sistem',
     items: [
       { key: 'analytics', label: 'Analytics', shortcut: '7', icon: BarChart3 },
-      { key: 'settings', label: 'Settings', shortcut: '8', icon: Settings },
+      { key: 'lookup', label: 'Cek Nomor', shortcut: '8', icon: Phone },
+      { key: 'settings', label: 'Settings', shortcut: '9', icon: Settings },
     ],
   },
 ];

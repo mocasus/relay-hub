@@ -13,6 +13,10 @@ import type {
   MediaUploadRecord,
   NormalizedPost,
   OverviewResponse,
+  PhoneLookupHistoryRecord,
+  PhoneLookupResult,
+  PhoneTagCategory,
+  PhoneTagRecord,
   PreviewPostItem,
   RelayMode,
   RouteFilters,
@@ -666,6 +670,48 @@ export class RelayHubClient {
       method: 'POST',
       body: JSON.stringify(payload),
     });
+  }
+
+  // Phone Lookup (GetContact-style)
+  lookupPhoneNumber(phone: string, accountId?: string): Promise<PhoneLookupResult> {
+    return this.request('/api/phone-lookup', {
+      method: 'POST',
+      body: JSON.stringify({ phone, accountId }),
+    });
+  }
+
+  listPhoneLookupHistory(limit = 25): Promise<{ history: PhoneLookupHistoryRecord[] }> {
+    return this.request(`/api/phone-lookup/history?limit=${encodeURIComponent(String(limit))}`);
+  }
+
+  listPhoneTags(opts?: { phone?: string; q?: string }): Promise<{
+    tags: PhoneTagRecord[];
+    tagSummary?: Array<{ label: string; category: PhoneTagCategory; count: number }>;
+  }> {
+    const qs = new URLSearchParams();
+    if (opts?.phone) qs.set('phone', opts.phone);
+    if (opts?.q) qs.set('q', opts.q);
+    return this.request(`/api/phone-lookup/tags?${qs.toString()}`);
+  }
+
+  addPhoneTag(payload: {
+    phone: string;
+    label: string;
+    category?: PhoneTagCategory;
+    note?: string;
+  }): Promise<{
+    tag: PhoneTagRecord;
+    tags: PhoneTagRecord[];
+    tagSummary: Array<{ label: string; category: PhoneTagCategory; count: number }>;
+  }> {
+    return this.request('/api/phone-lookup/tags', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  deletePhoneTag(id: string): Promise<{ deleted: boolean }> {
+    return this.request(`/api/phone-lookup/tags/${encodeURIComponent(id)}`, { method: 'DELETE' });
   }
 
   subscribeEvents(

@@ -15,6 +15,10 @@ import type {
   MediaUploadRecord,
   NormalizedPost,
   OverviewResponse,
+  PhoneLookupHistoryRecord,
+  PhoneLookupResult,
+  PhoneTagCategory,
+  PhoneTagRecord,
   PreviewPostItem,
   RelayMode,
   RouteFilters,
@@ -781,6 +785,41 @@ export const api = {
       `/api/webhooks/in/${encodeURIComponent(sourceId)}?token=${encodeURIComponent(token)}`,
       { method: 'POST', body: JSON.stringify(payload) }
     ),
+
+  lookupPhoneNumber: (phone: string, accountId?: string) =>
+    apiRequest<PhoneLookupResult>('/api/phone-lookup', {
+      method: 'POST',
+      body: JSON.stringify({ phone, accountId }),
+    }),
+  listPhoneLookupHistory: (limit = 25) =>
+    apiRequest<{ history: PhoneLookupHistoryRecord[] }>(`/api/phone-lookup/history?limit=${limit}`),
+  listPhoneTags: (opts?: { phone?: string; q?: string }) => {
+    const qs = new URLSearchParams();
+    if (opts?.phone) qs.set('phone', opts.phone);
+    if (opts?.q) qs.set('q', opts.q);
+    return apiRequest<{
+      tags: PhoneTagRecord[];
+      tagSummary?: Array<{ label: string; category: PhoneTagCategory; count: number }>;
+    }>(`/api/phone-lookup/tags?${qs.toString()}`);
+  },
+  addPhoneTag: (payload: {
+    phone: string;
+    label: string;
+    category?: PhoneTagCategory;
+    note?: string;
+  }) =>
+    apiRequest<{
+      tag: PhoneTagRecord;
+      tags: PhoneTagRecord[];
+      tagSummary: Array<{ label: string; category: PhoneTagCategory; count: number }>;
+    }>('/api/phone-lookup/tags', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deletePhoneTag: (id: string) =>
+    apiRequest<{ deleted: boolean }>(`/api/phone-lookup/tags/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
 };
 
 export function formatTime(iso: string | null | undefined): string {

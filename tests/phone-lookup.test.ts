@@ -1,0 +1,208 @@
+import type { AddressInfo } from 'node:net';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createApp } from '../src/server/index.js';
+import {
+  assessPhoneRisk,
+  normalizePhoneInput,
+  summarizePhoneTags,
+} from '../src/server/engine/phone-lookup.js';
+
+describe('Phone Lookup Engine (GetContact-style)', () => {
+  it('normalizes Indonesian mobile, landline, and international numbers accurately', () => {
+    const idMobile = normalizePhoneInput('0812-3456-7890');
+    expect(idMobile.valid).toBe(true);
+    expect(idMobile.normalizedPhone).toBe('6281234567890');
+    expect(idMobile.e164).toBe('+6281234567890');
+    expect(idMobile.formatted).toBe('+62 812-3456-7890');
+    expect(idMobile.country.code).toBe('ID');
+    expect(idMobile.carrier.brand).toBe('Telkomsel');
+    expect(idMobile.carrier.lineType).toBe('mobile');
+
+    const indosat = normalizePhoneInput('+62 857 1122 3344');
+    expect(indosat.carrier.brand).toBe('Indosat');
+
+    const xl = normalizePhoneInput('87899887766');
+    expect(xl.normalizedPhone).toBe('6287899887766');
+    expect(xl.carrier.brand).toBe('XL Axiata');
+
+    const jakarta = normalizePhoneInput('(021) 555-1234');
+    expect(jakarta.valid).toBe(true);
+    expect(jakarta.carrier.lineType).toBe('landline');
+    expect(jakarta.carrier.region).toContain('Jakarta');
+
+    const sg = normalizePhoneInput('+65 9123 4567');
+    expect(sg.valid).toBe(true);
+    expect(sg.country.code).toBe('SG');
+
+    const invalid = normalizePhoneInput('123');
+    expect(invalid.valid).toBe(false);
+  });
+
+  it('calculates trust score & risk level from WhatsApp signals and local tags', () => {
+    const safeRisk = assessPhoneRisk({
+      whatsapp: {
+        checked: true,
+        available: true,
+        accountId: 'primary',
+        registered: true,
+        jid: '6281234567890@s.whatsapp.net',
+        profilePicUrl: 'https://example.com/pp.jpg',
+        about: 'Official store',
+        aboutSetAt: null,
+        isBusiness: true,
+        businessProfile: { category: 'Retail', description: 'Toko resmi' },
+      },
+      tags: [
+        {
+          id: 't1',
+          workspaceId: 'default',
+          normalizedPhone: '6281234567890',
+          label: 'Toko Resmi',
+          category: 'business',
+          note: null,
+          source: 'manual',
+          createdAt: new Date().toISOString(),
+        },
+      ],
+      carrier: { brand: 'Telkomsel', name: 'Telkomsel', lineType: 'mobile', prefix: '0812' },
+    });
+    expect(safeRisk.level).toBe('safe');
+    expect(safeRisk.trustScore).toBeGreaterThanOrEqual(80);
+
+    const scamRisk = assessPhoneRisk({
+      whatsapp: {
+        checked: true,
+        available: true,
+        accountId: 'primary',
+        registered: false,
+        jid: null,
+        profilePicUrl: null,
+        about: null,
+        aboutSetAt: null,
+        isBusiness: false,
+        businessProfile: null,
+      },
+      tags: [
+        {
+          id: 't2',
+          workspaceId: 'default',
+          normalizedPhone: '6289911223344',
+          label: 'Penipu Undian',
+          category: 'scam',
+          note: 'Modus minta OTP',
+          source: 'manual',
+          createdAt: new Date().toISOString(),
+        },
+      ],
+      carrier: { brand: 'Tri (3)', name: 'Tri (3)', lineType: 'mobile', prefix: '0899' },
+    });
+    expect(scamRisk.level).toBe('danger');
+    expect(scamRisk.trustScore).toBeLessThanOrEqual(30);
+
+    const summary = summarizePhoneTags([
+      {
+        id: 'a',
+        workspaceId: 'default',
+        normalizedPhone: '62812',
+        label: 'Kurir JNE',
+        category: 'courier',
+        note: null,
+        source: 'manual',
+        createdAt: '',
+      },
+      {
+        id: 'b',
+        workspaceId: 'default',
+        normalizedPhone: '62812',
+        label: 'kurir jne',
+        category: 'courier',
+        note: null,
+        source: 'manual',
+        createdAt: '',
+      },
+    ]);
+    expect(summary).toHaveLength(1);
+    expect(summary[0].count).toBe(2);
+  });
+});
+
+describe('Phone Lookup HTTP API & SQLite Persistence', () => {
+  let baseUrl = '';
+  let closeServer: () => Promise<void>;
+
+  beforeAll(async () => {
+    const ctx = createApp({ dbPath: ':memory:', startLoops: false, serveGui: false });
+    const server = ctx.app.listen(0, '127.0.0.1');
+    await new Promise<void>((resolve) => server.once('listening', () => resolve()));
+    const port = (server.address() as AddressInfo).port;
+    baseUrl = `http://127.0.0.1:${port}`;
+    closeServer = async () => {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      ctx.db.close();
+    };
+  });
+
+  afterAll(async () => {
+    await closeServer?.();
+  });
+
+  it('performs phone lookup, saves tags, updates risk score, records history, and deletes tags', async () => {
+    const lookupRes = await fetch(`${baseUrl}/api/phone-lookup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '0812-3456-7890' }),
+    });
+    expect(lookupRes.status).toBe(200);
+    const data = (await lookupRes.json()) as {
+      normalizedPhone: string;
+      carrier: { brand: string };
+      tags: unknown[];
+    };
+    expect(data.normalizedPhone).toBe('6281234567890');
+    expect(data.carrier.brand).toBe('Telkomsel');
+    expect(data.tags).toHaveLength(0);
+
+    // Add a scam tag
+    const addTagRes = await fetch(`${baseUrl}/api/phone-lookup/tags`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        phone: '081234567890',
+        label: 'Penipu Pinjol',
+        category: 'scam',
+        note: 'Spam telepon malam hari',
+      }),
+    });
+    expect(addTagRes.status).toBe(201);
+    const added = (await addTagRes.json()) as { tag: { id: string; label: string } };
+    expect(added.tag.label).toBe('Penipu Pinjol');
+
+    // Re-lookup reflects saved tag and danger risk level
+    const lookup2 = await fetch(`${baseUrl}/api/phone-lookup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '+62 812 3456 7890' }),
+    });
+    const data2 = (await lookup2.json()) as {
+      risk: { level: string };
+      tags: Array<{ id: string; label: string }>;
+    };
+    expect(data2.tags).toHaveLength(1);
+    expect(data2.risk.level).toBe('danger');
+
+    // History lists the checked number with tagCount = 1
+    const histRes = await fetch(`${baseUrl}/api/phone-lookup/history`);
+    const histData = (await histRes.json()) as {
+      history: Array<{ normalizedPhone: string; tagCount: number }>;
+    };
+    expect(histData.history.some((h) => h.normalizedPhone === '6281234567890' && h.tagCount === 1)).toBe(true);
+
+    // Delete tag cleans up
+    const delRes = await fetch(`${baseUrl}/api/phone-lookup/tags/${added.tag.id}`, {
+      method: 'DELETE',
+    });
+    expect(delRes.status).toBe(200);
+    const delJson = (await delRes.json()) as { deleted: boolean };
+    expect(delJson.deleted).toBe(true);
+  });
+});

@@ -83,6 +83,12 @@ import {
   listPopularTopics,
   searchCatalog,
 } from '../catalog/index.js';
+import {
+  assessPhoneRisk,
+  fetchOptionalExternalReputation,
+  normalizePhoneInput,
+  summarizePhoneTags,
+} from '../engine/phone-lookup.js';
 
 const ALLOWED_UPLOAD_MIME_EXT: Record<string, string> = {
   'image/jpeg': '.jpg',
@@ -3113,6 +3119,135 @@ export function createApiRouter(deps: {
     } catch (err) {
       res.status(400).json({ error: errorMessage(err) });
     }
+  });
+
+  // Phone Lookup (GetContact-style WhatsApp Identity + Carrier + Local Tag Book)
+  const phoneLookupSchema = z.object({
+    phone: z.string().trim().min(4, 'Nomor telepon terlalu pendek').max(40),
+    accountId: z.string().trim().min(1).max(64).optional(),
+  });
+
+  const phoneTagCreateSchema = z.object({
+    phone: z.string().trim().min(4).max(40),
+    label: z.string().trim().min(1, 'Label tag wajib diisi').max(64),
+    category: z.enum(['personal', 'business', 'courier', 'vip', 'spam', 'scam', 'other']).optional(),
+    note: z.string().trim().max(240).optional(),
+  });
+
+  router.post('/phone-lookup', async (req: Request, res: Response) => {
+    try {
+      const parsed = phoneLookupSchema.parse(req.body ?? {});
+      const workspaceId = getWorkspaceId(req);
+      const norm = normalizePhoneInput(parsed.phone);
+      if (!norm.valid) {
+        res.status(400).json({ error: 'Format nomor telepon tidak valid. Masukkan 8–15 digit angka.' });
+        return;
+      }
+
+      // Resolve target WhatsApp account (prefer connected Baileys account in workspace)
+      const wsAccounts = repo.listWaAccounts(workspaceId);
+      const preferredAccountId =
+        parsed.accountId ||
+        wsAccounts.find((a) => localBaileys.getStatus(a.id).status === 'CONNECTED')?.id ||
+        wsAccounts[0]?.id ||
+        'primary';
+
+      const [whatsapp, external] = await Promise.all([
+        localBaileys.lookupNumber(norm.normalizedPhone, preferredAccountId),
+        fetchOptionalExternalReputation(norm.normalizedPhone),
+      ]);
+
+      const effectiveCarrier =
+        external?.carrier && norm.carrier.lineType === 'unknown'
+          ? { ...norm.carrier, brand: external.carrier, name: external.carrier }
+          : norm.carrier;
+
+      const tags = repo.listPhoneTags(norm.normalizedPhone, workspaceId);
+      const tagSummary = summarizePhoneTags(tags);
+      const risk = assessPhoneRisk({
+        whatsapp,
+        tags,
+        carrier: effectiveCarrier,
+        external,
+      });
+
+      const waBizName = whatsapp.businessProfile?.category || whatsapp.businessProfile?.description?.slice(0, 60) || null;
+      repo.recordPhoneLookupHistory({
+        workspaceId,
+        normalizedPhone: norm.normalizedPhone,
+        displayPhone: norm.formatted,
+        countryName: norm.country.name,
+        carrierName: effectiveCarrier.brand,
+        waRegistered: whatsapp.registered,
+        waBusinessName: waBizName,
+      });
+
+      res.json({
+        input: parsed.phone,
+        valid: true,
+        normalizedPhone: norm.normalizedPhone,
+        e164: norm.e164,
+        formatted: norm.formatted,
+        nationalNumber: norm.nationalNumber,
+        country: norm.country,
+        carrier: effectiveCarrier,
+        whatsapp,
+        risk,
+        tags,
+        tagSummary,
+        checkedAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      res.status(400).json({ error: errorMessage(err) });
+    }
+  });
+
+  router.get('/phone-lookup/history', (req: Request, res: Response) => {
+    const workspaceId = getWorkspaceId(req);
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit ?? 25) || 25));
+    res.json({ history: repo.listPhoneLookupHistory(workspaceId, limit) });
+  });
+
+  router.get('/phone-lookup/tags', (req: Request, res: Response) => {
+    const workspaceId = getWorkspaceId(req);
+    const rawPhone = typeof req.query.phone === 'string' ? req.query.phone.trim() : '';
+    const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    if (rawPhone) {
+      const norm = normalizePhoneInput(rawPhone);
+      const tags = repo.listPhoneTags(norm.normalizedPhone, workspaceId);
+      res.json({ normalizedPhone: norm.normalizedPhone, tags, tagSummary: summarizePhoneTags(tags) });
+      return;
+    }
+    res.json({ tags: repo.searchPhoneTags(q, workspaceId, 60) });
+  });
+
+  router.post('/phone-lookup/tags', (req: Request, res: Response) => {
+    try {
+      const parsed = phoneTagCreateSchema.parse(req.body ?? {});
+      const workspaceId = getWorkspaceId(req);
+      const norm = normalizePhoneInput(parsed.phone);
+      if (!norm.valid) {
+        res.status(400).json({ error: 'Format nomor telepon tidak valid.' });
+        return;
+      }
+      const tag = repo.addPhoneTag({
+        workspaceId,
+        normalizedPhone: norm.normalizedPhone,
+        label: parsed.label,
+        category: parsed.category ?? 'other',
+        note: parsed.note,
+      });
+      const tags = repo.listPhoneTags(norm.normalizedPhone, workspaceId);
+      res.status(201).json({ tag, tags, tagSummary: summarizePhoneTags(tags) });
+    } catch (err) {
+      res.status(400).json({ error: errorMessage(err) });
+    }
+  });
+
+  router.delete('/phone-lookup/tags/:id', (req: Request, res: Response) => {
+    const workspaceId = getWorkspaceId(req);
+    const deleted = repo.deletePhoneTag(String(req.params.id), workspaceId);
+    res.json({ deleted });
   });
 
   return router;

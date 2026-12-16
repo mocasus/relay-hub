@@ -5,6 +5,7 @@ import { resolveRuntime, type RuntimeHandle, type RuntimeOptions } from '../runt
 import { runLaunchCommand } from '../launcher.js';
 import { runDaemonCommand } from '../daemon.js';
 import { runSetupWizard } from '../clack-wizard.js';
+import { runPhoneLookupCommand } from './phone-lookup.js';
 import {
   runLogsCommand,
   runModeCommand,
@@ -70,6 +71,7 @@ export function renderHelpText(color: boolean): string {
     '  compose --text "..." --dest id  Kirim atau jadwalkan broadcast (+ --file)',
     '  broadcasts list|run|toggle|rm   Kelola jadwal broadcast',
     '  analytics                       Ringkasan analitik 7 hari',
+    '  lookup [nomor|tag|history]      Cek identitas WA, operator & tag kontak nomor HP',
     '  settings get|set|set-x-cookie|set-proxy|set-password|test-x|cleanup|export|import|diagnostics',
     '  logs [--raw]                    Stream event SSE secara live',
     '',
@@ -187,6 +189,10 @@ export async function runCli(
         return await runBroadcastsCommand(parsed, ctx);
       case 'analytics':
         return await runAnalyticsCommand(parsed, ctx);
+      case 'lookup':
+      case 'cek':
+      case 'phone':
+        return await runPhoneLookupCommand(parsed, ctx);
       case 'settings':
         return await runSettingsCommand(parsed, ctx);
       default:

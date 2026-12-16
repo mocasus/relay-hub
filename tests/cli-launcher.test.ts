@@ -109,7 +109,7 @@ describe('Interactive RelayHub Launcher & Polish', () => {
     expect(validateBroadcastText('a'.repeat(4097))).toBeDefined();
   });
 
-  it('renders flagship Clack launcher header and selector with uniform borders, constant height, and zero emojis', () => {
+  it('renders minimalist frameless Clack launcher with zero duplicates, constant height, and zero emojis', () => {
     const headerOnline = renderClackLauncherHeader({
       color: false,
       width: 96,
@@ -121,22 +121,15 @@ describe('Interactive RelayHub Launcher & Polish', () => {
         counts: { sources: 4, routes: 3, destinations: 2, drafts: 1, delivered24h: 19 },
       },
     });
-    expect(headerOnline).toContain('RUNTIME');
-    expect(headerOnline).toContain('ONLINE');
-    expect(headerOnline).toContain('http://localhost:3001');
+    expect(headerOnline).toContain('RelayHub');
+    expect(headerOnline).toContain('Online');
+    expect(headerOnline).toContain('localhost:3001');
     expect(headerOnline).toContain('4 Src · 3 Rte · 2 Dest');
     expect(/\p{Extended_Pictographic}/u.test(headerOnline)).toBe(false);
 
-    // Every runtime box line must share identical width
-    const runtimeBoxLines = headerOnline
-      .split('\n')
-      .filter((line) => /[╭╰]/.test(line) || line.includes('│  │ '));
-    const boxWidths = new Set(runtimeBoxLines.map((l) => l.length));
-    expect(boxWidths.size).toBe(1);
-
-    // Selector frame maintains zero layout shift (identical line count for every cursor index 0..5)
+    // Selector frame maintains zero layout shift (identical line count for every cursor index 0..4)
     const lineCounts = new Set<number>();
-    for (let idx = 0; idx < 6; idx++) {
+    for (let idx = 0; idx < 5; idx++) {
       const frame = renderClackLauncherFrame({
         selectedIndex: idx,
         state: 'active',
@@ -144,6 +137,9 @@ describe('Interactive RelayHub Launcher & Polish', () => {
         width: 96,
         serverRunning: true,
       });
+      expect(frame).toContain('Web Dashboard');
+      expect(frame).toContain('Terminal Ops Console');
+      expect(frame).toContain('Cek Nomor');
       expect(/\p{Extended_Pictographic}/u.test(frame)).toBe(false);
       lineCounts.add(frame.split('\n').length);
     }
@@ -157,8 +153,7 @@ describe('Interactive RelayHub Launcher & Polish', () => {
       width: 96,
       serverRunning: true,
     });
-    expect(submitted).toContain('Mode dipilih');
-    expect(submitted).toContain('CLI Split Ops Console TUI');
+    expect(submitted).toContain('Web Dashboard');
 
     const cancelled = renderClackLauncherFrame({
       selectedIndex: 0,
@@ -168,14 +163,14 @@ describe('Interactive RelayHub Launcher & Polish', () => {
     });
     expect(cancelled).toContain('Launcher dibatalkan');
 
-    // Narrow 60-col terminal switches to compact header cleanly without overflowing
+    // Narrow 60-col terminal renders cleanly without overflowing
     const narrowHeader = renderClackLauncherHeader({
       color: false,
       width: 60,
       telemetry: { port: 3001, serverRunning: false },
     });
-    expect(narrowHeader).toContain('RELAYHUB');
-    expect(narrowHeader).toContain('STANDBY');
+    expect(narrowHeader).toContain('RelayHub');
+    expect(narrowHeader).toContain('Standby');
     for (const line of narrowHeader.split('\n')) {
       expect(line.length).toBeLessThanOrEqual(60);
     }

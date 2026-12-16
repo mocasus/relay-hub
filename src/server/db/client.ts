@@ -137,6 +137,30 @@ CREATE TABLE IF NOT EXISTS scheduled_posts (
   last_error TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+CREATE TABLE IF NOT EXISTS phone_tags (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL DEFAULT 'default',
+  normalized_phone TEXT NOT NULL,
+  label TEXT NOT NULL,
+  category TEXT NOT NULL DEFAULT 'other',
+  note TEXT,
+  source TEXT NOT NULL DEFAULT 'manual',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS phone_lookup_history (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL DEFAULT 'default',
+  normalized_phone TEXT NOT NULL,
+  display_phone TEXT NOT NULL,
+  country_name TEXT NOT NULL,
+  carrier_name TEXT NOT NULL,
+  wa_registered INTEGER,
+  wa_business_name TEXT,
+  last_checked_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE(workspace_id, normalized_phone)
+);
 `;
 
 function ensureColumn(db: DatabaseSync, table: string, column: string, definition: string): void {
@@ -172,6 +196,8 @@ function runV2Migrations(db: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS idx_deliveries_dest_canonical_url ON deliveries(destination_id, canonical_url);
     CREATE INDEX IF NOT EXISTS idx_deliveries_dest_title_hash ON deliveries(destination_id, title_hash);
     CREATE INDEX IF NOT EXISTS idx_deliveries_dest_created_at ON deliveries(destination_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_phone_tags_ws_phone ON phone_tags(workspace_id, normalized_phone);
+    CREATE INDEX IF NOT EXISTS idx_phone_lookup_history_ws ON phone_lookup_history(workspace_id, last_checked_at DESC);
   `);
 
   // Backfill smart-dedup fingerprints for legacy deliveries (bounded, idempotent)

@@ -25,6 +25,7 @@ import {
   LogOut,
   PauseCircle,
   PenSquare,
+  Phone,
   PlayCircle,
   Radio,
   Search,
@@ -76,6 +77,9 @@ const QueueTab = lazy(() =>
 const AnalyticsTab = lazy(() =>
   import('./components/AnalyticsTab').then((m) => ({ default: m.AnalyticsTab }))
 );
+const PhoneLookupTab = lazy(() =>
+  import('./components/PhoneLookupTab').then((m) => ({ default: m.PhoneLookupTab }))
+);
 const SettingsTab = lazy(() =>
   import('./components/SettingsTab').then((m) => ({ default: m.SettingsTab }))
 );
@@ -97,6 +101,7 @@ export type TabKey =
   | 'routes'
   | 'queue'
   | 'analytics'
+  | 'lookup'
   | 'settings';
 export type ThemeMode = 'dark' | 'light';
 export type DensityMode = 'comfortable' | 'compact';
@@ -110,6 +115,7 @@ const NAV_ITEMS: Array<{ key: TabKey; label: string; icon: typeof Activity }> = 
   { key: 'routes', label: 'Routes', icon: GitBranch },
   { key: 'queue', label: 'Queue', icon: ListChecks },
   { key: 'analytics', label: 'Analytics', icon: BarChart3 },
+  { key: 'lookup', label: 'Cek Nomor', icon: Phone },
   { key: 'settings', label: 'Settings', icon: Settings },
 ];
 
@@ -1057,6 +1063,14 @@ export function App() {
               )}
 
               {tab === 'analytics' && <AnalyticsTab key={workspaceId} onNotify={notify} />}
+
+              {tab === 'lookup' && (
+                <PhoneLookupTab
+                  key={workspaceId}
+                  waAccounts={waAccounts}
+                  onNotify={notify}
+                />
+              )}
 
               {tab === 'settings' && (
                 <SettingsTab

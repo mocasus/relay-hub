@@ -708,3 +708,92 @@ export interface XTweetCleanupStatus {
   lastError: string | null;
   recentLogs: XTweetCleanupLogEntry[];
 }
+
+export type PhoneTagCategory =
+  | 'personal'
+  | 'business'
+  | 'courier'
+  | 'vip'
+  | 'spam'
+  | 'scam'
+  | 'other';
+
+export interface PhoneTagRecord {
+  id: string;
+  workspaceId: string;
+  normalizedPhone: string;
+  label: string;
+  category: PhoneTagCategory;
+  note: string | null;
+  source: 'manual' | 'wa_business' | 'system';
+  createdAt: string;
+}
+
+export interface PhoneLookupHistoryRecord {
+  id: string;
+  workspaceId: string;
+  normalizedPhone: string;
+  displayPhone: string;
+  countryName: string;
+  carrierName: string;
+  waRegistered: boolean | null;
+  waBusinessName: string | null;
+  tagCount: number;
+  lastCheckedAt: string;
+}
+
+export interface WhatsAppBusinessProfileInfo {
+  description?: string | null;
+  category?: string | null;
+  email?: string | null;
+  website?: string[];
+  address?: string | null;
+}
+
+export interface WhatsAppNumberLookup {
+  checked: boolean;
+  available: boolean;
+  accountId: string;
+  registered: boolean | null;
+  jid: string | null;
+  profilePicUrl: string | null;
+  about: string | null;
+  aboutSetAt: string | null;
+  isBusiness: boolean;
+  businessProfile: WhatsAppBusinessProfileInfo | null;
+  error?: string;
+}
+
+export interface PhoneRiskAssessment {
+  level: 'safe' | 'neutral' | 'caution' | 'danger';
+  trustScore: number;
+  signals: string[];
+  externalSource?: string | null;
+}
+
+export interface PhoneLookupResult {
+  input: string;
+  valid: boolean;
+  normalizedPhone: string;
+  e164: string;
+  formatted: string;
+  nationalNumber: string;
+  country: {
+    code: string;
+    dialCode: string;
+    name: string;
+    timezone: string;
+  };
+  carrier: {
+    brand: string;
+    name: string;
+    lineType: 'mobile' | 'landline' | 'toll_free' | 'unknown';
+    prefix: string;
+    region?: string;
+  };
+  whatsapp: WhatsAppNumberLookup;
+  risk: PhoneRiskAssessment;
+  tags: PhoneTagRecord[];
+  tagSummary: Array<{ label: string; category: PhoneTagCategory; count: number }>;
+  checkedAt: string;
+}

@@ -24,12 +24,14 @@ import { startDaemon } from './daemon.js';
 import { copyTextToClipboard, pickPrimaryBrowserUrl } from './network.js';
 import {
   canUseClackDisplay,
+  formatClackIntroTitle,
   withClackSpinner,
 } from './clack-ui.js';
 import { runSetupWizard } from './clack-wizard.js';
+import { runInteractivePhoneLookup } from './commands/phone-lookup.js';
 
 export type LaunchChoice = 'cli' | 'gui' | 'both' | 'headless' | 'daemon';
-export type LauncherAction = LaunchChoice | 'setup';
+export type LauncherAction = LaunchChoice | 'setup' | 'lookup' | 'advanced';
 
 export interface LaunchOption {
   key: string;
@@ -106,53 +108,47 @@ function buildClackLauncherItems(serverRunning: boolean): ClackLauncherItem[] {
   return [
     {
       key: '1',
-      value: 'cli',
-      label: LAUNCH_OPTIONS[0].label,
+      value: 'daemon',
+      label: 'Web Dashboard',
       desc: serverRunning
-        ? 'Attach ke server aktif tanpa mematikan proses'
-        : 'Dashboard terminal real-time (Smart Attach)',
+        ? 'Buka URL, salin link atau restart daemon'
+        : 'Jalan permanen di background & buka web',
+      tag: serverRunning ? 'ONLINE' : 'RECOMMENDED',
+      cmdHint: 'daemon start',
+    },
+    {
+      key: '2',
+      value: 'cli',
+      label: 'Terminal Ops Console',
+      desc: serverRunning
+        ? 'Split TUI real-time · attach ke server'
+        : 'Dashboard terminal real-time (Embedded)',
       tag: serverRunning ? 'ATTACH' : 'TUI',
       cmdHint: 'relayhub tui',
     },
     {
-      key: '2',
-      value: 'gui',
-      label: LAUNCH_OPTIONS[1].label,
-      desc: 'Dashboard web True-Black + REST/SSE server',
-      tag: 'WEB',
-      cmdHint: 'relayhub gui',
-    },
-    {
       key: '3',
-      value: 'both',
-      label: LAUNCH_OPTIONS[2].label,
-      desc: 'Jalankan Web GUI & terminal TUI bersamaan',
-      tag: 'SPLIT',
-      cmdHint: 'GUI + TUI',
+      value: 'setup',
+      label: 'Setup & Quick Ops',
+      desc: 'Wizard Clack source, tujuan & broadcast',
+      tag: 'WIZARD',
+      cmdHint: 'relayhub setup',
     },
     {
       key: '4',
-      value: 'headless',
-      label: LAUNCH_OPTIONS[3].label,
-      desc: 'Engine & API tanpa Web GUI (hemat RAM VPS)',
-      tag: 'VPS',
-      cmdHint: 'server --no-gui',
+      value: 'lookup',
+      label: 'Cek Nomor',
+      desc: 'Cek WA, bisnis, operator & tag kontak',
+      tag: 'LOOKUP',
+      cmdHint: 'relayhub lookup',
     },
     {
       key: '5',
-      value: 'daemon',
-      label: LAUNCH_OPTIONS[4].label,
-      desc: 'Jalan permanen — tutup terminal tetap aktif',
-      tag: serverRunning ? 'DAEMON' : 'RECOMMENDED',
-      cmdHint: 'daemon start',
-    },
-    {
-      key: '6',
-      value: 'setup',
-      label: 'Setup & Quick Ops Wizard',
-      desc: 'Panduan sumber, tujuan, route, broadcast & daemon',
-      tag: 'WIZARD',
-      cmdHint: 'relayhub setup',
+      value: 'advanced',
+      label: 'Mode Server Lanjutan',
+      desc: 'Foreground GUI · GUI+TUI · VPS · Stop',
+      tag: 'ADVANCED',
+      cmdHint: 'server / stop',
     },
   ];
 }
@@ -164,102 +160,66 @@ export function renderClackLauncherHeader(opts: {
 }): string {
   const { color, telemetry } = opts;
   const cols = Math.max(52, opts.width ?? (process.stdout.columns || 88));
-  const cardW = Math.min(72, Math.max(48, cols - 6));
-  const innerW = cardW - 4;
+  const contentW = Math.min(76, Math.max(48, cols - 6));
+  const indent = '   ';
   const s = ansi(color);
 
-  const rail = s.muted('│');
-  const topCap = s.muted('┌');
-  const brandFg = (t: string) => (color ? `\x1b[1;38;2;250;250;250m${t}\x1b[0m` : t);
-  const accentFg = (t: string) => (color ? `\x1b[1;38;2;52;211;153m${t}\x1b[0m` : t);
-  const verPill = color
-    ? `\x1b[1;38;2;52;211;153;48;2;16;36;29m v2.3.0 \x1b[0m`
-    : '[v2.3.0]';
+  const brandName = color ? '\x1b[1;38;2;250;250;250mRelayHub\x1b[0m' : 'RelayHub';
+  const verText = color ? '\x1b[38;2;113;113;122mv2.3.0\x1b[0m' : 'v2.3.0';
+  const diamond = s.live('◆');
 
-  const padRow = (left: string, right = ''): string => {
-    const leftW = stringDisplayWidth(stripAnsi(left));
-    const rightW = stringDisplayWidth(stripAnsi(right));
-    if (!right) {
-      const trail = Math.max(0, innerW - leftW);
-      return `${rail}  ${s.muted('│')} ${left}${' '.repeat(trail)} ${s.muted('│')}`;
-    }
-    const gap = Math.max(1, innerW - leftW - rightW);
-    return `${rail}  ${s.muted('│')} ${left}${' '.repeat(gap)}${right} ${s.muted('│')}`;
-  };
-
-  const lines: string[] = [topCap];
-
-  if (cols >= 74) {
-    lines.push(`${rail}  ${brandFg('▄▀▀▄ ▄▀▀▀ █    ▄▀▀▄ █  █')}  ${accentFg('█  █ █  █ █▀▀▄')}`);
-    lines.push(`${rail}  ${brandFg('█▀▀▄ █▀▀  █    █▀▀█ ▀▄▄█')}  ${accentFg('█▀▀█ █  █ █▀▀▄')}   ${verPill}`);
-    lines.push(
-      `${rail}  ${brandFg('▀  ▀ ▀▀▀▀ ▀▀▀▀ ▀  ▀ ▄▄▄▀')}  ${accentFg('▀  ▀ ▀▀▀▀ ▀▀▀ ')}   ${s.secondary('Dual-Interface Auto-Post Hub')}`
-    );
-  } else {
-    lines.push(
-      `${rail}  ${accentFg('◆')} ${brandFg('RELAYHUB')} ${verPill} ${s.muted('·')} ${s.secondary(fitPlain('Auto-Post Hub', Math.max(12, cols - 28)))}`
-    );
-  }
-
-  lines.push(rail);
-
-  // Runtime Telemetry Card
-  const cardTitle = ' RUNTIME ';
-  const topFill = Math.max(2, cardW - 3 - cardTitle.length);
-  lines.push(`${rail}  ${s.muted('╭─')}${s.secondary(cardTitle)}${s.muted(`${'─'.repeat(topFill)}╮`)}`);
-
+  let statusLine: string;
   if (telemetry.serverRunning) {
-    const urlText = `http://localhost:${telemetry.port}`;
-    const left1 = `${s.live('● ONLINE')}  ${s.primary(urlText)}`;
-    let right1 = '';
+    const parts: string[] = [
+      `${s.live('● Online')}`,
+      s.primary(`localhost:${telemetry.port}`),
+    ];
     if (telemetry.authLocked) {
-      right1 = s.warn('● LOCKED');
-    } else if (telemetry.relayMode) {
-      const mLabel =
-        telemetry.relayMode === 'autopilot'
-          ? s.live('● AUTOPILOT')
-          : telemetry.relayMode === 'review'
-            ? s.warn('● KURASI')
-            : s.muted('○ STANDBY');
-      const waUp = (telemetry.waStatus ?? '').toUpperCase();
-      const waChip =
-        waUp === 'CONNECTED'
-          ? s.live('WA OK')
-          : waUp
-            ? s.warn(`WA ${fitPlain(waUp, 10)}`)
-            : '';
-      right1 = waChip ? `${mLabel} ${s.muted('·')} ${waChip}` : mLabel;
+      parts.push(s.warn('Locked'));
     } else {
-      right1 = s.live(`:${telemetry.port}`);
+      if (telemetry.relayMode) {
+        const modeText =
+          telemetry.relayMode === 'autopilot'
+            ? s.live('Autopilot')
+            : telemetry.relayMode === 'review'
+              ? s.warn('Kurasi')
+              : s.muted('Standby');
+        parts.push(modeText);
+      }
+      if (telemetry.waStatus) {
+        const up = telemetry.waStatus.toUpperCase();
+        parts.push(up === 'CONNECTED' ? s.live('WA OK') : s.warn(`WA ${fitPlain(up, 10)}`));
+      }
+      if (telemetry.counts) {
+        const c = telemetry.counts;
+        parts.push(s.muted(`${c.sources} Src · ${c.routes} Rte · ${c.destinations} Dest`));
+      }
     }
-    const right1Fits =
-      stringDisplayWidth(stripAnsi(left1)) + stringDisplayWidth(stripAnsi(right1)) + 2 <= innerW;
-    lines.push(padRow(left1, right1Fits ? right1 : ''));
-
-    if (telemetry.counts) {
-      const c = telemetry.counts;
-      const pipeLeft = `${s.muted('◇')} ${s.secondary(`${c.sources} Src · ${c.routes} Rte · ${c.destinations} Dest`)}`;
-      const pipeRight = s.muted(`Draft ${c.drafts} · 24h OK ${c.delivered24h}`);
-      const fits =
-        stringDisplayWidth(stripAnsi(pipeLeft)) + stringDisplayWidth(stripAnsi(pipeRight)) + 2 <= innerW;
-      lines.push(padRow(pipeLeft, fits ? pipeRight : ''));
-    } else if (telemetry.networkUrl) {
-      lines.push(padRow(`${s.muted('◇ LAN')}     ${s.secondary(fitPlain(telemetry.networkUrl, innerW - 10))}`));
+    const sep = s.muted(' · ');
+    const kept: string[] = [parts[0]];
+    for (let i = 1; i < parts.length; i++) {
+      const candidate = [...kept, parts[i]].join(sep);
+      if (stringDisplayWidth(stripAnsi(candidate)) <= contentW) {
+        kept.push(parts[i]);
+      } else {
+        break;
+      }
     }
+    statusLine = kept.join(sep);
   } else {
-    const left1 = `${s.muted('○ STANDBY')}  ${s.secondary(`Port :${telemetry.port} siap dijalankan`)}`;
-    const right1 = s.muted('READY');
-    const fits =
-      stringDisplayWidth(stripAnsi(left1)) + stringDisplayWidth(stripAnsi(right1)) + 2 <= innerW;
-    lines.push(padRow(left1, fits ? right1 : ''));
-    const tip = fitPlain('Pilih [5] Daemon permanen atau [6] Setup Wizard', innerW - 9);
-    lines.push(padRow(`${s.live('◇')} ${s.muted('SARAN')}  ${s.secondary(tip)}`));
+    const tip = contentW >= 62 ? ` ${s.muted('·')} ${s.muted('siap dijalankan')}` : '';
+    statusLine = `${s.muted('○ Standby')} ${s.muted('·')} ${s.secondary(`Port :${telemetry.port}`)}${tip}`;
   }
 
-  lines.push(`${rail}  ${s.muted(`╰${'─'.repeat(cardW - 2)}╯`)}`);
-  lines.push(rail);
+  const rule = s.muted('─'.repeat(contentW));
 
-  return `${lines.join('\n')}\n`;
+  return [
+    `${indent}${diamond} ${brandName}  ${verText}`,
+    `${indent}${statusLine}`,
+    `${indent}${rule}`,
+    '',
+    '',
+  ].join('\n');
 }
 
 export function renderClackLauncherFrame(opts: {
@@ -271,89 +231,57 @@ export function renderClackLauncherFrame(opts: {
 }): string {
   const { selectedIndex, state, color, serverRunning = false } = opts;
   const cols = Math.max(52, opts.width ?? (process.stdout.columns || 88));
-  const cardW = Math.min(72, Math.max(48, cols - 6));
+  const contentW = Math.min(76, Math.max(48, cols - 6));
+  const indent = '   ';
   const s = ansi(color);
   const items = buildClackLauncherItems(serverRunning);
   const chosen = items[Math.max(0, Math.min(selectedIndex, items.length - 1))];
 
   if (state === 'submit') {
-    return [
-      `${s.live('◇')}  ${s.bold(s.primary('Mode dipilih'))}`,
-      `${s.muted('│')}  ${s.live(chosen.label)}  ${s.muted(`· ${chosen.tag}`)}`,
-      `${s.muted('│')}`,
-    ].join('\n');
+    return `${indent}${s.live('✓')} ${s.bold(s.primary(chosen.label))}  ${s.muted(`· ${chosen.tag}`)}\n`;
   }
 
   if (state === 'cancel') {
-    return [
-      `${s.err('■')}  ${s.secondary('Mode operasi')}`,
-      `${s.muted('└')}  ${s.muted('Launcher dibatalkan.')}`,
-    ].join('\n');
+    return `${indent}${s.muted('× Launcher dibatalkan.')}\n`;
   }
 
-  const rail = s.muted('│');
-  const activeBgStart = color ? '\x1b[48;2;18;28;24m' : '';
-  const bgReset = color ? '\x1b[0m' : '';
-  const activeKeycap = (k: string) =>
-    color ? `\x1b[1;38;2;9;9;11;48;2;52;211;153m ${k} \x1b[0m${activeBgStart}` : `[${k}]`;
-  const inactiveKeycap = (k: string) =>
-    color ? `\x1b[38;2;113;113;122;48;2;24;24;27m ${k} \x1b[0m` : ` ${k} `;
-  const activeTagPill = (t: string) =>
-    color ? `\x1b[1;38;2;52;211;153;48;2;18;28;24m${t}\x1b[0m${activeBgStart}` : t;
+  const labelColW = contentW >= 64 ? 24 : 20;
+  const descColW = Math.max(14, contentW - labelColW - 8);
+  const activeBg = color ? '\x1b[48;2;18;30;26m' : '';
+  const reset = color ? '\x1b[0m' : '';
 
-  const lines: string[] = [
-    `${s.live('◆')}  ${s.bold(s.primary('Pilih Mode Operasi'))}`,
-    rail,
-  ];
+  const lines: string[] = [];
 
   items.forEach((item, idx) => {
     const active = idx === selectedIndex;
-    const tagPlain = item.tag;
-    const maxLabelW = Math.max(16, cardW - 10 - tagPlain.length);
-    const labelFit = fitPlain(item.label, maxLabelW);
+    const labelText = fitPlain(item.label, labelColW);
+    const labelPad = ' '.repeat(Math.max(1, labelColW - labelText.length));
+    const descText = fitPlain(item.desc, descColW);
 
     if (active) {
-      const leftPart = `${s.live('▎')}${activeBgStart} ${activeKeycap(item.key)}  ${
-        color ? `\x1b[1;38;2;250;250;250;48;2;18;28;24m${labelFit}\x1b[0m${activeBgStart}` : labelFit
-      }`;
-      const rightPart = `${activeTagPill(tagPlain)} `;
-      const visLeft = stringDisplayWidth(stripAnsi(leftPart));
-      const visRight = stringDisplayWidth(stripAnsi(rightPart));
-      const gap = Math.max(1, cardW - visLeft - visRight);
-
-      lines.push(`${rail}  ${leftPart}${' '.repeat(gap)}${rightPart}${bgReset}`);
-
-      // Expanded detail row for active selection only (progressive disclosure)
-      const cmdSuffix = cardW >= 62 ? `  ${item.cmdHint}` : '';
-      const descMax = Math.max(16, cardW - 9 - cmdSuffix.length);
-      const descFit = fitPlain(item.desc, descMax);
-      const descLeft = `${s.live('▎')}${activeBgStart}      ${
-        color ? `\x1b[38;2;161;161;170;48;2;18;28;24m${descFit}\x1b[0m${activeBgStart}` : descFit
-      }`;
-      const descRight = cmdSuffix
-        ? `${color ? `\x1b[38;2;113;113;122;48;2;18;28;24m${item.cmdHint}\x1b[0m${activeBgStart}` : item.cmdHint} `
-        : ' ';
-      const dVisLeft = stringDisplayWidth(stripAnsi(descLeft));
-      const dVisRight = stringDisplayWidth(stripAnsi(descRight));
-      const dGap = Math.max(1, cardW - dVisLeft - dVisRight);
-
-      lines.push(`${rail}  ${descLeft}${' '.repeat(dGap)}${descRight}${bgReset}`);
+      const pointer = color ? `\x1b[1;38;2;52;211;153;48;2;18;30;26m▸\x1b[0m${activeBg}` : '▸';
+      const keyNum = color ? `\x1b[1;38;2;52;211;153;48;2;18;30;26m${item.key}\x1b[0m${activeBg}` : item.key;
+      const styledLabel = color
+        ? `\x1b[1;38;2;250;250;250;48;2;18;30;26m${labelText}\x1b[0m${activeBg}`
+        : labelText;
+      const styledDesc = color
+        ? `\x1b[38;2;186;200;194;48;2;18;30;26m${descText}\x1b[0m${activeBg}`
+        : descText;
+      const rowCore = ` ${pointer} ${keyNum}  ${styledLabel}${labelPad}${styledDesc} `;
+      const visW = stringDisplayWidth(stripAnsi(rowCore));
+      const trailPad = ' '.repeat(Math.max(0, contentW - visW));
+      lines.push(`${indent}${activeBg}${rowCore}${trailPad}${reset}`);
     } else {
-      const leftPart = `  ${inactiveKeycap(item.key)}  ${s.secondary(labelFit)}`;
-      const rightPart = `${s.muted(tagPlain)} `;
-      const visLeft = stringDisplayWidth(stripAnsi(leftPart));
-      const visRight = stringDisplayWidth(stripAnsi(rightPart));
-      const gap = Math.max(1, cardW - visLeft - visRight);
-      lines.push(`${rail}  ${leftPart}${' '.repeat(gap)}${rightPart}`);
+      const rowCore = `   ${s.muted(item.key)}  ${s.secondary(labelText)}${labelPad}${s.muted(descText)}`;
+      lines.push(`${indent}${rowCore}`);
     }
   });
 
-  const footerPlain = fitPlain(
-    '↑/↓ Navigasi  ·  1-6 Langsung Buka  ·  Enter Jalankan  ·  q Batal',
-    cardW
-  );
-  lines.push(rail);
-  lines.push(`${s.muted('└')}  ${s.muted(footerPlain)}`);
+  const rule = s.muted('─'.repeat(contentW));
+  const footer = fitPlain('↑↓ navigasi   1-5 pilih cepat   Enter buka   q keluar', contentW);
+  lines.push('');
+  lines.push(`${indent}${rule}`);
+  lines.push(`${indent}${s.muted(footer)}`);
 
   return lines.join('\n');
 }
@@ -646,16 +574,56 @@ export async function runLaunchCommand(parsed: ParsedArgs, ctx: CommandContext):
 
   if (!choice) return 0;
 
-  if (choice === 'setup') {
+  if (choice === 'lookup') {
+    const rt = await ctx.openRuntime({ startLoops: false, silentLogs: true });
+    try {
+      p.intro(formatClackIntroTitle(ctx.color, 'Cek Nomor · Phone Identity Lookup'));
+      await runInteractivePhoneLookup(rt, ctx.color);
+      p.outro('Selesai.');
+      return 0;
+    } catch {
+      return 0;
+    } finally {
+      await rt.close();
+    }
+  }
+
+  let resolvedChoice: LauncherAction = choice;
+  if (resolvedChoice === 'advanced') {
+    const sub = await p.select<'gui' | 'both' | 'headless' | 'restart' | 'stop'>({
+      message: 'Pilih mode server lanjutan',
+      options: [
+        { value: 'gui', label: 'Web GUI Foreground', hint: 'Jalan di terminal ini (Ctrl+C untuk stop)' },
+        { value: 'both', label: 'Web GUI + CLI TUI Bersamaan', hint: 'Server Web + Terminal Console dalam 1 proses' },
+        { value: 'headless', label: 'Headless Server (API Only)', hint: 'Tanpa Web GUI — hemat RAM untuk VPS' },
+        { value: 'restart', label: 'Restart Background Daemon', hint: 'Muat ulang daemon di background' },
+        { value: 'stop', label: 'Hentikan Background Daemon', hint: 'Matikan daemon aktif' },
+      ],
+    });
+    if (p.isCancel(sub)) {
+      p.cancel('Dibatalkan.');
+      return 0;
+    }
+    if (sub === 'stop' || sub === 'restart') {
+      const { runDaemonCommand } = await import('./daemon.js');
+      return runDaemonCommand(
+        { positionals: ['daemon', sub], flags: parsed.flags },
+        ctx
+      );
+    }
+    resolvedChoice = sub;
+  }
+
+  if (resolvedChoice === 'setup') {
     return runSetupWizard(parsed, ctx);
   }
-  if (choice === 'gui') {
+  if (resolvedChoice === 'gui') {
     return runServerMode(parsed, ctx, { serveGui: true });
   }
-  if (choice === 'headless') {
+  if (resolvedChoice === 'headless') {
     return runServerMode(parsed, ctx, { serveGui: false });
   }
-  if (choice === 'daemon') {
+  if (resolvedChoice === 'daemon') {
     const dataDir = resolveDefaultDataDir(getStringFlag(parsed.flags, 'data-dir'));
     const useClack = canUseClackDisplay(ctx);
     const res = await withClackSpinner(
@@ -711,7 +679,7 @@ export async function runLaunchCommand(parsed: ParsedArgs, ctx: CommandContext):
     );
     return 0;
   }
-  if (choice === 'both') {
+  if (resolvedChoice === 'both') {
     return runBothGuiAndTui(parsed, ctx);
   }
 

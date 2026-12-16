@@ -12,8 +12,10 @@ import makeWASocket, {
 import QRCode from 'qrcode';
 import pino from 'pino';
 import type {
+  WhatsAppBusinessProfileInfo,
   WhatsAppChannelInfo,
   WhatsAppGroupInfo,
+  WhatsAppNumberLookup,
   WhatsAppSessionStatus,
 } from '../../../shared/types.js';
 import type { PublishPayload } from './types.js';
@@ -478,6 +480,139 @@ export class BaileysSessionManager {
     const res = await this.sock.sendMessage(jid, { text: payload.text });
     return { externalMessageId: res?.key?.id || `baileys-${Date.now()}` };
   }
+
+  async lookupNumber(digits: string): Promise<WhatsAppNumberLookup> {
+    const clean = digits.replace(/\D/g, '');
+    if (!this.sock || this.status !== 'CONNECTED') {
+      return {
+        checked: false,
+        available: false,
+        accountId: this.accountId,
+        registered: null,
+        jid: null,
+        profilePicUrl: null,
+        about: null,
+        aboutSetAt: null,
+        isBusiness: false,
+        businessProfile: null,
+        error: 'Sesi WhatsApp belum terhubung.',
+      };
+    }
+
+    try {
+      const checkRes = await withTimeout(
+        this.sock.onWhatsApp(`${clean}${S_WHATSAPP_NET}`),
+        7_000,
+        'Timeout memeriksa nomor di WhatsApp'
+      );
+      const hit = Array.isArray(checkRes) ? checkRes[0] : undefined;
+      if (!hit || !hit.exists || !hit.jid) {
+        return {
+          checked: true,
+          available: true,
+          accountId: this.accountId,
+          registered: false,
+          jid: null,
+          profilePicUrl: null,
+          about: null,
+          aboutSetAt: null,
+          isBusiness: false,
+          businessProfile: null,
+        };
+      }
+
+      const jid = hit.jid;
+      const sock = this.sock;
+
+      const [picRes, statusRes, bizRes] = await Promise.allSettled([
+        withTimeout(
+          sock.profilePictureUrl(jid, 'image').catch(() => sock.profilePictureUrl(jid, 'preview')),
+          5_000,
+          'PP timeout'
+        ),
+        withTimeout(sock.fetchStatus(jid), 5_000, 'Status timeout'),
+        withTimeout(sock.getBusinessProfile(jid), 5_000, 'Business profile timeout'),
+      ]);
+
+      const profilePicUrl =
+        picRes.status === 'fulfilled' && typeof picRes.value === 'string' ? picRes.value : null;
+
+      let about: string | null = null;
+      let aboutSetAt: string | null = null;
+      if (statusRes.status === 'fulfilled' && statusRes.value) {
+        const raw = statusRes.value as unknown;
+        const first = Array.isArray(raw) ? (raw[0] as Record<string, unknown> | undefined) : (raw as Record<string, unknown>);
+        const nested = (first?.status && typeof first.status === 'object'
+          ? (first.status as Record<string, unknown>)
+          : first) as Record<string, unknown> | undefined;
+        if (typeof nested?.status === 'string' && nested.status.trim()) {
+          about = nested.status.trim();
+        }
+        if (nested?.setAt) {
+          const dt = new Date(String(nested.setAt));
+          if (!Number.isNaN(dt.getTime())) {
+            aboutSetAt = dt.toISOString();
+          }
+        }
+      }
+
+      let isBusiness = false;
+      let businessProfile: WhatsAppBusinessProfileInfo | null = null;
+      if (bizRes.status === 'fulfilled' && bizRes.value) {
+        const rawBiz = bizRes.value as {
+          description?: string;
+          category?: string;
+          email?: string;
+          website?: string[];
+          address?: string;
+        };
+        const hasAny = Boolean(
+          rawBiz.description ||
+            rawBiz.category ||
+            rawBiz.email ||
+            rawBiz.address ||
+            (Array.isArray(rawBiz.website) && rawBiz.website.length > 0)
+        );
+        if (hasAny) {
+          isBusiness = true;
+          businessProfile = {
+            description: rawBiz.description ?? null,
+            category: rawBiz.category ?? null,
+            email: rawBiz.email ?? null,
+            website: Array.isArray(rawBiz.website) ? rawBiz.website.filter(Boolean) : [],
+            address: rawBiz.address ?? null,
+          };
+        }
+      }
+
+      return {
+        checked: true,
+        available: true,
+        accountId: this.accountId,
+        registered: true,
+        jid,
+        profilePicUrl,
+        about,
+        aboutSetAt,
+        isBusiness,
+        businessProfile,
+      };
+    } catch (err) {
+      return {
+        checked: false,
+        available: true,
+        accountId: this.accountId,
+        registered: null,
+        jid: null,
+        profilePicUrl: null,
+        about: null,
+        aboutSetAt: null,
+        isBusiness: false,
+        businessProfile: null,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
 }
 
 class LocalBaileysPool {
@@ -531,6 +666,10 @@ class LocalBaileysPool {
 
   publish(channelRef: string, payload: PublishPayload, accountId = 'primary'): Promise<{ externalMessageId: string }> {
     return this.getSession(accountId).publish(channelRef, payload);
+  }
+
+  lookupNumber(digits: string, accountId = 'primary'): Promise<WhatsAppNumberLookup> {
+    return this.getSession(accountId).lookupNumber(digits);
   }
 
   async disconnectAll(dataDir: string): Promise<void> {

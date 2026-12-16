@@ -17,6 +17,9 @@ import type {
   MediaAttachment,
   MediaUploadRecord,
   NormalizedPost,
+  PhoneLookupHistoryRecord,
+  PhoneTagCategory,
+  PhoneTagRecord,
   RelayMode,
   RouteFilters,
   RouteRecord,
@@ -2252,5 +2255,163 @@ export class RelayRepository {
         count: Number(r.count),
       })),
     };
+  }
+
+  // Phone Lookup Tags & History
+  listPhoneTags(normalizedPhone: string, workspaceId = 'default'): PhoneTagRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM phone_tags
+         WHERE workspace_id = ? AND normalized_phone = ?
+         ORDER BY created_at DESC`
+      )
+      .all(workspaceId, normalizedPhone) as Array<Record<string, unknown>>;
+    return rows.map((r) => ({
+      id: String(r.id),
+      workspaceId: String(r.workspace_id),
+      normalizedPhone: String(r.normalized_phone),
+      label: String(r.label),
+      category: String(r.category) as PhoneTagCategory,
+      note: r.note ? String(r.note) : null,
+      source: (r.source === 'wa_business' || r.source === 'system' ? r.source : 'manual') as PhoneTagRecord['source'],
+      createdAt: String(r.created_at),
+    }));
+  }
+
+  searchPhoneTags(query: string, workspaceId = 'default', limit = 50): PhoneTagRecord[] {
+    const q = query.trim();
+    const rows = (q
+      ? this.db
+          .prepare(
+            `SELECT * FROM phone_tags
+             WHERE workspace_id = ?
+               AND (normalized_phone LIKE ? OR LOWER(label) LIKE LOWER(?) OR LOWER(COALESCE(note, '')) LIKE LOWER(?))
+             ORDER BY created_at DESC
+             LIMIT ?`
+          )
+          .all(workspaceId, `%${q}%`, `%${q}%`, `%${q}%`, limit)
+      : this.db
+          .prepare(
+            `SELECT * FROM phone_tags
+             WHERE workspace_id = ?
+             ORDER BY created_at DESC
+             LIMIT ?`
+          )
+          .all(workspaceId, limit)) as Array<Record<string, unknown>>;
+
+    return rows.map((r) => ({
+      id: String(r.id),
+      workspaceId: String(r.workspace_id),
+      normalizedPhone: String(r.normalized_phone),
+      label: String(r.label),
+      category: String(r.category) as PhoneTagCategory,
+      note: r.note ? String(r.note) : null,
+      source: (r.source === 'wa_business' || r.source === 'system' ? r.source : 'manual') as PhoneTagRecord['source'],
+      createdAt: String(r.created_at),
+    }));
+  }
+
+  addPhoneTag(input: {
+    workspaceId?: string;
+    normalizedPhone: string;
+    label: string;
+    category?: PhoneTagCategory;
+    note?: string | null;
+    source?: 'manual' | 'wa_business' | 'system';
+  }): PhoneTagRecord {
+    const id = crypto.randomUUID();
+    const ws = input.workspaceId ?? 'default';
+    const category = input.category ?? 'other';
+    const source = input.source ?? 'manual';
+    const note = input.note?.trim() || null;
+    this.db
+      .prepare(
+        `INSERT INTO phone_tags (id, workspace_id, normalized_phone, label, category, note, source)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(id, ws, input.normalizedPhone, input.label.trim(), category, note, source);
+
+    const row = this.db.prepare('SELECT * FROM phone_tags WHERE id = ?').get(id) as Record<string, unknown>;
+    return {
+      id: String(row.id),
+      workspaceId: String(row.workspace_id),
+      normalizedPhone: String(row.normalized_phone),
+      label: String(row.label),
+      category: String(row.category) as PhoneTagCategory,
+      note: row.note ? String(row.note) : null,
+      source,
+      createdAt: String(row.created_at),
+    };
+  }
+
+  deletePhoneTag(id: string, workspaceId?: string): boolean {
+    const res = workspaceId
+      ? this.db.prepare('DELETE FROM phone_tags WHERE id = ? AND workspace_id = ?').run(id, workspaceId)
+      : this.db.prepare('DELETE FROM phone_tags WHERE id = ?').run(id);
+    return Number(res.changes) > 0;
+  }
+
+  recordPhoneLookupHistory(input: {
+    workspaceId?: string;
+    normalizedPhone: string;
+    displayPhone: string;
+    countryName: string;
+    carrierName: string;
+    waRegistered: boolean | null;
+    waBusinessName?: string | null;
+  }): void {
+    const ws = input.workspaceId ?? 'default';
+    const id = crypto.randomUUID();
+    const waReg = input.waRegistered === null ? null : input.waRegistered ? 1 : 0;
+    this.db
+      .prepare(
+        `INSERT INTO phone_lookup_history (
+           id, workspace_id, normalized_phone, display_phone, country_name, carrier_name, wa_registered, wa_business_name, last_checked_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+         ON CONFLICT(workspace_id, normalized_phone) DO UPDATE SET
+           display_phone = excluded.display_phone,
+           country_name = excluded.country_name,
+           carrier_name = excluded.carrier_name,
+           wa_registered = excluded.wa_registered,
+           wa_business_name = excluded.wa_business_name,
+           last_checked_at = datetime('now')`
+      )
+      .run(
+        id,
+        ws,
+        input.normalizedPhone,
+        input.displayPhone,
+        input.countryName,
+        input.carrierName,
+        waReg,
+        input.waBusinessName ?? null
+      );
+  }
+
+  listPhoneLookupHistory(workspaceId = 'default', limit = 25): PhoneLookupHistoryRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT h.*,
+                (SELECT COUNT(*) FROM phone_tags t
+                 WHERE t.workspace_id = h.workspace_id AND t.normalized_phone = h.normalized_phone) AS tag_count
+         FROM phone_lookup_history h
+         WHERE h.workspace_id = ?
+         ORDER BY h.last_checked_at DESC
+         LIMIT ?`
+      )
+      .all(workspaceId, limit) as Array<Record<string, unknown>>;
+
+    return rows.map((r) => ({
+      id: String(r.id),
+      workspaceId: String(r.workspace_id),
+      normalizedPhone: String(r.normalized_phone),
+      displayPhone: String(r.display_phone),
+      countryName: String(r.country_name),
+      carrierName: String(r.carrier_name),
+      waRegistered: r.wa_registered === null || r.wa_registered === undefined ? null : Number(r.wa_registered) === 1,
+      waBusinessName: r.wa_business_name ? String(r.wa_business_name) : null,
+      tagCount: Number(r.tag_count ?? 0),
+      lastCheckedAt: String(r.last_checked_at),
+    }));
   }
 }
