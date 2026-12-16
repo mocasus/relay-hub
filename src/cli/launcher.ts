@@ -1,6 +1,5 @@
 import crypto from 'node:crypto';
 import type { AddressInfo } from 'node:net';
-import { SelectPrompt } from '@clack/core';
 import * as p from '@clack/prompts';
 import type { RelayMode } from '../shared/types.js';
 import { envConfig } from '../server/config.js';
@@ -616,11 +615,83 @@ export function renderLauncherMenu(
   return `${'\n'.repeat(topPad)}${lines.join('\n')}\n`;
 }
 
+export function formatClackStatusSummary(
+  telemetry: LauncherTelemetry,
+  color: boolean
+): { headline: string; details: string[] } {
+  const s = ansi(color);
+  if (!telemetry.serverRunning) {
+    const netText = telemetry.networkUrl
+      ? `LAN ${toneFg('cyan', telemetry.networkUrl.replace(/^https?:\/\//, ''), color)}`
+      : 'lokal';
+    return {
+      headline: `${s.muted('○ STANDBY')}  ${s.secondary(`Port :${telemetry.port} siap dijalankan`)}`,
+      details: [
+        `${s.muted('Workspace')} ${s.primary(telemetry.workspace || 'default')}  ${s.muted('·')}  ${netText}`,
+      ],
+    };
+  }
+
+  const modePill =
+    telemetry.relayMode === 'autopilot'
+      ? s.live('● AUTOPILOT')
+      : telemetry.relayMode === 'review'
+        ? s.warn('● KURASI')
+        : telemetry.relayMode === 'paused'
+          ? s.muted('○ STANDBY')
+          : s.live('● ONLINE');
+
+  const waUp = (telemetry.waStatus ?? '').toUpperCase();
+  const waPhoneCompact = telemetry.waPhone
+    ? telemetry.waPhone.length > 9
+      ? ` (+${telemetry.waPhone.slice(0, 5)}..${telemetry.waPhone.slice(-3)})`
+      : ` (+${telemetry.waPhone})`
+    : '';
+  const waPill =
+    waUp === 'CONNECTED'
+      ? toneFg('cyan', `WA ● CONNECTED${waPhoneCompact}`, color)
+      : telemetry.authLocked
+        ? s.warn('● PASSWORD LOCKED')
+        : waUp
+          ? s.warn(`WA ○ ${waUp}`)
+          : '';
+
+  const xPill = telemetry.authLocked
+    ? ''
+    : telemetry.xConfigured
+      ? toneFg('violet', 'X ● COOKIE', color)
+      : s.muted('X ○ GUEST');
+
+  const line1 = [modePill, waPill, xPill].filter(Boolean).join(s.muted('  ·  '));
+  const details: string[] = [line1];
+
+  if (telemetry.counts) {
+    const c = telemetry.counts;
+    const pipe = [
+      `${toneFg('cyan', String(c.sources), color, true)} ${s.muted('Sources')}`,
+      `${toneFg('violet', String(c.routes), color, true)} ${s.muted('Routes')}`,
+      `${toneFg('amber', String(c.destinations), color, true)} ${s.muted('Dest')}`,
+      `${s.live(String(c.delivered24h))} ${s.muted('Sent 24h')}`,
+      c.drafts > 0 ? `${s.warn(String(c.drafts))} ${s.muted('Draft')}` : '',
+      (c.failed ?? 0) > 0 ? `${s.err(String(c.failed))} ${s.muted('Fail')}` : '',
+    ]
+      .filter(Boolean)
+      .join(s.muted(' · '));
+    details.push(pipe);
+  }
+
+  return {
+    headline: `${s.live('● ONLINE')}  ${s.primary(`http://localhost:${telemetry.port}`)}`,
+    details,
+  };
+}
+
 export async function promptLaunchChoice(opts?: {
   color?: boolean;
   port?: number;
   serverRunning?: boolean;
   telemetry?: LauncherTelemetry;
+  alreadyFramed?: boolean;
 }): Promise<LauncherAction | null> {
   if (!process.stdin.isTTY || !process.stdout.isTTY) {
     return 'gui';
@@ -633,39 +704,27 @@ export async function promptLaunchChoice(opts?: {
   const items = buildClackLauncherItems(serverRunning);
   const initialValue: LauncherAction = serverRunning ? 'cli' : 'daemon';
 
-  process.stdout.write('\n');
+  if (!opts?.alreadyFramed) {
+    p.intro(formatClackIntroTitle(color, 'Dual-Interface Auto-Post Hub'));
+    const summary = formatClackStatusSummary(telemetry, color);
+    p.log.step(summary.headline);
+    for (const line of summary.details) {
+      p.log.info(line);
+    }
+  }
 
-  const prompt = new SelectPrompt<ClackLauncherItem>({
-    options: items,
+  const selected = await p.select<LauncherAction>({
+    message: 'Pilih mode yang ingin dijalankan',
     initialValue,
-    render() {
-      return renderClackLauncherFrame({
-        selectedIndex: this.cursor,
-        state: this.state,
-        color,
-        width: process.stdout.columns || 100,
-        serverRunning,
-        telemetry,
-      });
-    },
+    options: items.map((item) => ({
+      value: item.value,
+      label: `${toneFg(item.accent, item.glyph, color, true)} ${item.label}`,
+      hint: `${item.desc} · ${item.tag}`,
+    })),
   });
 
-  prompt.on('key', (char) => {
-    if (!char) return;
-    if (char === 'q' || char === 'Q') {
-      prompt.state = 'cancel';
-      return;
-    }
-    const quickIdx = items.findIndex((item) => item.key === char);
-    if (quickIdx >= 0) {
-      prompt.cursor = quickIdx;
-      prompt.value = items[quickIdx].value;
-      prompt.state = 'submit';
-    }
-  });
-
-  const selected = await prompt.prompt();
-  if (p.isCancel(selected) || !selected) {
+  if (p.isCancel(selected)) {
+    p.cancel('Launcher dibatalkan.');
     return null;
   }
 
@@ -796,8 +855,16 @@ export async function runLaunchCommand(parsed: ParsedArgs, ctx: CommandContext):
     workspaceId: telemetry.workspace,
   });
 
+  const interactiveBoot = Boolean(!ctx.json && ctx.io.isTty && process.stdin.isTTY && process.stdout.isTTY);
+  const spin = interactiveBoot ? p.spinner() : null;
+  if (interactiveBoot) {
+    p.intro(formatClackIntroTitle(ctx.color, 'Dual-Interface Auto-Post Hub'));
+    spin?.start(`Memeriksa engine RelayHub di port :${port}...`);
+  }
+
+  const probeStart = Date.now();
   try {
-    const health = await probeClient.getHealth(350);
+    const health = await probeClient.getHealth(400);
     telemetry.serverRunning = Boolean(health.ok);
     if (telemetry.serverRunning) {
       try {
@@ -826,11 +893,25 @@ export async function runLaunchCommand(parsed: ParsedArgs, ctx: CommandContext):
     telemetry.serverRunning = false;
   }
 
+  if (interactiveBoot && spin) {
+    // Keep boot spinner visible briefly so the Clack animation breathes smoothly
+    const elapsed = Date.now() - probeStart;
+    if (elapsed < 320) {
+      await new Promise((r) => setTimeout(r, 320 - elapsed));
+    }
+    const summary = formatClackStatusSummary(telemetry, ctx.color);
+    spin.stop(summary.headline);
+    for (const line of summary.details) {
+      p.log.info(line);
+    }
+  }
+
   const choice = await promptLaunchChoice({
     color: ctx.color,
     port,
     serverRunning: telemetry.serverRunning,
     telemetry,
+    alreadyFramed: interactiveBoot,
   });
 
   if (!choice) return 0;
@@ -838,9 +919,8 @@ export async function runLaunchCommand(parsed: ParsedArgs, ctx: CommandContext):
   if (choice === 'lookup') {
     const rt = await ctx.openRuntime({ startLoops: false, silentLogs: true });
     try {
-      p.intro(formatClackIntroTitle(ctx.color, 'Cek Nomor · Phone Identity Lookup'));
       await runInteractivePhoneLookup(rt, ctx.color);
-      p.outro('Selesai.');
+      p.outro('Cek nomor selesai.');
       return 0;
     } catch {
       return 0;

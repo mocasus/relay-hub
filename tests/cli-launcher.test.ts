@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  formatClackStatusSummary,
   LAUNCH_OPTIONS,
   renderClackLauncherFrame,
   renderClackLauncherHeader,
@@ -190,5 +191,16 @@ describe('Interactive RelayHub Launcher & Polish', () => {
     expect(narrowFrame).toContain('MODE OPERASI');
     const narrowWidths = new Set(narrowFrame.split('\n').map((l) => l.length));
     expect(narrowWidths.size).toBe(1);
+
+    // Native Clack boot status summary formats both online and standby cleanly with zero emojis
+    const onlineSummary = formatClackStatusSummary(telemetryOnline, false);
+    expect(onlineSummary.headline).toContain('ONLINE');
+    expect(onlineSummary.headline).toContain('http://localhost:3001');
+    expect(onlineSummary.details.join(' ')).toContain('AUTOPILOT');
+    expect(onlineSummary.details.join(' ')).toContain('4 Sources');
+    expect(/\p{Extended_Pictographic}/u.test(onlineSummary.headline + onlineSummary.details.join(' '))).toBe(false);
+
+    const standbySummary = formatClackStatusSummary({ port: 3001, serverRunning: false }, false);
+    expect(standbySummary.headline).toContain('STANDBY');
   });
 });
