@@ -618,28 +618,34 @@ export function renderLauncherMenu(
 export function formatClackStatusSummary(
   telemetry: LauncherTelemetry,
   color: boolean
-): { headline: string; details: string[] } {
+): { headline: string; noteTitle: string; noteBody: string; details: string[] } {
   const s = ansi(color);
   if (!telemetry.serverRunning) {
     const netText = telemetry.networkUrl
-      ? `LAN ${toneFg('cyan', telemetry.networkUrl.replace(/^https?:\/\//, ''), color)}`
+      ? telemetry.networkUrl.replace(/^https?:\/\//, '')
       : 'lokal';
+    const rows: Array<[string, string]> = [
+      ['Status', s.muted('Standby (belum berjalan)')],
+      ['Port', s.primary(`:${telemetry.port}`)],
+      ['Network', s.secondary(netText)],
+      ['Workspace', s.secondary(telemetry.workspace || 'default')],
+    ];
     return {
-      headline: `${s.muted('○ STANDBY')}  ${s.secondary(`Port :${telemetry.port} siap dijalankan`)}`,
-      details: [
-        `${s.muted('Workspace')} ${s.primary(telemetry.workspace || 'default')}  ${s.muted('·')}  ${netText}`,
-      ],
+      headline: `Engine standby · Port :${telemetry.port} siap dijalankan`,
+      noteTitle: 'Runtime',
+      noteBody: formatKeyValue(rows, { color }),
+      details: [formatKeyValue(rows, { color })],
     };
   }
 
-  const modePill =
+  const modeLabel =
     telemetry.relayMode === 'autopilot'
-      ? s.live('● AUTOPILOT')
+      ? s.live('Autopilot')
       : telemetry.relayMode === 'review'
-        ? s.warn('● KURASI')
+        ? s.warn('Kurasi (Draft)')
         : telemetry.relayMode === 'paused'
-          ? s.muted('○ STANDBY')
-          : s.live('● ONLINE');
+          ? s.muted('Standby')
+          : s.live('Aktif');
 
   const waUp = (telemetry.waStatus ?? '').toUpperCase();
   const waPhoneCompact = telemetry.waPhone
@@ -647,42 +653,46 @@ export function formatClackStatusSummary(
       ? ` (+${telemetry.waPhone.slice(0, 5)}..${telemetry.waPhone.slice(-3)})`
       : ` (+${telemetry.waPhone})`
     : '';
-  const waPill =
+  const waLabel =
     waUp === 'CONNECTED'
-      ? toneFg('cyan', `WA ● CONNECTED${waPhoneCompact}`, color)
+      ? s.live(`Terhubung${waPhoneCompact}`)
       : telemetry.authLocked
-        ? s.warn('● PASSWORD LOCKED')
+        ? s.warn('Terkunci password')
         : waUp
-          ? s.warn(`WA ○ ${waUp}`)
-          : '';
+          ? s.warn(waUp)
+          : s.muted('Tidak diketahui');
 
-  const xPill = telemetry.authLocked
-    ? ''
+  const xLabel = telemetry.authLocked
+    ? s.muted('Perlu login')
     : telemetry.xConfigured
-      ? toneFg('violet', 'X ● COOKIE', color)
-      : s.muted('X ○ GUEST');
+      ? s.live('Cookie aktif')
+      : s.muted('Guest mode');
 
-  const line1 = [modePill, waPill, xPill].filter(Boolean).join(s.muted('  ·  '));
-  const details: string[] = [line1];
+  const rows: Array<[string, string]> = [
+    ['Mode', modeLabel],
+    ['WhatsApp', waLabel],
+    ['X Auth', xLabel],
+  ];
 
   if (telemetry.counts) {
     const c = telemetry.counts;
-    const pipe = [
-      `${toneFg('cyan', String(c.sources), color, true)} ${s.muted('Sources')}`,
-      `${toneFg('violet', String(c.routes), color, true)} ${s.muted('Routes')}`,
-      `${toneFg('amber', String(c.destinations), color, true)} ${s.muted('Dest')}`,
-      `${s.live(String(c.delivered24h))} ${s.muted('Sent 24h')}`,
-      c.drafts > 0 ? `${s.warn(String(c.drafts))} ${s.muted('Draft')}` : '',
-      (c.failed ?? 0) > 0 ? `${s.err(String(c.failed))} ${s.muted('Fail')}` : '',
-    ]
-      .filter(Boolean)
-      .join(s.muted(' · '));
-    details.push(pipe);
+    const pipeParts = [
+      `${c.sources} Sources`,
+      `${c.routes} Routes`,
+      `${c.destinations} Dest`,
+      `${c.delivered24h} Sent 24h`,
+      ...(c.drafts > 0 ? [s.warn(`${c.drafts} Draft`)] : []),
+      ...((c.failed ?? 0) > 0 ? [s.err(`${c.failed} Fail`)] : []),
+    ];
+    rows.push(['Pipeline', pipeParts.join(s.muted(' · '))]);
   }
 
+  const body = formatKeyValue(rows, { color });
   return {
-    headline: `${s.live('● ONLINE')}  ${s.primary(`http://localhost:${telemetry.port}`)}`,
-    details,
+    headline: `Server aktif · ${s.primary(`http://localhost:${telemetry.port}`)}`,
+    noteTitle: 'Status Sistem',
+    noteBody: body,
+    details: [body],
   };
 }
 
@@ -705,26 +715,25 @@ export async function promptLaunchChoice(opts?: {
   const initialValue: LauncherAction = serverRunning ? 'cli' : 'daemon';
 
   if (!opts?.alreadyFramed) {
-    p.intro(formatClackIntroTitle(color, 'Dual-Interface Auto-Post Hub'));
+    p.intro(formatClackIntroTitle(color));
     const summary = formatClackStatusSummary(telemetry, color);
     p.log.step(summary.headline);
-    for (const line of summary.details) {
-      p.log.info(line);
-    }
+    p.note(summary.noteBody, summary.noteTitle);
   }
 
+  // Keep labels plain text so Clack's native active/dim styling renders cleanly with zero double-symbols
   const selected = await p.select<LauncherAction>({
-    message: 'Pilih mode yang ingin dijalankan',
+    message: 'Mau jalankan apa?',
     initialValue,
     options: items.map((item) => ({
       value: item.value,
-      label: `${toneFg(item.accent, item.glyph, color, true)} ${item.label}`,
-      hint: `${item.desc} · ${item.tag}`,
+      label: item.label,
+      hint: item.desc,
     })),
   });
 
   if (p.isCancel(selected)) {
-    p.cancel('Launcher dibatalkan.');
+    p.cancel('Dibatalkan.');
     return null;
   }
 
@@ -858,8 +867,8 @@ export async function runLaunchCommand(parsed: ParsedArgs, ctx: CommandContext):
   const interactiveBoot = Boolean(!ctx.json && ctx.io.isTty && process.stdin.isTTY && process.stdout.isTTY);
   const spin = interactiveBoot ? p.spinner() : null;
   if (interactiveBoot) {
-    p.intro(formatClackIntroTitle(ctx.color, 'Dual-Interface Auto-Post Hub'));
-    spin?.start(`Memeriksa engine RelayHub di port :${port}...`);
+    p.intro(formatClackIntroTitle(ctx.color));
+    spin?.start(`Memeriksa engine di port :${port}...`);
   }
 
   const probeStart = Date.now();
@@ -894,16 +903,13 @@ export async function runLaunchCommand(parsed: ParsedArgs, ctx: CommandContext):
   }
 
   if (interactiveBoot && spin) {
-    // Keep boot spinner visible briefly so the Clack animation breathes smoothly
     const elapsed = Date.now() - probeStart;
     if (elapsed < 320) {
       await new Promise((r) => setTimeout(r, 320 - elapsed));
     }
     const summary = formatClackStatusSummary(telemetry, ctx.color);
     spin.stop(summary.headline);
-    for (const line of summary.details) {
-      p.log.info(line);
-    }
+    p.note(summary.noteBody, summary.noteTitle);
   }
 
   const choice = await promptLaunchChoice({

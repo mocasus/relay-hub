@@ -81,7 +81,7 @@ describe('Interactive RelayHub Launcher & Polish', () => {
 
   it('validates Clack wizard fields accurately with zero emojis in chrome', () => {
     const title = formatClackIntroTitle(false, 'Setup Wizard');
-    expect(title).toContain('RELAYHUB v2.3.0');
+    expect(title).toContain('relayhub v2.3.0');
     expect(/\p{Extended_Pictographic}/u.test(title)).toBe(false);
 
     expect(validateHandleInput('@openai')).toBeUndefined();
@@ -194,13 +194,13 @@ describe('Interactive RelayHub Launcher & Polish', () => {
 
     // Native Clack boot status summary formats both online and standby cleanly with zero emojis
     const onlineSummary = formatClackStatusSummary(telemetryOnline, false);
-    expect(onlineSummary.headline).toContain('ONLINE');
+    expect(onlineSummary.headline).toContain('Server aktif');
     expect(onlineSummary.headline).toContain('http://localhost:3001');
-    expect(onlineSummary.details.join(' ')).toContain('AUTOPILOT');
-    expect(onlineSummary.details.join(' ')).toContain('4 Sources');
-    expect(/\p{Extended_Pictographic}/u.test(onlineSummary.headline + onlineSummary.details.join(' '))).toBe(false);
+    expect(onlineSummary.noteBody).toContain('Autopilot');
+    expect(onlineSummary.noteBody).toContain('4 Sources');
+    expect(/\p{Extended_Pictographic}/u.test(onlineSummary.headline + onlineSummary.noteBody)).toBe(false);
 
     const standbySummary = formatClackStatusSummary({ port: 3001, serverRunning: false }, false);
-    expect(standbySummary.headline).toContain('STANDBY');
+    expect(standbySummary.headline).toContain('standby');
   });
 });

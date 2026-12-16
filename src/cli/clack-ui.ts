@@ -20,10 +20,10 @@ export function canUseClackDisplay(ctx: Pick<CommandContext, 'json' | 'io'>): bo
 export function formatClackIntroTitle(color: boolean, subtitle?: string): string {
   const s = ansi(color);
   const badge = color
-    ? `\x1b[1;38;2;9;9;11;48;2;52;211;153m ◆ RELAYHUB v2.3.0 \x1b[0m`
-    : '◆ RELAYHUB v2.3.0';
+    ? `\x1b[1;38;2;9;9;11;48;2;56;189;248m relayhub \x1b[0m ${s.muted('v2.3.0')}`
+    : 'relayhub v2.3.0';
   if (!subtitle) return badge;
-  return `${badge}  ${s.secondary(subtitle)}`;
+  return `${badge}  ${s.muted('·')}  ${s.secondary(subtitle)}`;
 }
 
 export function unwrapPrompt<T>(
