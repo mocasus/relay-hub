@@ -1,0 +1,25 @@
+{
+  "name": "relay-hub-video",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Remotion programmatic showcase videos for RelayHub",
+  "scripts": {
+    "studio": "remotion studio src/index.ts",
+    "render": "node scripts/render-mp4.mjs RelayHubShowcase out/relayhub-showcase.mp4 30",
+    "render:reel": "node scripts/render-mp4.mjs RelayHubReel out/relayhub-reel.mp4 30",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@remotion/cli": "^4.0.286",
+    "@remotion/transitions": "^4.0.286",
+    "lucide-react": "^0.511.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "remotion": "^4.0.286"
+  },
+  "devDependencies": {
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "typescript": "^5.8.2"
+  }
+}
