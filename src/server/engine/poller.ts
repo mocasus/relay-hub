@@ -21,7 +21,7 @@ import {
   withXSessionHealing,
 } from './x-session.js';
 import { logger } from '../logger.js';
-import { computeContentFingerprint } from './dedup.js';
+import { computeContentFingerprint, computeMediaDHashes } from './dedup.js';
 
 export function computeSourceBackoffSec(baseIntervalSec: number, consecutiveFailures: number): number {
   if (consecutiveFailures < 2) return baseIntervalSec;
@@ -178,11 +178,15 @@ export class SourcePoller {
     }
 
     const { item, isNew } = this.repo.insertItemIfNew(source.id, post);
-    const settings = this.repo.getSettings();
+    const settings = this.repo.getSettings(source.workspaceId);
     const routes = this.repo.listRoutesForSource(source.id);
     let enqueuedCount = 0;
 
     if (isNew) {
+      const postMediaHashes =
+        settings.dedupEnabled && post.media.length > 0
+          ? await computeMediaDHashes(post.media, { fetchImpl: this.alertFetch ?? fetch })
+          : [];
       for (const route of routes) {
         const dest = this.repo.getDestination(route.destinationId);
         if (!dest || !dest.enabled) continue;
@@ -211,7 +215,13 @@ export class SourcePoller {
         if (settings.dedupEnabled && route.filters.deduplicate !== false) {
           const dup = this.repo.hasRecentDuplicateForDestination(
             dest.id,
-            { text: post.text, url: post.url, media: post.media, excludeItemId: item.id },
+            {
+              text: post.text,
+              url: post.url,
+              media: post.media,
+              mediaHashes: postMediaHashes,
+              excludeItemId: item.id,
+            },
             settings.dedupWindowHours
           );
           if (dup.isDuplicate) {
@@ -225,6 +235,7 @@ export class SourcePoller {
               contentHash: postFingerprint.textHash,
               titleHash: postFingerprint.titleHash,
               canonicalUrl: postFingerprint.canonicalUrl,
+              mediaHashes: postMediaHashes,
             });
             continue;
           }
@@ -248,6 +259,7 @@ export class SourcePoller {
           contentHash: postFingerprint.textHash,
           titleHash: postFingerprint.titleHash,
           canonicalUrl: postFingerprint.canonicalUrl,
+          mediaHashes: postMediaHashes,
         });
 
         if (created) {
@@ -290,7 +302,7 @@ export class SourcePoller {
 
     try {
       const adapter = this.resolveAdapter(source.type);
-      const settings = this.repo.getSettings();
+      const settings = this.repo.getSettings(source.workspaceId);
       const updateConfig = (patch: Partial<typeof source.config>) => {
         this.repo.updateSource(source.id, { config: { ...source.config, ...patch } });
       };
@@ -373,6 +385,15 @@ export class SourcePoller {
         ? [allItems.at(-1)!]
         : newItems;
       const combinedItemsToProcess = combineSelfThreads(rawItemsToProcess);
+      const mediaHashCache = new Map<string, string[]>();
+      const getMediaHashes = async (itemId: string, media: NormalizedPost['media']): Promise<string[]> => {
+        if (!settings.dedupEnabled || media.length === 0) return [];
+        const cached = mediaHashCache.get(itemId);
+        if (cached) return cached;
+        const computed = await computeMediaDHashes(media, { fetchImpl: this.alertFetch ?? fetch });
+        mediaHashCache.set(itemId, computed);
+        return computed;
+      };
 
       for (const route of routes) {
         const dest = this.repo.getDestination(route.destinationId);
@@ -403,11 +424,18 @@ export class SourcePoller {
             url: post.url,
             media: post.media,
           });
+          const postMediaHashes = await getMediaHashes(item.id, post.media);
 
           if (!options?.forceEnqueueLatest && settings.dedupEnabled && route.filters.deduplicate !== false) {
             const dup = this.repo.hasRecentDuplicateForDestination(
               dest.id,
-              { text: post.text, url: post.url, media: post.media, excludeItemId: item.id },
+              {
+                text: post.text,
+                url: post.url,
+                media: post.media,
+                mediaHashes: postMediaHashes,
+                excludeItemId: item.id,
+              },
               settings.dedupWindowHours
             );
             if (dup.isDuplicate) {
@@ -421,13 +449,14 @@ export class SourcePoller {
                 contentHash: postFingerprint.textHash,
                 titleHash: postFingerprint.titleHash,
                 canonicalUrl: postFingerprint.canonicalUrl,
+                mediaHashes: postMediaHashes,
               });
               continue;
             }
           }
 
           const wsMode = this.repo.getWorkspaceRelayMode(source.workspaceId);
-        const shouldAutoPublish = wsMode !== 'review' && route.autoPublish;
+          const shouldAutoPublish = wsMode !== 'review' && route.autoPublish;
           const quietDelaySec = options?.forceEnqueueLatest
             ? 0
             : computeQuietHoursDelaySec(route.filters.quietHoursStart, route.filters.quietHoursEnd);
@@ -444,6 +473,7 @@ export class SourcePoller {
             contentHash: postFingerprint.textHash,
             titleHash: postFingerprint.titleHash,
             canonicalUrl: postFingerprint.canonicalUrl,
+            mediaHashes: postMediaHashes,
           });
 
           if (created) {

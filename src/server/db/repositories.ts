@@ -30,7 +30,10 @@ import type {
 } from '../../shared/types.js';
 import { envConfig } from '../config.js';
 import {
+  areDHashesSimilar,
   computeContentFingerprint,
+  hasLeadingPhraseMatch,
+  isContentSimilar,
   isGenericAuthorFallback,
   isTextSimilar,
   textSimilarityPercent,
@@ -1017,6 +1020,7 @@ export class RelayRepository {
       text: string;
       url?: string;
       media?: MediaAttachment[] | Array<{ url: string }>;
+      mediaHashes?: string[];
       excludeItemId?: string;
     },
     windowHours: number
@@ -1032,6 +1036,7 @@ export class RelayRepository {
       url: candidate.url,
       media: candidate.media as Array<{ url: string }> | undefined,
     });
+    const candidateMediaHashes = (candidate.mediaHashes ?? []).filter((h) => /^[0-9a-f]{16}$/i.test(h));
     const candidateUrls = Array.from(
       new Set([candidateFp.canonicalUrl, ...candidateFp.urlsInText].filter(Boolean) as string[])
     );
@@ -1112,6 +1117,7 @@ export class RelayRepository {
                 d.content_hash AS content_hash,
                 d.title_hash AS title_hash,
                 d.canonical_url AS canonical_url,
+                d.media_hashes AS media_hashes,
                 s.name AS source_name
          FROM deliveries d
          LEFT JOIN items i ON i.id = d.item_id
@@ -1131,6 +1137,7 @@ export class RelayRepository {
       content_hash: string | null;
       title_hash: string | null;
       canonical_url: string | null;
+      media_hashes: string | null;
       source_name: string | null;
     }>;
 
@@ -1155,8 +1162,21 @@ export class RelayRepository {
         rowMedia = [];
       }
 
+      let rowMediaHashes: string[] = [];
+      if (row.media_hashes) {
+        try {
+          const parsed = JSON.parse(row.media_hashes);
+          if (Array.isArray(parsed)) {
+            rowMediaHashes = parsed.filter((h): h is string => typeof h === 'string' && /^[0-9a-f]{16}$/i.test(h));
+          }
+        } catch {
+          rowMediaHashes = [];
+        }
+      }
+
+      const rowRawText = row.item_text || row.rendered_text || '';
       const rowFp = computeContentFingerprint({
-        text: row.item_text || row.rendered_text || '',
+        text: rowRawText,
         url: row.item_url || undefined,
         media: rowMedia,
       });
@@ -1191,6 +1211,14 @@ export class RelayRepository {
       }
 
       if (
+        candidateMediaHashes.length &&
+        rowMediaHashes.length &&
+        candidateMediaHashes.some((ch) => rowMediaHashes.some((rh) => areDHashesSimilar(ch, rh, 6)))
+      ) {
+        consider(2.5, 'gambar identik', 'image-dhash', row.source_name);
+      }
+
+      if (
         candidateFp.mediaKeys.length &&
         rowFp.mediaKeys.length &&
         candidateFp.mediaKeys.some((k) => rowFp.mediaKeys.includes(k))
@@ -1202,6 +1230,11 @@ export class RelayRepository {
         if (isTextSimilar(candidateFp.tokens, rowFp.tokens)) {
           const pct = textSimilarityPercent(candidateFp.tokens, rowFp.tokens);
           consider(4, `isi mirip ${pct}%`, 'similarity', row.source_name);
+        } else if (isContentSimilar(candidateFp.contentTokens, rowFp.contentTokens)) {
+          const pct = textSimilarityPercent(candidateFp.contentTokens, rowFp.contentTokens);
+          consider(4.5, `topik mirip ${pct}%`, 'content-similarity', row.source_name);
+        } else if (hasLeadingPhraseMatch(candidate.text || '', rowRawText, 4)) {
+          consider(5, 'judul topik sama', 'leading-phrase', row.source_name);
         }
       }
     }
@@ -1230,8 +1263,11 @@ export class RelayRepository {
     contentHash?: string | null;
     titleHash?: string | null;
     canonicalUrl?: string | null;
+    mediaHashes?: string[] | null;
   }): DeliveryRecord | null {
     const delaySec = Math.max(0, Math.floor(input.delaySec ?? 0));
+    const mediaHashesJson =
+      input.mediaHashes && input.mediaHashes.length > 0 ? JSON.stringify(input.mediaHashes) : null;
     const existing = this.db
       .prepare('SELECT id FROM deliveries WHERE route_id = ? AND item_id = ?')
       .get(input.routeId, input.itemId) as { id: string } | undefined;
@@ -1245,6 +1281,7 @@ export class RelayRepository {
                content_hash = COALESCE(?, content_hash),
                title_hash = COALESCE(?, title_hash),
                canonical_url = COALESCE(?, canonical_url),
+               media_hashes = COALESCE(?, media_hashes),
                next_attempt_at = datetime('now', '+' || ? || ' seconds'), updated_at = datetime('now')
            WHERE id = ?`
         )
@@ -1255,6 +1292,7 @@ export class RelayRepository {
           input.contentHash ?? null,
           input.titleHash ?? null,
           input.canonicalUrl ?? null,
+          mediaHashesJson,
           delaySec,
           existing.id
         );
@@ -1266,8 +1304,8 @@ export class RelayRepository {
     this.db
       .prepare(
         `INSERT INTO deliveries (
-           id, route_id, item_id, destination_id, status, max_attempts, rendered_text, last_error, content_hash, title_hash, canonical_url, next_attempt_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now', '+' || ? || ' seconds'))`
+           id, route_id, item_id, destination_id, status, max_attempts, rendered_text, last_error, content_hash, title_hash, canonical_url, media_hashes, next_attempt_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now', '+' || ? || ' seconds'))`
       )
       .run(
         id,
@@ -1281,6 +1319,7 @@ export class RelayRepository {
         input.contentHash ?? null,
         input.titleHash ?? null,
         input.canonicalUrl ?? null,
+        mediaHashesJson,
         delaySec
       );
 

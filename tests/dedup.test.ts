@@ -1,6 +1,9 @@
+import sharp from 'sharp';
 import { describe, expect, it } from 'vitest';
 import {
   computeContentFingerprint,
+  computeImageDHash,
+  dHashDistance,
   extractUrlsFromText,
   isGenericAuthorFallback,
   isTextSimilar,
@@ -357,4 +360,207 @@ describe('cross-source dedup integration (poller)', () => {
     expect(skipped?.lastError).toContain('(48j terakhir)');
     db.close();
   });
+
+  it('catches cross-source duplicate with hashtag pollution and short Indonesian/English phrasing', async () => {
+    const db = createDatabase(':memory:');
+    const repo = new RelayRepository(db);
+    const dest = repo.createDestination({
+      type: 'whatsapp-channel',
+      name: 'Saluran MLBB',
+      config: { channelJid: '120363000881@newsletter' },
+    });
+    const srcA = repo.createSource({ type: 'webhook', name: '@realgodofmlbb', config: {} });
+    const srcB = repo.createSource({ type: 'webhook', name: '@txtmlbb_', config: {} });
+    repo.createRoute({ sourceId: srcA.id, destinationId: dest.id, autoPublish: true, template: '{{text}}' });
+    repo.createRoute({ sourceId: srcB.id, destinationId: dest.id, autoPublish: true, template: '{{text}}' });
+
+    const poller = new SourcePoller(repo);
+    const first = await poller.ingestExternalPost(
+      srcA.id,
+      makePost({
+        externalId: 'vex-1',
+        text: 'MLBB NEW SKIN SURVEY-VEXANA #godofmlbb',
+        url: 'https://x.com/realgodofmlbb/status/101',
+      })
+    );
+    expect(first.enqueuedCount).toBe(1);
+
+    const second = await poller.ingestExternalPost(
+      srcB.id,
+      makePost({
+        externalId: 'vex-2',
+        text: 'new vexana skin survey suka mana?',
+        url: 'https://x.com/txtmlbb_/status/102',
+      })
+    );
+    expect(second.enqueuedCount).toBe(0);
+    const skipped = repo.listDeliveries().find((d) => d.status === 'SKIPPED');
+    expect(skipped?.lastError).toContain('@realgodofmlbb');
+    db.close();
+  });
+
+  it('catches cross-source duplicate with shared 4-word headline phrase and extra commentary', async () => {
+    const db = createDatabase(':memory:');
+    const repo = new RelayRepository(db);
+    const dest = repo.createDestination({
+      type: 'whatsapp-channel',
+      name: 'Saluran KOF',
+      config: { channelJid: '120363000882@newsletter' },
+    });
+    const srcA = repo.createSource({ type: 'webhook', name: '@mlleaksfb', config: {} });
+    const srcB = repo.createSource({ type: 'webhook', name: '@txtmlbb_', config: {} });
+    repo.createRoute({ sourceId: srcA.id, destinationId: dest.id, autoPublish: true, template: '{{text}}' });
+    repo.createRoute({ sourceId: srcB.id, destinationId: dest.id, autoPublish: true, template: '{{text}}' });
+
+    const poller = new SourcePoller(repo);
+    await poller.ingestExternalPost(
+      srcA.id,
+      makePost({
+        externalId: 'kof-1',
+        text: 'KOF Event Loading Screen for Next Year',
+        url: 'https://x.com/mlleaksfb/status/201',
+      })
+    );
+
+    const second = await poller.ingestExternalPost(
+      srcB.id,
+      makePost({
+        externalId: 'kof-2',
+        text: 'KOF Event Loading Screen for 2027 (possible resale early 2027) Kof 1997 gk ada ya bisa jadi',
+        url: 'https://x.com/txtmlbb_/status/202',
+      })
+    );
+    expect(second.enqueuedCount).toBe(0);
+    db.close();
+  });
+
+  it('does not false-positive on distinct hero posts sharing identical TikTok hashtag spam', async () => {
+    const db = createDatabase(':memory:');
+    const repo = new RelayRepository(db);
+    const dest = repo.createDestination({
+      type: 'whatsapp-channel',
+      name: 'Saluran TikTok',
+      config: { channelJid: '120363000883@newsletter' },
+    });
+    const src = repo.createSource({ type: 'webhook', name: 'TikTok @hannachanml', config: {} });
+    repo.createRoute({ sourceId: src.id, destinationId: dest.id, autoPublish: true, template: '{{text}}' });
+
+    const poller = new SourcePoller(repo);
+    const r1 = await poller.ingestExternalPost(
+      src.id,
+      makePost({
+        externalId: 'tt-1',
+        text: 'Obsidia Nerf - Attributes & skill 1 (original server update) #mlbb #mobilelegends #mobilelegendsbangbang #mlbbcreatorbase',
+        url: 'https://www.tiktok.com/@hannachanml/video/1',
+      })
+    );
+    const r2 = await poller.ingestExternalPost(
+      src.id,
+      makePost({
+        externalId: 'tt-2',
+        text: 'Lancelot Buff - Skill 1, skill 2 & Ultimate (Original server update) #mlbb #mobilelegends #mobilelegendsbangbang #mlbbcreatorbase',
+        url: 'https://www.tiktok.com/@hannachanml/video/2',
+      })
+    );
+    const r3 = await poller.ingestExternalPost(
+      src.id,
+      makePost({
+        externalId: 'tt-3',
+        text: 'Zilong Buff - Passive, skill 2 & Ultimate (Original Update) #mlbb #mobilelegends #mobilelegendsbangbang #mlbbcreatorbase',
+        url: 'https://www.tiktok.com/@hannachanml/video/3',
+      })
+    );
+    expect(r1.enqueuedCount).toBe(1);
+    expect(r2.enqueuedCount).toBe(1);
+    expect(r3.enqueuedCount).toBe(1);
+    db.close();
+  });
+
+  it('catches cross-language re-uploaded identical image via perceptual dHash even with different URLs and captions', async () => {
+    // Generate a distinctive non-uniform promo image + a resized/recompressed copy + a visually distinct image
+    const svgPromo = Buffer.from(
+      `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="240">
+         <rect width="400" height="240" fill="#101828"/>
+         <polygon points="0,0 240,0 120,240 0,240" fill="#f59e0b"/>
+         <circle cx="310" cy="80" r="55" fill="#10b981"/>
+         <rect x="210" y="160" width="160" height="50" fill="#ffffff"/>
+       </svg>`
+    );
+    const svgOther = Buffer.from(
+      `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="240">
+         <rect width="400" height="240" fill="#f8fafc"/>
+         <rect x="20" y="20" width="360" height="70" fill="#0f172a"/>
+         <circle cx="90" cy="180" r="45" fill="#ef4444"/>
+       </svg>`
+    );
+    const imgOriginal = await sharp(svgPromo).jpeg({ quality: 92 }).toBuffer();
+    const imgReuploaded = await sharp(svgPromo).resize(280, 168).jpeg({ quality: 72 }).toBuffer();
+    const imgDistinct = await sharp(svgOther).jpeg({ quality: 90 }).toBuffer();
+
+    const h1 = await computeImageDHash(imgOriginal);
+    const h2 = await computeImageDHash(imgReuploaded);
+    const h3 = await computeImageDHash(imgDistinct);
+    expect(h1).toBeTruthy();
+    expect(h2).toBeTruthy();
+    expect(dHashDistance(h1!, h2!)).toBeLessThanOrEqual(6);
+    expect(dHashDistance(h1!, h3!)).toBeGreaterThan(10);
+
+    const db = createDatabase(':memory:');
+    const repo = new RelayRepository(db);
+    const dest = repo.createDestination({
+      type: 'whatsapp-channel',
+      name: 'Saluran Visual',
+      config: { channelJid: '120363000884@newsletter' },
+    });
+    const srcId = repo.createSource({ type: 'webhook', name: '@txtmlbb_', config: {} });
+    const srcEn = repo.createSource({ type: 'webhook', name: '@mlleaksfb', config: {} });
+    repo.createRoute({ sourceId: srcId.id, destinationId: dest.id, autoPublish: true, template: '{{text}}' });
+    repo.createRoute({ sourceId: srcEn.id, destinationId: dest.id, autoPublish: true, template: '{{text}}' });
+
+    const fakeFetch: typeof fetch = async (input) => {
+      const u = String(input);
+      const body = u.includes('img-a') ? imgOriginal : u.includes('img-b') ? imgReuploaded : imgDistinct;
+      return new Response(new Uint8Array(body), { status: 200, headers: { 'Content-Type': 'image/jpeg' } });
+    };
+
+    const poller = new SourcePoller(repo, undefined, fakeFetch);
+    const p1 = await poller.ingestExternalPost(
+      srcId.id,
+      makePost({
+        externalId: 'val-id',
+        text: 'skin terbaru valentina sudah hadir',
+        url: 'https://x.com/txtmlbb_/status/301',
+        media: [{ type: 'image', url: 'https://pbs.twimg.com/media/img-a.jpg' }],
+      })
+    );
+    expect(p1.enqueuedCount).toBe(1);
+
+    // Different language caption, different X CDN URL, re-uploaded same image -> MUST BE SKIPPED!
+    const p2 = await poller.ingestExternalPost(
+      srcEn.id,
+      makePost({
+        externalId: 'val-en',
+        text: 'Valentina "Jewel of Envy" 2026 Mythic Skin Now Available',
+        url: 'https://x.com/mlleaksfb/status/302',
+        media: [{ type: 'image', url: 'https://pbs.twimg.com/media/img-b.jpg' }],
+      })
+    );
+    expect(p2.enqueuedCount).toBe(0);
+    const skipped = repo.listDeliveries().find((d) => d.status === 'SKIPPED');
+    expect(skipped?.lastError).toContain('@txtmlbb_');
+    expect(skipped?.lastError).toContain('gambar identik');
+
+    // Visually distinct image -> MUST PASS!
+    const p3 = await poller.ingestExternalPost(
+      srcEn.id,
+      makePost({
+        externalId: 'other-en',
+        text: 'Totally Different Patch Update Banner',
+        url: 'https://x.com/mlleaksfb/status/303',
+        media: [{ type: 'image', url: 'https://pbs.twimg.com/media/img-c.jpg' }],
+      })
+    );
+    expect(p3.enqueuedCount).toBe(1);
+    db.close();
+  }, 20_000);
 });

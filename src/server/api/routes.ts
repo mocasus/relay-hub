@@ -67,6 +67,7 @@ import {
 } from '../engine/x-session.js';
 import { XTweetCleaner } from '../engine/x-cleaner.js';
 import { hubEvents, type HubEvent } from '../engine/events.js';
+import { computeContentFingerprint, computeMediaDHashes } from '../engine/dedup.js';
 import { passesRouteFilters, renderTemplate } from '../engine/template.js';
 import { resolveEffectiveHashtagFilters } from '../../shared/types.js';
 import {
@@ -1821,7 +1822,7 @@ export function createApiRouter(deps: {
   });
 
   // Selective publish of a previewed post directly from the Preview Drawer
-  router.post('/sources/:id/publish-post', (req, res) => {
+  router.post('/sources/:id/publish-post', async (req, res) => {
     try {
       const source = repo.getSource(req.params.id);
       if (!source) return res.status(404).json({ error: 'Source tidak ditemukan' });
@@ -1899,6 +1900,13 @@ export function createApiRouter(deps: {
       }
 
       const status = body.asDraft ? 'DRAFT' : 'PENDING';
+      const postFp = computeContentFingerprint({
+        text: body.post.text,
+        url: body.post.url,
+        media: body.post.media,
+      });
+      const postMediaHashes =
+        body.post.media.length > 0 ? await computeMediaDHashes(body.post.media, { dataDir }) : [];
       let enqueuedCount = 0;
 
       for (const { route, dest } of targetRoutes) {
@@ -1915,6 +1923,10 @@ export function createApiRouter(deps: {
           status,
           renderedText,
           forceReset: true,
+          contentHash: postFp.textHash,
+          titleHash: postFp.titleHash,
+          canonicalUrl: postFp.canonicalUrl,
+          mediaHashes: postMediaHashes,
         });
         if (created) {
           enqueuedCount += 1;

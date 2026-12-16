@@ -160,6 +160,7 @@ function runV2Migrations(db: DatabaseSync): void {
   ensureColumn(db, 'deliveries', 'content_hash', 'TEXT');
   ensureColumn(db, 'deliveries', 'title_hash', 'TEXT');
   ensureColumn(db, 'deliveries', 'canonical_url', 'TEXT');
+  ensureColumn(db, 'deliveries', 'media_hashes', 'TEXT');
 
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_wa_accounts_workspace ON wa_accounts(workspace_id);
