@@ -1,4 +1,5 @@
 import type {
+  AnalyticsRange,
   AnalyticsResponse,
   AppSettings,
   DeliveryBatchAction,
@@ -17,6 +18,8 @@ import type {
   PreviewPostItem,
   RelayMode,
   RouteFilters,
+  RoutePreviewRequest,
+  RoutePreviewResponse,
   RouteRecord,
   ScheduledPostRecord,
   SourceConfig,
@@ -272,7 +275,8 @@ export const api = {
     ),
 
   getOverview: () => apiRequest<OverviewResponse>('/api/overview'),
-  getAnalytics: () => apiRequest<AnalyticsResponse>('/api/analytics'),
+  getAnalytics: (range: AnalyticsRange = '7d') =>
+    apiRequest<AnalyticsResponse>(`/api/analytics?range=${encodeURIComponent(range)}`),
   getDiagnostics: () => apiRequest<DiagnosticsResponse>('/api/diagnostics'),
   getGithubStats: () =>
     apiRequest<{ stars: number | null; forks: number | null; repo: string; url: string }>(
@@ -590,6 +594,11 @@ export const api = {
     filters?: Partial<RouteFilters>;
   }) =>
     apiRequest<{ created: RouteRecord[]; skippedExisting: number }>('/api/routes/batch', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  previewRoute: (payload: RoutePreviewRequest) =>
+    apiRequest<RoutePreviewResponse>('/api/routes/preview', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),

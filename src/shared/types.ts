@@ -548,7 +548,10 @@ export interface ScheduledPostRecord {
   createdAt: string;
 }
 
+export type AnalyticsRange = '24h' | '7d' | '30d';
+
 export interface AnalyticsResponse {
+  range: AnalyticsRange;
   summary: {
     totalDelivered: number;
     totalFailed: number;
@@ -564,6 +567,20 @@ export interface AnalyticsResponse {
     delivered: number;
     failed: number;
   }>;
+  platformBreakdown: Array<{
+    type: DestinationType;
+    delivered: number;
+    failed: number;
+  }>;
+  topFailureReasons: Array<{
+    reason: string;
+    count: number;
+    lastSeenAt: string;
+  }>;
+  hourlyHeatmap: Array<{
+    hour: number;
+    count: number;
+  }>;
   topSources: Array<{
     name: string;
     type: SourceType;
@@ -574,6 +591,29 @@ export interface AnalyticsResponse {
     type: DestinationType;
     count: number;
   }>;
+}
+
+export interface RoutePreviewRequest {
+  sourceId?: string;
+  destinationId?: string;
+  template: string;
+  filters?: Partial<RouteFilters>;
+  customText?: string;
+}
+
+export interface RoutePreviewResponse {
+  allowed: boolean;
+  reason?: string;
+  renderedText: string;
+  sourcePost: {
+    authorName: string;
+    authorHandle: string;
+    text: string;
+    url: string;
+    publishedAt: string;
+    mediaCount: number;
+    isFallback: boolean;
+  };
 }
 
 export type XTweetCleanupMediaFilter = 'all' | 'with-media' | 'text-only';

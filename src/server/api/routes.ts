@@ -6,9 +6,11 @@ import type { ReadableStream as NodeWebReadableStream } from 'node:stream/web';
 import express, { type Request, type Response } from 'express';
 import { z } from 'zod';
 import type {
+  AnalyticsRange,
   DeliveryStatus,
   DestinationType,
   MediaAttachment,
+  RouteFilters,
   SourceType,
 } from '../../shared/types.js';
 import { parseXCookieInput } from '../../shared/x-cookie.js';
@@ -65,7 +67,7 @@ import {
 } from '../engine/x-session.js';
 import { XTweetCleaner } from '../engine/x-cleaner.js';
 import { hubEvents, type HubEvent } from '../engine/events.js';
-import { renderTemplate } from '../engine/template.js';
+import { passesRouteFilters, renderTemplate } from '../engine/template.js';
 import { resolveEffectiveHashtagFilters } from '../../shared/types.js';
 import {
   getWatermarkCapabilities,
@@ -826,7 +828,10 @@ export function createApiRouter(deps: {
   });
 
   router.get('/analytics', (req, res) => {
-    res.json(repo.getAnalytics(getWorkspaceId(req)));
+    const rawRange = typeof req.query.range === 'string' ? req.query.range : '7d';
+    const range: AnalyticsRange =
+      rawRange === '24h' || rawRange === '30d' ? rawRange : '7d';
+    res.json(repo.getAnalytics(getWorkspaceId(req), range));
   });
 
   router.get('/watermark/capabilities', async (_req, res) => {
@@ -2229,6 +2234,99 @@ export function createApiRouter(deps: {
       }
 
       res.status(201).json({ created, skippedExisting });
+    } catch (err) {
+      res.status(400).json({ error: errorMessage(err) });
+    }
+  });
+
+  router.post('/routes/preview', (req, res) => {
+    try {
+      const body = z
+        .object({
+          sourceId: z.string().optional(),
+          destinationId: z.string().optional(),
+          template: z.string().default('{{text}}'),
+          filters: z.record(z.unknown()).optional(),
+          customText: z.string().optional(),
+        })
+        .parse(req.body);
+
+      const source = body.sourceId ? repo.getSource(body.sourceId) : null;
+      const dest = body.destinationId ? repo.getDestination(body.destinationId) : null;
+      const latestItem = source ? repo.listItemsBySource(source.id, 1)[0] ?? null : null;
+
+      const fallbackPost = {
+        authorName: source?.name || 'Kuliner Semarang',
+        authorHandle: source?.name ? `@${source.name.toLowerCase().replace(/[^a-z0-9_]+/g, '')}` : '@kulinersemarang',
+        text: 'Rekomendasi bakmi godog legendaris di Semarang, buka sampai jam 23.00 WIB! #KulinerSemarang #BakmiJawa https://x.com/kulinersemarang/status/1900123456',
+        url: 'https://x.com/kulinersemarang/status/1900123456',
+        publishedAt: new Date().toISOString(),
+        media: [{ type: 'image' as const, url: 'https://example.com/sample.jpg' }],
+        metadata: { isReply: false, isRepost: false, isQuote: false },
+      };
+
+      const usingCustom = typeof body.customText === 'string' && body.customText.trim().length > 0;
+      const sample = usingCustom
+        ? {
+            authorName: latestItem?.authorName || fallbackPost.authorName,
+            authorHandle: latestItem?.authorHandle || fallbackPost.authorHandle,
+            text: body.customText!.trim(),
+            url: latestItem?.url || fallbackPost.url,
+            publishedAt: latestItem?.publishedAt || fallbackPost.publishedAt,
+            media: latestItem?.media ?? fallbackPost.media,
+            metadata: latestItem?.metadata ?? fallbackPost.metadata,
+          }
+        : latestItem
+          ? {
+              authorName: latestItem.authorName,
+              authorHandle: latestItem.authorHandle,
+              text: latestItem.text,
+              url: latestItem.url,
+              publishedAt: latestItem.publishedAt,
+              media: latestItem.media,
+              metadata: latestItem.metadata,
+            }
+          : fallbackPost;
+
+      const baseFilters: RouteFilters = {
+        skipReplies: true,
+        skipReposts: true,
+        skipQuotes: false,
+        mediaOnly: false,
+        mediaTypes: 'all',
+        includeKeywords: [],
+        excludeKeywords: [],
+        combineThreads: false,
+        deduplicate: true,
+        stripRtPrefix: true,
+        stripUrls: false,
+        hashtagMode: 'keep',
+        hashtagAllowlist: [],
+        replaceRules: [],
+        ...(body.filters as Partial<RouteFilters> | undefined),
+      };
+
+      const effectiveFilters = dest
+        ? resolveEffectiveHashtagFilters(baseFilters, dest)
+        : baseFilters;
+
+      const evaluation = passesRouteFilters(sample, effectiveFilters);
+      const renderedText = renderTemplate(body.template, sample, effectiveFilters);
+
+      res.json({
+        allowed: evaluation.allowed,
+        reason: evaluation.reason,
+        renderedText,
+        sourcePost: {
+          authorName: sample.authorName,
+          authorHandle: sample.authorHandle,
+          text: sample.text,
+          url: sample.url,
+          publishedAt: sample.publishedAt,
+          mediaCount: sample.media.length,
+          isFallback: !latestItem && !usingCustom,
+        },
+      });
     } catch (err) {
       res.status(400).json({ error: errorMessage(err) });
     }

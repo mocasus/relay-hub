@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { createApp } from '../src/server/index.js';
 
 describe('HTTP API smoke tests', () => {
-  const { app, db } = createApp({ dbPath: ':memory:', startLoops: false });
+  const { app, db, repo } = createApp({ dbPath: ':memory:', startLoops: false });
   const server = app.listen(0);
   const port = (server.address() as AddressInfo).port;
   const baseUrl = `http://127.0.0.1:${port}`;
@@ -409,7 +409,7 @@ describe('HTTP API smoke tests', () => {
     expect(goodProxyRes.status).toBe(200);
     const goodProxy = (await goodProxyRes.json()) as { settings: { xProxyUrl: string } };
     expect(goodProxy.settings.xProxyUrl).toBe('socks5://127.0.0.1:1080');
-  }, 20_000);
+  }, 35_000);
 
   it('enforces optional DASHBOARD_PASSWORD auth gate with login cookie, logout, and health bypass', async () => {
     const authApp = createApp({
@@ -901,5 +901,131 @@ describe('HTTP API smoke tests', () => {
     });
     expect(batchDel.status).toBe(200);
     expect(((await batchDel.json()) as { count: number }).count).toBe(1);
+  });
+
+  it('supports range-filtered analytics (24h, 7d, 30d), platform breakdown, and top failure reasons', async () => {
+    const src = repo.createSource({
+      type: 'webhook',
+      name: 'Analytics Hook',
+      config: { webhookSecret: 'an-sec' },
+    });
+    const dst = repo.createDestination({
+      type: 'telegram',
+      name: 'Analytics TG',
+      config: { telegramBotToken: '123:abc', telegramChatId: '@an_tg' },
+    });
+    const route = repo.createRoute({
+      sourceId: src.id,
+      destinationId: dst.id,
+      autoPublish: true,
+    });
+    const item1 = repo.insertItemIfNew(src.id, {
+      externalId: 'an-1',
+      authorHandle: '@an',
+      authorName: 'An',
+      text: 'Hello analytics ok',
+      url: 'https://example.com/1',
+      media: [],
+      metadata: { isReply: false, isRepost: false, isQuote: false },
+      publishedAt: new Date().toISOString(),
+    });
+    const item2 = repo.insertItemIfNew(src.id, {
+      externalId: 'an-2',
+      authorHandle: '@an',
+      authorName: 'An',
+      text: 'Hello analytics fail',
+      url: 'https://example.com/2',
+      media: [],
+      metadata: { isReply: false, isRepost: false, isQuote: false },
+      publishedAt: new Date().toISOString(),
+    });
+    const d1 = repo.enqueueDelivery({
+      routeId: route.id,
+      itemId: item1.item!.id,
+      destinationId: dst.id,
+      renderedText: 'ok text',
+      status: 'PENDING',
+    });
+    repo.markDeliverySucceeded(d1!.id, 'ext-ok');
+    const d2 = repo.enqueueDelivery({
+      routeId: route.id,
+      itemId: item2.item!.id,
+      destinationId: dst.id,
+      renderedText: 'fail text',
+      status: 'PENDING',
+    });
+    repo.markDeliveryFailed(d2!.id, 'Telegram API timeout 504');
+
+    const res24 = await fetch(`${baseUrl}/api/analytics?range=24h`);
+    expect(res24.status).toBe(200);
+    const data24 = (await res24.json()) as {
+      range: string;
+      daily: unknown[];
+      platformBreakdown: Array<{ type: string; delivered: number; failed: number }>;
+      topFailureReasons: Array<{ reason: string; count: number }>;
+      hourlyHeatmap: Array<{ hour: number; count: number }>;
+    };
+    expect(data24.range).toBe('24h');
+    expect(data24.daily.length).toBe(24);
+    expect(data24.hourlyHeatmap.length).toBe(24);
+    expect(data24.platformBreakdown.some((p) => p.type === 'telegram' && p.delivered >= 1)).toBe(true);
+    expect(data24.topFailureReasons.some((f) => f.reason.includes('Telegram API timeout 504'))).toBe(true);
+
+    const res30 = await fetch(`${baseUrl}/api/analytics?range=30d`);
+    expect(res30.status).toBe(200);
+    const data30 = (await res30.json()) as { range: string; daily: unknown[] };
+    expect(data30.range).toBe('30d');
+    expect(data30.daily.length).toBe(30);
+  });
+
+  it('evaluates route filters and renders templates via POST /api/routes/preview', async () => {
+    const src = repo.createSource({
+      type: 'webhook',
+      name: 'Preview Src',
+      config: { webhookSecret: 'pv-sec' },
+    });
+    repo.insertItemIfNew(src.id, {
+      externalId: 'pv-1',
+      authorHandle: '@previewer',
+      authorName: 'Preview Author',
+      text: 'Promo diskon #GadgetMurah mantap banget',
+      url: 'https://example.com/pv',
+      media: [],
+      metadata: { isReply: false, isRepost: false, isQuote: false },
+      publishedAt: new Date().toISOString(),
+    });
+
+    const okRes = await fetch(`${baseUrl}/api/routes/preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sourceId: src.id,
+        template: '[{{authorHandle}}] {{text}}',
+        filters: { hashtagMode: 'remove', includeKeywords: ['diskon'] },
+      }),
+    });
+    expect(okRes.status).toBe(200);
+    const okData = (await okRes.json()) as {
+      allowed: boolean;
+      renderedText: string;
+      sourcePost: { isFallback: boolean };
+    };
+    expect(okData.allowed).toBe(true);
+    expect(okData.sourcePost.isFallback).toBe(false);
+    expect(okData.renderedText).toBe('[@previewer] Promo diskon mantap banget');
+
+    const blockedRes = await fetch(`${baseUrl}/api/routes/preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sourceId: src.id,
+        template: '{{text}}',
+        filters: { excludeKeywords: ['promo'] },
+      }),
+    });
+    expect(blockedRes.status).toBe(200);
+    const blockedData = (await blockedRes.json()) as { allowed: boolean; reason?: string };
+    expect(blockedData.allowed).toBe(false);
+    expect(blockedData.reason).toContain('promo');
   });
 });

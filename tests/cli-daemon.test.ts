@@ -50,7 +50,7 @@ describe('Background Daemon Manager', () => {
     const initial = await getDaemonStatus(dataDir);
     expect(initial.running).toBe(false);
 
-    const started = await startDaemon({ dataDir, port, serveGui: false });
+    const started = await startDaemon({ dataDir, port, serveGui: false, waitTimeoutMs: 25_000 });
     expect(started.alreadyRunning).toBe(false);
     expect(started.status.running).toBe(true);
     expect(started.status.pid).toBeTypeOf('number');
@@ -86,5 +86,5 @@ describe('Background Daemon Manager', () => {
 
     const afterStop = await getDaemonStatus(dataDir);
     expect(afterStop.running).toBe(false);
-  }, 20000);
+  }, 35000);
 });

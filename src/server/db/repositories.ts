@@ -3,6 +3,7 @@ import { decodeHtmlEntities } from '../../shared/html-entities.js';
 import type { DatabaseSync } from 'node:sqlite';
 import { resolveHashtagMode } from '../../shared/types.js';
 import type {
+  AnalyticsRange,
   AnalyticsResponse,
   AppSettings,
   DeliveryRecord,
@@ -1864,7 +1865,16 @@ export class RelayRepository {
     return rows.map(mapScheduledPost);
   }
 
-  getAnalytics(workspaceId?: string): AnalyticsResponse {
+  getAnalytics(workspaceId?: string, range: AnalyticsRange = '7d'): AnalyticsResponse {
+    const safeRange: AnalyticsRange =
+      range === '24h' || range === '30d' ? range : '7d';
+    const sinceIso =
+      safeRange === '24h'
+        ? new Date(Date.now() - 24 * 3_600_000).toISOString()
+        : safeRange === '30d'
+          ? new Date(Date.now() - 29 * 86_400_000).toISOString().slice(0, 10) + 'T00:00:00.000Z'
+          : new Date(Date.now() - 6 * 86_400_000).toISOString().slice(0, 10) + 'T00:00:00.000Z';
+
     const totals = (workspaceId
       ? this.db
           .prepare(
@@ -1875,9 +1885,10 @@ export class RelayRepository {
                SUM(CASE WHEN d.status IN ('PENDING', 'SENDING') THEN 1 ELSE 0 END) AS pending
              FROM deliveries d
              JOIN destinations dest ON dest.id = d.destination_id
-             WHERE dest.workspace_id = ?`
+             WHERE dest.workspace_id = ?
+               AND datetime(d.updated_at) >= datetime(?)`
           )
-          .get(workspaceId)
+          .get(workspaceId, sinceIso)
       : this.db
           .prepare(
             `SELECT
@@ -1885,9 +1896,10 @@ export class RelayRepository {
                SUM(CASE WHEN status = 'FAILED' THEN 1 ELSE 0 END) AS failed,
                SUM(CASE WHEN status = 'DRAFT' THEN 1 ELSE 0 END) AS drafts,
                SUM(CASE WHEN status IN ('PENDING', 'SENDING') THEN 1 ELSE 0 END) AS pending
-             FROM deliveries`
+             FROM deliveries
+             WHERE datetime(updated_at) >= datetime(?)`
           )
-          .get()) as {
+          .get(sinceIso)) as {
       delivered: number | null;
       failed: number | null;
       drafts: number | null;
@@ -1909,54 +1921,205 @@ export class RelayRepository {
       total: number;
     };
 
-    const dailyRows = (workspaceId
+    const daily: AnalyticsResponse['daily'] = [];
+    let rangeDeliveredSum = 0;
+
+    if (safeRange === '24h') {
+      const hourRows = (workspaceId
+        ? this.db
+            .prepare(
+              `SELECT
+                 substr(replace(d.updated_at, ' ', 'T'), 1, 13) AS bucket,
+                 SUM(CASE WHEN d.status = 'DELIVERED' THEN 1 ELSE 0 END) AS delivered,
+                 SUM(CASE WHEN d.status = 'FAILED' THEN 1 ELSE 0 END) AS failed
+               FROM deliveries d
+               JOIN destinations dest ON dest.id = d.destination_id
+               WHERE dest.workspace_id = ?
+                 AND datetime(d.updated_at) >= datetime(?)
+               GROUP BY bucket`
+            )
+            .all(workspaceId, sinceIso)
+        : this.db
+            .prepare(
+              `SELECT
+                 substr(replace(updated_at, ' ', 'T'), 1, 13) AS bucket,
+                 SUM(CASE WHEN status = 'DELIVERED' THEN 1 ELSE 0 END) AS delivered,
+                 SUM(CASE WHEN status = 'FAILED' THEN 1 ELSE 0 END) AS failed
+               FROM deliveries
+               WHERE datetime(updated_at) >= datetime(?)
+               GROUP BY bucket`
+            )
+            .all(sinceIso)) as Array<{ bucket: string; delivered: number | null; failed: number | null }>;
+
+      const hourMap = new Map(
+        hourRows.map((r) => [
+          r.bucket,
+          { delivered: Number(r.delivered ?? 0), failed: Number(r.failed ?? 0) },
+        ])
+      );
+      const now = Date.now();
+      for (let i = 23; i >= 0; i -= 1) {
+        const d = new Date(now - i * 3_600_000);
+        const key = d.toISOString().slice(0, 13);
+        const bucket = hourMap.get(key) ?? { delivered: 0, failed: 0 };
+        rangeDeliveredSum += bucket.delivered;
+        const hh = String(d.getHours()).padStart(2, '0');
+        daily.push({
+          date: `${key}:00`,
+          label: `${hh}:00`,
+          delivered: bucket.delivered,
+          failed: bucket.failed,
+        });
+      }
+    } else {
+      const daysCount = safeRange === '30d' ? 30 : 7;
+      const dailyRows = (workspaceId
+        ? this.db
+            .prepare(
+              `SELECT
+                 substr(d.updated_at, 1, 10) AS day,
+                 SUM(CASE WHEN d.status = 'DELIVERED' THEN 1 ELSE 0 END) AS delivered,
+                 SUM(CASE WHEN d.status = 'FAILED' THEN 1 ELSE 0 END) AS failed
+               FROM deliveries d
+               JOIN destinations dest ON dest.id = d.destination_id
+               WHERE dest.workspace_id = ?
+                 AND datetime(d.updated_at) >= datetime(?)
+               GROUP BY day`
+            )
+            .all(workspaceId, sinceIso)
+        : this.db
+            .prepare(
+              `SELECT
+                 substr(updated_at, 1, 10) AS day,
+                 SUM(CASE WHEN status = 'DELIVERED' THEN 1 ELSE 0 END) AS delivered,
+                 SUM(CASE WHEN status = 'FAILED' THEN 1 ELSE 0 END) AS failed
+               FROM deliveries
+               WHERE datetime(updated_at) >= datetime(?)
+               GROUP BY day`
+            )
+            .all(sinceIso)) as Array<{ day: string; delivered: number | null; failed: number | null }>;
+
+      const dayMap = new Map(
+        dailyRows.map((r) => [
+          r.day,
+          { delivered: Number(r.delivered ?? 0), failed: Number(r.failed ?? 0) },
+        ])
+      );
+
+      const fmt =
+        safeRange === '30d'
+          ? new Intl.DateTimeFormat('id-ID', { day: '2-digit', month: 'short' })
+          : new Intl.DateTimeFormat('id-ID', { weekday: 'short', day: '2-digit' });
+      for (let i = daysCount - 1; i >= 0; i -= 1) {
+        const d = new Date(Date.now() - i * 86_400_000);
+        const isoDay = d.toISOString().slice(0, 10);
+        const bucket = dayMap.get(isoDay) ?? { delivered: 0, failed: 0 };
+        rangeDeliveredSum += bucket.delivered;
+        daily.push({
+          date: isoDay,
+          label: fmt.format(d),
+          delivered: bucket.delivered,
+          failed: bucket.failed,
+        });
+      }
+    }
+
+    const platformRows = (workspaceId
       ? this.db
           .prepare(
             `SELECT
-               substr(d.updated_at, 1, 10) AS day,
+               dest.type AS type,
                SUM(CASE WHEN d.status = 'DELIVERED' THEN 1 ELSE 0 END) AS delivered,
                SUM(CASE WHEN d.status = 'FAILED' THEN 1 ELSE 0 END) AS failed
              FROM deliveries d
              JOIN destinations dest ON dest.id = d.destination_id
              WHERE dest.workspace_id = ?
-               AND datetime(d.updated_at) >= datetime('now', '-6 days', 'start of day')
-             GROUP BY day`
+               AND datetime(d.updated_at) >= datetime(?)
+               AND d.status IN ('DELIVERED', 'FAILED')
+             GROUP BY dest.type
+             ORDER BY delivered DESC`
           )
-          .all(workspaceId)
+          .all(workspaceId, sinceIso)
       : this.db
           .prepare(
             `SELECT
-               substr(updated_at, 1, 10) AS day,
-               SUM(CASE WHEN status = 'DELIVERED' THEN 1 ELSE 0 END) AS delivered,
-               SUM(CASE WHEN status = 'FAILED' THEN 1 ELSE 0 END) AS failed
-             FROM deliveries
-             WHERE datetime(updated_at) >= datetime('now', '-6 days', 'start of day')
-             GROUP BY day`
+               dest.type AS type,
+               SUM(CASE WHEN d.status = 'DELIVERED' THEN 1 ELSE 0 END) AS delivered,
+               SUM(CASE WHEN d.status = 'FAILED' THEN 1 ELSE 0 END) AS failed
+             FROM deliveries d
+             JOIN destinations dest ON dest.id = d.destination_id
+             WHERE datetime(d.updated_at) >= datetime(?)
+               AND d.status IN ('DELIVERED', 'FAILED')
+             GROUP BY dest.type
+             ORDER BY delivered DESC`
           )
-          .all()) as Array<{ day: string; delivered: number | null; failed: number | null }>;
+          .all(sinceIso)) as Array<{
+      type: DestinationType;
+      delivered: number | null;
+      failed: number | null;
+    }>;
 
-    const dayMap = new Map(
-      dailyRows.map((r) => [
-        r.day,
-        { delivered: Number(r.delivered ?? 0), failed: Number(r.failed ?? 0) },
-      ])
-    );
+    const failureRows = (workspaceId
+      ? this.db
+          .prepare(
+            `SELECT
+               COALESCE(NULLIF(TRIM(d.last_error), ''), 'Error pengiriman tidak diketahui') AS reason,
+               COUNT(*) AS count,
+               MAX(d.updated_at) AS last_seen_at
+             FROM deliveries d
+             JOIN destinations dest ON dest.id = d.destination_id
+             WHERE dest.workspace_id = ?
+               AND d.status = 'FAILED'
+               AND datetime(d.updated_at) >= datetime(?)
+             GROUP BY reason
+             ORDER BY count DESC, last_seen_at DESC
+             LIMIT 5`
+          )
+          .all(workspaceId, sinceIso)
+      : this.db
+          .prepare(
+            `SELECT
+               COALESCE(NULLIF(TRIM(last_error), ''), 'Error pengiriman tidak diketahui') AS reason,
+               COUNT(*) AS count,
+               MAX(updated_at) AS last_seen_at
+             FROM deliveries
+             WHERE status = 'FAILED'
+               AND datetime(updated_at) >= datetime(?)
+             GROUP BY reason
+             ORDER BY count DESC, last_seen_at DESC
+             LIMIT 5`
+          )
+          .all(sinceIso)) as Array<{ reason: string; count: number; last_seen_at: string }>;
 
-    const daily: AnalyticsResponse['daily'] = [];
-    let sevenDaySum = 0;
-    const fmt = new Intl.DateTimeFormat('id-ID', { weekday: 'short', day: '2-digit' });
-    for (let i = 6; i >= 0; i -= 1) {
-      const d = new Date(Date.now() - i * 86_400_000);
-      const isoDay = d.toISOString().slice(0, 10);
-      const bucket = dayMap.get(isoDay) ?? { delivered: 0, failed: 0 };
-      sevenDaySum += bucket.delivered;
-      daily.push({
-        date: isoDay,
-        label: fmt.format(d),
-        delivered: bucket.delivered,
-        failed: bucket.failed,
-      });
+    const heatmapRaw = (workspaceId
+      ? this.db
+          .prepare(
+            `SELECT d.updated_at AS ts
+             FROM deliveries d
+             JOIN destinations dest ON dest.id = d.destination_id
+             WHERE dest.workspace_id = ?
+               AND d.status = 'DELIVERED'
+               AND datetime(d.updated_at) >= datetime(?)`
+          )
+          .all(workspaceId, sinceIso)
+      : this.db
+          .prepare(
+            `SELECT updated_at AS ts
+             FROM deliveries
+             WHERE status = 'DELIVERED'
+               AND datetime(updated_at) >= datetime(?)`
+          )
+          .all(sinceIso)) as Array<{ ts: string }>;
+
+    const hourCounts = new Array<number>(24).fill(0);
+    for (const row of heatmapRaw) {
+      const normalizedTs = row.ts.includes('T') ? row.ts : `${row.ts.replace(' ', 'T')}Z`;
+      const parsed = new Date(normalizedTs);
+      if (!Number.isNaN(parsed.getTime())) {
+        hourCounts[parsed.getHours()] += 1;
+      }
     }
+    const hourlyHeatmap = hourCounts.map((count, hour) => ({ hour, count }));
 
     const topSourceRows = (workspaceId
       ? this.db
@@ -1965,12 +2128,14 @@ export class RelayRepository {
              FROM deliveries d
              JOIN items i ON i.id = d.item_id
              JOIN sources s ON s.id = i.source_id
-             WHERE d.status = 'DELIVERED' AND s.workspace_id = ?
+             WHERE d.status = 'DELIVERED'
+               AND s.workspace_id = ?
+               AND datetime(d.updated_at) >= datetime(?)
              GROUP BY s.id
              ORDER BY count DESC
              LIMIT 5`
           )
-          .all(workspaceId)
+          .all(workspaceId, sinceIso)
       : this.db
           .prepare(
             `SELECT s.name AS name, s.type AS type, COUNT(*) AS count
@@ -1978,11 +2143,12 @@ export class RelayRepository {
              JOIN items i ON i.id = d.item_id
              JOIN sources s ON s.id = i.source_id
              WHERE d.status = 'DELIVERED'
+               AND datetime(d.updated_at) >= datetime(?)
              GROUP BY s.id
              ORDER BY count DESC
              LIMIT 5`
           )
-          .all()) as Array<{ name: string; type: SourceType; count: number }>;
+          .all(sinceIso)) as Array<{ name: string; type: SourceType; count: number }>;
 
     const topDestRows = (workspaceId
       ? this.db
@@ -1990,35 +2156,52 @@ export class RelayRepository {
             `SELECT dest.name AS name, dest.type AS type, COUNT(*) AS count
              FROM deliveries d
              JOIN destinations dest ON dest.id = d.destination_id
-             WHERE d.status = 'DELIVERED' AND dest.workspace_id = ?
+             WHERE d.status = 'DELIVERED'
+               AND dest.workspace_id = ?
+               AND datetime(d.updated_at) >= datetime(?)
              GROUP BY dest.id
              ORDER BY count DESC
              LIMIT 5`
           )
-          .all(workspaceId)
+          .all(workspaceId, sinceIso)
       : this.db
           .prepare(
             `SELECT dest.name AS name, dest.type AS type, COUNT(*) AS count
              FROM deliveries d
              JOIN destinations dest ON dest.id = d.destination_id
              WHERE d.status = 'DELIVERED'
+               AND datetime(d.updated_at) >= datetime(?)
              GROUP BY dest.id
              ORDER BY count DESC
              LIMIT 5`
           )
-          .all()) as Array<{ name: string; type: DestinationType; count: number }>;
+          .all(sinceIso)) as Array<{ name: string; type: DestinationType; count: number }>;
+
+    const divisor = safeRange === '24h' ? 1 : safeRange === '30d' ? 30 : 7;
 
     return {
+      range: safeRange,
       summary: {
         totalDelivered,
         totalFailed,
         totalDrafts,
         totalPending,
         successRate,
-        avgPerDay: Number((sevenDaySum / 7).toFixed(1)),
+        avgPerDay: Number((rangeDeliveredSum / divisor).toFixed(1)),
         activeBroadcasts: Number(activeBroadcastsRow.total ?? 0),
       },
       daily,
+      platformBreakdown: platformRows.map((r) => ({
+        type: r.type,
+        delivered: Number(r.delivered ?? 0),
+        failed: Number(r.failed ?? 0),
+      })),
+      topFailureReasons: failureRows.map((r) => ({
+        reason: String(r.reason),
+        count: Number(r.count),
+        lastSeenAt: String(r.last_seen_at),
+      })),
+      hourlyHeatmap,
       topSources: topSourceRows.map((r) => ({
         name: String(r.name),
         type: r.type,
