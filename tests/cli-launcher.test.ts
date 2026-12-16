@@ -109,39 +109,52 @@ describe('Interactive RelayHub Launcher & Polish', () => {
     expect(validateBroadcastText('a'.repeat(4097))).toBeDefined();
   });
 
-  it('renders minimalist frameless Clack launcher with zero duplicates, constant height, and zero emojis', () => {
+  it('renders rich 2-column Cyber-Ops Clack launcher with uniform borders, live telemetry, constant height, and zero emojis', () => {
+    const telemetryOnline = {
+      port: 3001,
+      serverRunning: true,
+      workspace: 'default',
+      networkUrl: 'http://192.168.1.12:3001',
+      relayMode: 'autopilot' as const,
+      waStatus: 'CONNECTED',
+      waPhone: '6283191853153',
+      xConfigured: true,
+      counts: { sources: 4, routes: 3, destinations: 2, drafts: 1, pending: 0, failed: 0, delivered24h: 19 },
+    };
+
     const headerOnline = renderClackLauncherHeader({
       color: false,
-      width: 96,
-      telemetry: {
-        port: 3001,
-        serverRunning: true,
-        relayMode: 'autopilot',
-        waStatus: 'CONNECTED',
-        counts: { sources: 4, routes: 3, destinations: 2, drafts: 1, delivered24h: 19 },
-      },
+      width: 100,
+      telemetry: telemetryOnline,
     });
-    expect(headerOnline).toContain('RelayHub');
-    expect(headerOnline).toContain('Online');
+    expect(headerOnline).toContain('RELAYHUB');
+    expect(headerOnline).toContain('ONLINE');
     expect(headerOnline).toContain('localhost:3001');
-    expect(headerOnline).toContain('4 Src · 3 Rte · 2 Dest');
     expect(/\p{Extended_Pictographic}/u.test(headerOnline)).toBe(false);
 
-    // Selector frame maintains zero layout shift (identical line count for every cursor index 0..4)
+    // 2-column Cyber-Ops frame maintains zero layout shift & identical border width across all 5 indices
     const lineCounts = new Set<number>();
     for (let idx = 0; idx < 5; idx++) {
       const frame = renderClackLauncherFrame({
         selectedIndex: idx,
         state: 'active',
         color: false,
-        width: 96,
+        width: 100,
         serverRunning: true,
+        telemetry: telemetryOnline,
       });
+      expect(frame).toContain('MODE OPERASI');
+      expect(frame).toContain('LIVE TELEMETRY');
+      expect(frame).toContain('PIPELINE & QUEUE');
       expect(frame).toContain('Web Dashboard');
       expect(frame).toContain('Terminal Ops Console');
       expect(frame).toContain('Cek Nomor');
       expect(/\p{Extended_Pictographic}/u.test(frame)).toBe(false);
-      lineCounts.add(frame.split('\n').length);
+
+      const frameLines = frame.split('\n');
+      lineCounts.add(frameLines.length);
+      const widths = new Set(frameLines.map((l) => l.length));
+      expect(widths.size).toBe(1);
     }
     expect(lineCounts.size).toBe(1);
 
@@ -150,8 +163,9 @@ describe('Interactive RelayHub Launcher & Polish', () => {
       selectedIndex: 0,
       state: 'submit',
       color: false,
-      width: 96,
+      width: 100,
       serverRunning: true,
+      telemetry: telemetryOnline,
     });
     expect(submitted).toContain('Web Dashboard');
 
@@ -159,20 +173,22 @@ describe('Interactive RelayHub Launcher & Polish', () => {
       selectedIndex: 0,
       state: 'cancel',
       color: false,
-      width: 96,
+      width: 100,
     });
     expect(cancelled).toContain('Launcher dibatalkan');
 
-    // Narrow 60-col terminal renders cleanly without overflowing
-    const narrowHeader = renderClackLauncherHeader({
+    // Narrow 62-col terminal collapses to clean single-column rich card without overflowing
+    const narrowFrame = renderClackLauncherFrame({
+      selectedIndex: 0,
+      state: 'active',
       color: false,
-      width: 60,
+      width: 62,
+      serverRunning: false,
       telemetry: { port: 3001, serverRunning: false },
     });
-    expect(narrowHeader).toContain('RelayHub');
-    expect(narrowHeader).toContain('Standby');
-    for (const line of narrowHeader.split('\n')) {
-      expect(line.length).toBeLessThanOrEqual(60);
-    }
+    expect(narrowFrame).toContain('RELAYHUB');
+    expect(narrowFrame).toContain('MODE OPERASI');
+    const narrowWidths = new Set(narrowFrame.split('\n').map((l) => l.length));
+    expect(narrowWidths.size).toBe(1);
   });
 });
