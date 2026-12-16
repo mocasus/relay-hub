@@ -18,5 +18,39 @@ export default defineConfig({
   build: {
     outDir: path.resolve(import.meta.dirname, 'dist/web'),
     emptyOutDir: true,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          const normalized = id.replace(/\\/g, '/');
+          if (!normalized.includes('/node_modules/')) return undefined;
+          if (
+            normalized.includes('/node_modules/react/') ||
+            normalized.includes('/node_modules/react-dom/') ||
+            normalized.includes('/node_modules/scheduler/')
+          ) {
+            return 'vendor-react';
+          }
+          if (
+            normalized.includes('/node_modules/motion/') ||
+            normalized.includes('/node_modules/motion-dom/') ||
+            normalized.includes('/node_modules/motion-utils/') ||
+            normalized.includes('/node_modules/framer-motion/') ||
+            normalized.includes('/node_modules/@animate-ui/')
+          ) {
+            return 'vendor-motion';
+          }
+          if (normalized.includes('/node_modules/animejs/')) {
+            return 'vendor-anime';
+          }
+          if (normalized.includes('/node_modules/@base-ui/')) {
+            return 'vendor-baseui';
+          }
+          if (normalized.includes('/node_modules/lucide-react/')) {
+            return 'vendor-icons';
+          }
+          return undefined;
+        },
+      },
+    },
   },
 });
