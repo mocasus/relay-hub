@@ -45,7 +45,7 @@ const DEFAULT_IO: CliIo = {
 export function renderHelpText(color: boolean): string {
   const s = ansi(color);
   return [
-    `${s.bold('RELAYHUB')} ${s.muted('v2.1.0')} — Dual-Interface Auto-Post Hub (CLI/TUI & Web GUI)`,
+    `${s.bold('RELAYHUB')} ${s.muted('v2.3.0')} — Dual-Interface Auto-Post Hub (CLI/TUI & Web GUI)`,
     '',
     `${s.secondary('USAGE')}`,
     '  relayhub                        Buka Split Ops Console TUI (Smart Attach / Embedded)',
@@ -95,7 +95,7 @@ export async function runCli(
   const color = !json && shouldUseColor(noColor, io.isTty);
 
   if (getBoolFlag(parsed.flags, 'version')) {
-    io.stdout(json ? '{"version":"2.1.0"}\n' : 'relayhub v2.1.0\n');
+    io.stdout(json ? '{"version":"2.3.0"}\n' : 'relayhub v2.3.0\n');
     return 0;
   }
 

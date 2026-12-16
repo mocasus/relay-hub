@@ -2,6 +2,31 @@
 
 Catatan lengkap setiap pembaruan, perbaikan, dan fungsi pada RelayHub.
 
+## v2.3.0 — 2026-12-16
+
+### Auto-Watermark Video FFmpeg & Upgrade Watermark Studio
+- **Pipeline Watermark Video Penuh (`src/server/engine/watermark.ts`, `Dockerfile`)**: Memperbaiki bug auto-watermark yang sebelumnya hanya bekerja pada foto — kini semua video dari **upload lokal**, **TikTok**, maupun **URL video X / remote** otomatis diberi watermark menggunakan **FFmpeg + Sharp PNG overlay** (lengkap dengan auto-deteksi binary FFmpeg Windows via WinGet/Scoop/Chocolatey, overlay scaling `scale=rw:rh` untuk video vertikal 9:16, dan log terstruktur).
+- **Watermark Studio v2 (`WatermarkStudio.tsx`, `WatermarkOverlay.tsx`)**: Layout baru Canvas + 2-Tab Inspector (`Isi & Posisi` | `Gaya & Ukuran`), drag langsung di canvas dengan magnetic center snap, slider perbandingan **Before / After**, variabel dinamis (`{{channel}}`, `{{author}}`, `{{source}}`, `{{date}}`, `{{time}}`), backdrop `Pill` / `Outline` / `Tanpa Latar`, preset kustom pengguna, multi-aspek (`16:9`, `1:1`, `9:16`), serta tombol **Tes Video** (`POST /api/watermark/preview-video`, `GET /api/watermark/capabilities`).
+
+### Auto-Dedup Visual (Perceptual Image dHash) & Deteksi Topik Bebas Polusi
+- **64-Bit Perceptual Image Hashing (`src/server/engine/dedup.ts`, `deliveries.media_hashes`)**: Membandingkan sidik jari visual gambar & thumbnail video via Sharp (Hamming distance ≤ 6 bit / kemiripan visual ≥ 90,6%) sehingga re-upload gambar promo yang sama lintas akun & beda bahasa (ID vs EN) dengan URL CDN berbeda tetap otomatis dicegat (`Auto-Dedup: ... — gambar identik`).
+- **Normalisasi Teks & Frasa Judul Bebas Hashtag/Stopword**: Menghapus `#hashtag` & kata sambung EN/ID sebelum menghitung kemiripan topik (`isContentSimilar`) serta mencocokkan frasa judul 4 kata (`hasLeadingPhraseMatch`) tanpa false-positive pada spam hashtag TikTok antar hero berbeda.
+- **Fix Workspace Scope & Manual Publish Fingerprinting**: `SourcePoller` kini membaca settings sesuai `source.workspaceId`, dan `POST /api/sources/:id/publish-post` ikut menyimpan hash teks/URL/visual ke SQLite.
+
+### Redesign Compose, Queue, Analytics, Routes, Sources & Destinations
+- **ComposeTab Redesign (`ComposeTab.tsx`)**: Open-canvas 7/5 split dengan writing sheet bersih, action dock terpadu, tray Template/URL/Pustaka collapsible, dan live preview autentik WhatsApp/Telegram/Discord/Webhook lengkap dengan video playable & live `WatermarkOverlay`.
+- **QueueTab Polish (`QueueTab.tsx`, `/api/deliveries/batch`)**: Unified 6-status bar dengan hitungan akurat workspace-wide, filter Sumber & Tujuan, pengelompokan per hari, ticker hitung mundur bersama, multi-select + floating batch bar, aksi Skip/Delete, dan slide-over Inspector Drawer + inline Draft editor (`Ctrl+Enter`).
+- **AnalyticsTab Observability (`AnalyticsTab.tsx`, `GET /api/analytics?range=24h|7d|30d`)**: Rentang waktu `24 Jam / 7 Hari / 30 Hari`, grafik adaptif, **Heatmap Aktivitas 24 Jam**, breakdown performa per platform, daftar **Top Penyebab Gagal**, dan ekspor CSV.
+- **RoutesTab Visual Flow & Live Template Sandbox (`RoutesTab.tsx`, `POST /api/routes/preview`)**: Mode **Visual Flow** 3-kolom interaktif + **Live Template Sandbox** berbasis server yang menguji filter & template langsung memakai post terbaru dari sumber aslinya (atau teks uji kustom) dengan tombol 1-klik **Dry-Run**.
+- **SourcesTab & DestinationsTab Slide-Over Inspector Drawers**: Badge kesehatan sumber & status online/offline akun WA (+ quick `Scan QR`), editor cepat interval polling di Drawer, serta wiring **`WatermarkStudio`** penuh untuk watermark kustom per saluran.
+
+### Liquid Glass Navigation, Arsitektur & Performa
+- **Liquid Glass Nav & Sidebar Motion (`SettingsTab.tsx`, `Sidebar.tsx`, `App.tsx`, `index.css`)**: Navigasi 4 kategori Settings & Sidebar memakai kapsul kaca cair, meniskus bercahaya, `RippleButton` tetesan air (`@animate-ui/react`), transisi tab workspace searah, serta judul `AnimeTitle` berbasis `animejs`.
+- **Modularisasi `SettingsTab` & Optimasi Bundle Vite (`vite.config.ts`)**: `SettingsTab.tsx` dipecah dari **2.976 baris → 452 baris** menjadi 4 sub-modul kategori (`web/src/components/settings/`), dan `manualChunks` memangkas bundle utama `index.js` dari **782 kB → 124,6 kB** tanpa warning chunk.
+- **Remotion Showcase Studio (`video/`)**: Proyek video programmatic Remotion 5 scene (`1080p` & `9:16` Reel) siap render lokal.
+
+---
+
 ## v2.2.0 — 2026-12-14
 
 ### Video TikTok Otomatis (MP4 & Slideshow) + Streaming Media Proxy

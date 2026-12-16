@@ -7,7 +7,7 @@
 Self-hosted multi-platform auto-post hub built on Node.js 24 (`node:sqlite`), Express, React, and a native terminal console. Monitor **10 sources** and publish automatically to **5 destinations** with multi-workspace isolation, a multi-account WhatsApp pool, local media uploads, and Sharp watermarking—no PostgreSQL or Redis required.
 
 <p align="left">
-  <a href="https://github.com/mocasus/relay-hub/releases"><img src="https://img.shields.io/badge/version-2.2.0-18181b?style=flat&labelColor=27272a" alt="Version 2.2.0" /></a>
+  <a href="https://github.com/mocasus/relay-hub/releases"><img src="https://img.shields.io/badge/version-2.3.0-18181b?style=flat&labelColor=27272a" alt="Version 2.3.0" /></a>
   <img src="https://img.shields.io/badge/node-%3E%3D24.0.0-18181b?style=flat&labelColor=27272a" alt="Node.js >=24" />
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-18181b?style=flat&labelColor=27272a" alt="MIT License" /></a>
   <a href="https://github.com/mocasus/relay-hub/stargazers"><img src="https://img.shields.io/github/stars/mocasus/relay-hub?style=flat&labelColor=27272a&color=18181b" alt="GitHub Stars" /></a>
@@ -346,7 +346,7 @@ npm run build       # Build server/CLI (tsc) and web bundle (vite)
 
 </details>
 
-See [CHANGELOG.md](./CHANGELOG.md) for the full release history (`v1.0.0` – `v2.2.0`).
+See [CHANGELOG.md](./CHANGELOG.md) for the full release history (`v1.0.0` – `v2.3.0`).
 
 ---
 

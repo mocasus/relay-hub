@@ -127,7 +127,7 @@ export async function runServerMode(
   kvRows.push(['Attach CLI', s.secondary(`npm run cli -- --url ${url}`)]);
 
   ctx.io.stdout(
-    `\n${s.bold('RELAYHUB')} ${s.muted('v2.1.0')} ${opts.serveGui ? s.live('● WEB GUI + API') : s.warn('● HEADLESS SERVER')}\n` +
+    `\n${s.bold('RELAYHUB')} ${s.muted('v2.3.0')} ${opts.serveGui ? s.live('● WEB GUI + API') : s.warn('● HEADLESS SERVER')}\n` +
       `${formatKeyValue(kvRows, { color: ctx.color })}\n\nTekan Ctrl+C untuk menghentikan server.\n`
   );
 

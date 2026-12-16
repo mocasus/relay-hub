@@ -555,7 +555,7 @@ describe('HTTP API smoke tests', () => {
         guiEnabled: boolean;
       };
       expect(health.ok).toBe(true);
-      expect(health.version).toBe('2.2.0');
+      expect(health.version).toBe('2.3.0');
       expect(health.guiEnabled).toBe(false);
 
       // Root does not serve SPA when serveGui is false
