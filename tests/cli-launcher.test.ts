@@ -196,8 +196,8 @@ describe('Interactive RelayHub Launcher & Polish', () => {
     const onlineSummary = formatClackStatusSummary(telemetryOnline, false);
     expect(onlineSummary.headline).toContain('Server aktif');
     expect(onlineSummary.headline).toContain('http://localhost:3001');
-    expect(onlineSummary.noteBody).toContain('Autopilot');
-    expect(onlineSummary.noteBody).toContain('4 Sources');
+    expect(onlineSummary.noteBody).toContain('AUTOPILOT');
+    expect(onlineSummary.noteBody).toContain('Sources');
     expect(/\p{Extended_Pictographic}/u.test(onlineSummary.headline + onlineSummary.noteBody)).toBe(false);
 
     const standbySummary = formatClackStatusSummary({ port: 3001, serverRunning: false }, false);

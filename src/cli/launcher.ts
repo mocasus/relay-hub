@@ -615,6 +615,67 @@ export function renderLauncherMenu(
   return `${'\n'.repeat(topPad)}${lines.join('\n')}\n`;
 }
 
+function lerpRgb(
+  from: [number, number, number],
+  to: [number, number, number],
+  t: number
+): [number, number, number] {
+  return [
+    Math.round(from[0] + (to[0] - from[0]) * t),
+    Math.round(from[1] + (to[1] - from[1]) * t),
+    Math.round(from[2] + (to[2] - from[2]) * t),
+  ];
+}
+
+function renderGradientText(text: string, color: boolean): string {
+  if (!color) return text;
+  const stops: Array<[number, number, number]> = [
+    [52, 211, 153], // emerald #34D399
+    [56, 189, 248], // sky cyan #38BDF8
+    [167, 139, 250], // violet #A78BFA
+  ];
+  const chars = Array.from(text);
+  const len = Math.max(1, chars.length - 1);
+  return (
+    chars
+      .map((ch, idx) => {
+        if (ch === ' ') return ' ';
+        const pos = idx / len;
+        const [r, g, b] =
+          pos < 0.5
+            ? lerpRgb(stops[0], stops[1], pos * 2)
+            : lerpRgb(stops[1], stops[2], (pos - 0.5) * 2);
+        return `\x1b[1;38;2;${r};${g};${b}m${ch}`;
+      })
+      .join('') + '\x1b[0m'
+  );
+}
+
+function chipPill(text: string, tone: AccentTone, color: boolean): string {
+  if (!color) return `[${text}]`;
+  const rgb = ACCENT_RGB[tone];
+  return `\x1b[1;38;2;${rgb.fg};48;2;${rgb.softBg}m ${text} \x1b[0m`;
+}
+
+export function renderGradientBanner(color: boolean, width?: number): string {
+  const cols = Math.max(52, width ?? (process.stdout.columns || 88));
+  const s = ansi(color);
+  if (cols < 64) {
+    return `\n  ${renderGradientText('◆ RELAYHUB', color)} ${s.muted('v2.3.0 · Auto-Post Hub')}\n\n`;
+  }
+  const line1 = renderGradientText('█▀▀█ █▀▀ █   ▄▀█ █ █   █ █ █ █ █▄▄', color);
+  const line2 = renderGradientText('█▀▄  █▀▀ █▄▄ █▀█  █    █▀█ █▄█ █▄█', color);
+  const verPill = chipPill('v2.3.0', 'emerald', color);
+  const tagline = s.secondary('Dual-Interface Auto-Post Hub');
+  return [
+    '',
+    `  ${line1}   ${verPill}`,
+    `  ${line2}   ${tagline}`,
+    '',
+    '',
+  ].join('\n');
+}
+
 export function formatClackStatusSummary(
   telemetry: LauncherTelemetry,
   color: boolean
@@ -624,73 +685,92 @@ export function formatClackStatusSummary(
     const netText = telemetry.networkUrl
       ? telemetry.networkUrl.replace(/^https?:\/\//, '')
       : 'lokal';
-    const rows: Array<[string, string]> = [
-      ['Status', s.muted('Standby (belum berjalan)')],
-      ['Port', s.primary(`:${telemetry.port}`)],
-      ['Network', s.secondary(netText)],
-      ['Workspace', s.secondary(telemetry.workspace || 'default')],
-    ];
+    const pills = [
+      chipPill('STANDBY', 'amber', color),
+      chipPill(`PORT :${telemetry.port}`, 'cyan', color),
+      chipPill(`WS: ${telemetry.workspace || 'default'}`, 'violet', color),
+    ].join('  ');
+    const body = [
+      pills,
+      '',
+      `${s.muted('Network ')} ${toneFg('cyan', netText, color)}`,
+      `${s.muted('Saran   ')} ${s.secondary('Pilih Web Dashboard untuk jalan permanen di background')}`,
+    ].join('\n');
     return {
       headline: `Engine standby · Port :${telemetry.port} siap dijalankan`,
-      noteTitle: 'Runtime',
-      noteBody: formatKeyValue(rows, { color }),
-      details: [formatKeyValue(rows, { color })],
+      noteTitle: toneFg('amber', 'Runtime Status', color, true),
+      noteBody: body,
+      details: [body],
     };
   }
 
-  const modeLabel =
+  const modeTone: AccentTone =
     telemetry.relayMode === 'autopilot'
-      ? s.live('Autopilot')
+      ? 'emerald'
       : telemetry.relayMode === 'review'
-        ? s.warn('Kurasi (Draft)')
+        ? 'amber'
+        : 'violet';
+  const modeText =
+    telemetry.relayMode === 'autopilot'
+      ? 'AUTOPILOT'
+      : telemetry.relayMode === 'review'
+        ? 'KURASI'
         : telemetry.relayMode === 'paused'
-          ? s.muted('Standby')
-          : s.live('Aktif');
+          ? 'STANDBY'
+          : 'ONLINE';
 
   const waUp = (telemetry.waStatus ?? '').toUpperCase();
   const waPhoneCompact = telemetry.waPhone
     ? telemetry.waPhone.length > 9
-      ? ` (+${telemetry.waPhone.slice(0, 5)}..${telemetry.waPhone.slice(-3)})`
-      : ` (+${telemetry.waPhone})`
+      ? ` +${telemetry.waPhone.slice(0, 5)}..${telemetry.waPhone.slice(-3)}`
+      : ` +${telemetry.waPhone}`
     : '';
-  const waLabel =
+  const waChip =
     waUp === 'CONNECTED'
-      ? s.live(`Terhubung${waPhoneCompact}`)
+      ? chipPill(`WA OK${waPhoneCompact}`, 'cyan', color)
       : telemetry.authLocked
-        ? s.warn('Terkunci password')
-        : waUp
-          ? s.warn(waUp)
-          : s.muted('Tidak diketahui');
+        ? chipPill('LOCKED', 'amber', color)
+        : chipPill(`WA ${waUp || 'OFF'}`, 'amber', color);
 
-  const xLabel = telemetry.authLocked
-    ? s.muted('Perlu login')
+  const xChip = telemetry.authLocked
+    ? ''
     : telemetry.xConfigured
-      ? s.live('Cookie aktif')
-      : s.muted('Guest mode');
+      ? chipPill('X COOKIE', 'violet', color)
+      : chipPill('X GUEST', 'rose', color);
 
-  const rows: Array<[string, string]> = [
-    ['Mode', modeLabel],
-    ['WhatsApp', waLabel],
-    ['X Auth', xLabel],
-  ];
+  const pillsLine = [chipPill(modeText, modeTone, color), waChip, xChip].filter(Boolean).join('  ');
+  const bodyLines: string[] = [pillsLine];
 
   if (telemetry.counts) {
     const c = telemetry.counts;
-    const pipeParts = [
-      `${c.sources} Sources`,
-      `${c.routes} Routes`,
-      `${c.destinations} Dest`,
-      `${c.delivered24h} Sent 24h`,
-      ...(c.drafts > 0 ? [s.warn(`${c.drafts} Draft`)] : []),
-      ...((c.failed ?? 0) > 0 ? [s.err(`${c.failed} Fail`)] : []),
+    const maxP = Math.max(1, c.sources, c.routes, c.destinations, 5);
+    bodyLines.push('');
+    bodyLines.push(
+      `${s.muted('Sources ')} ${miniBar(c.sources, maxP, 8, 'cyan', color)} ${s.primary(String(c.sources).padEnd(3))}  ` +
+        `${s.muted('Routes')} ${miniBar(c.routes, maxP, 8, 'violet', color)} ${s.primary(String(c.routes))}`
+    );
+    bodyLines.push(
+      `${s.muted('Dest    ')} ${miniBar(c.destinations, maxP, 8, 'amber', color)} ${s.primary(String(c.destinations).padEnd(3))}  ` +
+        `${s.muted('24h OK')} ${miniBar(c.delivered24h, Math.max(10, c.delivered24h), 8, 'emerald', color)} ${s.live(String(c.delivered24h))}`
+    );
+    const qParts = [
+      c.drafts > 0 ? s.warn(`${c.drafts} Draft`) : s.muted('0 Draft'),
+      (c.pending ?? 0) > 0 ? toneFg('cyan', `${c.pending} Pending`, color) : s.muted('0 Pending'),
+      (c.failed ?? 0) > 0 ? s.err(`${c.failed} Fail`) : s.muted('0 Fail'),
     ];
-    rows.push(['Pipeline', pipeParts.join(s.muted(' · '))]);
+    const netClean = telemetry.networkUrl
+      ? `  ${s.muted('·')}  ${s.muted('LAN')} ${toneFg('cyan', telemetry.networkUrl.replace(/^https?:\/\//, ''), color)}`
+      : '';
+    bodyLines.push(`${s.muted('Queue   ')} ${qParts.join(s.muted(' · '))}${netClean}`);
+  } else if (telemetry.networkUrl) {
+    bodyLines.push('');
+    bodyLines.push(`${s.muted('LAN')}  ${toneFg('cyan', telemetry.networkUrl.replace(/^https?:\/\//, ''), color)}`);
   }
 
-  const body = formatKeyValue(rows, { color });
+  const body = bodyLines.join('\n');
   return {
     headline: `Server aktif · ${s.primary(`http://localhost:${telemetry.port}`)}`,
-    noteTitle: 'Status Sistem',
+    noteTitle: toneFg('emerald', 'Live Telemetry', color, true),
     noteBody: body,
     details: [body],
   };
@@ -715,10 +795,16 @@ export async function promptLaunchChoice(opts?: {
   const initialValue: LauncherAction = serverRunning ? 'cli' : 'daemon';
 
   if (!opts?.alreadyFramed) {
+    process.stdout.write(renderGradientBanner(color, process.stdout.columns || 88));
     p.intro(formatClackIntroTitle(color));
     const summary = formatClackStatusSummary(telemetry, color);
     p.log.step(summary.headline);
-    p.note(summary.noteBody, summary.noteTitle);
+    p.box(summary.noteBody, ` ${summary.noteTitle} `, {
+      rounded: true,
+      contentPadding: 2,
+      withGuide: true,
+      formatBorder: (t) => (color ? `\x1b[38;2;45;110;96m${t}\x1b[0m` : t),
+    });
   }
 
   // Keep labels plain text so Clack's native active/dim styling renders cleanly with zero double-symbols
@@ -867,6 +953,7 @@ export async function runLaunchCommand(parsed: ParsedArgs, ctx: CommandContext):
   const interactiveBoot = Boolean(!ctx.json && ctx.io.isTty && process.stdin.isTTY && process.stdout.isTTY);
   const spin = interactiveBoot ? p.spinner() : null;
   if (interactiveBoot) {
+    process.stdout.write(renderGradientBanner(ctx.color, process.stdout.columns || 88));
     p.intro(formatClackIntroTitle(ctx.color));
     spin?.start(`Memeriksa engine di port :${port}...`);
   }
@@ -909,7 +996,12 @@ export async function runLaunchCommand(parsed: ParsedArgs, ctx: CommandContext):
     }
     const summary = formatClackStatusSummary(telemetry, ctx.color);
     spin.stop(summary.headline);
-    p.note(summary.noteBody, summary.noteTitle);
+    p.box(summary.noteBody, ` ${summary.noteTitle} `, {
+      rounded: true,
+      contentPadding: 2,
+      withGuide: true,
+      formatBorder: (t) => (ctx.color ? `\x1b[38;2;45;110;96m${t}\x1b[0m` : t),
+    });
   }
 
   const choice = await promptLaunchChoice({
