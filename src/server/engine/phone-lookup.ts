@@ -689,15 +689,15 @@ export function assessPhoneRisk(params: {
 
   if (whatsapp.checked) {
     if (whatsapp.registered === true) {
-      score += 10;
+      score += 4;
       signals.push('Nomor aktif & terdaftar di WhatsApp.');
       if (whatsapp.isBusiness) {
-        score += 10;
+        score += 12;
         const cat = whatsapp.businessProfile?.category ? ` (${whatsapp.businessProfile.category})` : '';
         signals.push(`Menggunakan akun WhatsApp Business${cat}.`);
       }
       if (whatsapp.profilePicUrl) {
-        score += 5;
+        score += 2;
         signals.push('Foto profil WhatsApp dapat dilihat publik.');
       }
     } else if (whatsapp.registered === false) {

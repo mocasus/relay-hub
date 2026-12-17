@@ -103,12 +103,24 @@ function resolveContactCachePath(dataDir: string, accountId: string): string {
 }
 
 function extractDigitsFromJid(jid: string | null | undefined): string | null {
-  if (!jid || jid.endsWith('@g.us') || jid.endsWith('@newsletter') || jid.endsWith('@broadcast')) {
+  if (
+    !jid ||
+    jid.endsWith('@g.us') ||
+    jid.endsWith('@newsletter') ||
+    jid.endsWith('@broadcast') ||
+    jid.endsWith('@lid')
+  ) {
     return null;
   }
   const left = jid.split('@')[0]?.split(':')[0] ?? '';
   const digits = left.replace(/\D/g, '');
   return digits.length >= 8 && digits.length <= 15 ? digits : null;
+}
+
+function extractLidKey(jid: string | null | undefined): string | null {
+  if (!jid || !jid.endsWith('@lid')) return null;
+  const left = jid.split('@')[0]?.split(':')[0]?.trim() ?? '';
+  return left ? `lid:${left}` : null;
 }
 
 interface CachedWaContact {
@@ -181,42 +193,68 @@ export class BaileysSessionManager {
 
   private upsertCachedContact(
     jid: string | null | undefined,
-    patch: { name?: string | null; notify?: string | null; verifiedName?: string | null }
+    patch: { name?: string | null; notify?: string | null; verifiedName?: string | null; lid?: string | null }
   ): void {
+    const keys: string[] = [];
     const digits = extractDigitsFromJid(jid);
-    if (!digits) return;
+    if (digits) keys.push(digits);
+    const lidFromId = extractLidKey(jid);
+    if (lidFromId) keys.push(lidFromId);
+    const lidFromProp = extractLidKey(patch.lid);
+    if (lidFromProp && !keys.includes(lidFromProp)) keys.push(lidFromProp);
+    if (keys.length === 0) return;
+
     const name = patch.name?.trim() || undefined;
     const notify = patch.notify?.trim() || undefined;
     const verifiedName = patch.verifiedName?.trim() || undefined;
     if (!name && !notify && !verifiedName) return;
 
-    const prev = this.contactCache.get(digits);
-    const next: CachedWaContact = {
-      name: name ?? prev?.name,
-      notify: notify ?? prev?.notify,
-      verifiedName: verifiedName ?? prev?.verifiedName,
-      updatedAt: Date.now(),
-    };
-    if (
-      prev &&
-      prev.name === next.name &&
-      prev.notify === next.notify &&
-      prev.verifiedName === next.verifiedName
-    ) {
-      return;
+    let changed = false;
+    for (const key of keys) {
+      const prev = this.contactCache.get(key);
+      const next: CachedWaContact = {
+        name: name ?? prev?.name,
+        notify: notify ?? prev?.notify,
+        verifiedName: verifiedName ?? prev?.verifiedName,
+        updatedAt: Date.now(),
+      };
+      if (
+        prev &&
+        prev.name === next.name &&
+        prev.notify === next.notify &&
+        prev.verifiedName === next.verifiedName
+      ) {
+        continue;
+      }
+      this.contactCache.set(key, next);
+      changed = true;
     }
-    this.contactCache.set(digits, next);
-    this.scheduleSaveContactCache();
+    if (changed) {
+      this.scheduleSaveContactCache();
+    }
   }
 
   getCachedContactCount(dataDir?: string): number {
     if (dataDir) this.loadContactCache(dataDir);
-    return this.contactCache.size;
+    let count = 0;
+    for (const k of this.contactCache.keys()) {
+      if (!k.startsWith('lid:')) count += 1;
+    }
+    return count;
   }
 
-  getCachedContact(digits: string, dataDir?: string): CachedWaContact | undefined {
+  getCachedContact(digitsOrJid: string, dataDir?: string, lid?: string | null): CachedWaContact | undefined {
     if (dataDir) this.loadContactCache(dataDir);
-    return this.contactCache.get(digits.replace(/\D/g, ''));
+    const digits = digitsOrJid.includes('@') ? extractDigitsFromJid(digitsOrJid) : digitsOrJid.replace(/\D/g, '');
+    if (digits) {
+      const byPhone = this.contactCache.get(digits);
+      if (byPhone) return byPhone;
+    }
+    const lidKey = extractLidKey(lid) ?? extractLidKey(digitsOrJid);
+    if (lidKey) {
+      return this.contactCache.get(lidKey);
+    }
+    return undefined;
   }
 
   private async syncGroupContacts(): Promise<void> {
@@ -232,13 +270,23 @@ export class BaileysSessionManager {
         const subject = meta?.subject?.trim();
         const participants = Array.isArray(meta?.participants) ? meta.participants : [];
         for (const pt of participants) {
-          const jid = pt?.id;
-          if (!jid) continue;
-          const digits = extractDigitsFromJid(jid);
-          if (!digits) continue;
-          const existing = this.contactCache.get(digits);
-          if (!existing && subject) {
-            this.upsertCachedContact(jid, { notify: `Anggota grup: ${subject.slice(0, 40)}` });
+          const phoneJid = pt?.jid || (pt?.id && !pt.id.endsWith('@lid') ? pt.id : undefined);
+          const lidJid = pt?.lid || (pt?.id?.endsWith('@lid') ? pt.id : undefined);
+          const targetKey = phoneJid ? extractDigitsFromJid(phoneJid) : extractLidKey(lidJid);
+          if (!targetKey) continue;
+          const existing = this.contactCache.get(targetKey);
+          if (pt?.name || pt?.notify || pt?.verifiedName) {
+            this.upsertCachedContact(phoneJid ?? lidJid, {
+              lid: lidJid,
+              name: pt.name,
+              notify: pt.notify,
+              verifiedName: pt.verifiedName,
+            });
+          } else if (!existing && subject) {
+            this.upsertCachedContact(phoneJid ?? lidJid, {
+              lid: lidJid,
+              notify: `Anggota grup: ${subject.slice(0, 40)}`,
+            });
           }
         }
       }
@@ -327,7 +375,8 @@ export class BaileysSessionManager {
       sock.ev.on('messaging-history.set', ({ contacts }) => {
         if (!Array.isArray(contacts)) return;
         for (const c of contacts) {
-          this.upsertCachedContact(c.id, {
+          this.upsertCachedContact(c.jid ?? c.id, {
+            lid: c.lid ?? (c.id?.endsWith('@lid') ? c.id : undefined),
             name: c.name,
             notify: c.notify,
             verifiedName: c.verifiedName,
@@ -338,7 +387,8 @@ export class BaileysSessionManager {
       sock.ev.on('contacts.upsert', (contacts) => {
         if (!Array.isArray(contacts)) return;
         for (const c of contacts) {
-          this.upsertCachedContact(c.id, {
+          this.upsertCachedContact(c.jid ?? c.id, {
+            lid: c.lid ?? (c.id?.endsWith('@lid') ? c.id : undefined),
             name: c.name,
             notify: c.notify,
             verifiedName: c.verifiedName,
@@ -349,7 +399,8 @@ export class BaileysSessionManager {
       sock.ev.on('contacts.update', (updates) => {
         if (!Array.isArray(updates)) return;
         for (const c of updates) {
-          this.upsertCachedContact(c.id, {
+          this.upsertCachedContact(c.jid ?? c.id, {
+            lid: c.lid ?? (c.id?.endsWith('@lid') ? c.id : undefined),
             name: c.name,
             notify: c.notify,
             verifiedName: c.verifiedName,
@@ -714,8 +765,9 @@ export class BaileysSessionManager {
       }
 
       const jid = hit.jid;
+      const hitLid = typeof (hit as { lid?: unknown }).lid === 'string' ? (hit as { lid?: string }).lid : null;
       const sock = this.sock;
-      const hitCached = this.getCachedContact(jid, dataDir) ?? cached;
+      const hitCached = this.getCachedContact(jid, dataDir, hitLid) ?? cached;
 
       const [picRes, statusRes, bizRes] = await Promise.allSettled([
         withTimeout(
