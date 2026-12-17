@@ -181,6 +181,29 @@ describe('Phone Lookup Engine (GetContact-style)', () => {
     const osint = buildOsintLinks(normalizePhoneInput('0812-3456-7890'));
     expect(osint.length).toBeGreaterThanOrEqual(4);
     expect(osint.some((l) => l.url.includes('wa.me/6281234567890'))).toBe(true);
+
+    // Built-in Indonesian official directory + short hotlines + WA bio extraction
+    const haloBcaHotline = normalizePhoneInput('1500888');
+    expect(haloBcaHotline.valid).toBe(true);
+    expect(haloBcaHotline.normalizedPhone).toBe('621500888');
+    const dirTags = buildAutoTags({
+      normalizedPhone: '628111500998',
+      whatsapp: {
+        checked: true,
+        available: true,
+        accountId: 'primary',
+        registered: true,
+        jid: '628111500998@s.whatsapp.net',
+        profilePicUrl: null,
+        about: 'Follow @mybrand_id https://shop.example.co.id',
+        aboutSetAt: null,
+        isBusiness: true,
+        businessProfile: null,
+      },
+    });
+    expect(dirTags.some((t) => t.label.includes('Halo BCA'))).toBe(true);
+    expect(dirTags.some((t) => t.label === '@mybrand_id')).toBe(true);
+    expect(dirTags.some((t) => t.label === 'shop.example.co.id')).toBe(true);
   });
 });
 

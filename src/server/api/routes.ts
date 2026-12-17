@@ -3221,10 +3221,11 @@ export function createApiRouter(deps: {
 
       const tags = repo.listPhoneTags(norm.normalizedPhone, workspaceId);
       const tagSummary = summarizePhoneTags(tags);
-      const autoTags = buildAutoTags({ whatsapp, external });
-      const displayName = resolveDisplayName({ whatsapp, external, tags });
+      const autoTags = buildAutoTags({ normalizedPhone: norm.normalizedPhone, whatsapp, external });
+      const displayName = resolveDisplayName({ normalizedPhone: norm.normalizedPhone, whatsapp, external, tags });
       const osintLinks = buildOsintLinks(norm);
       const risk = assessPhoneRisk({
+        normalizedPhone: norm.normalizedPhone,
         whatsapp,
         tags,
         carrier: effectiveCarrier,

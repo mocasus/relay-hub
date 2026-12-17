@@ -770,7 +770,7 @@ export interface WhatsAppNumberLookup {
 export interface PhoneAutoTag {
   label: string;
   category: PhoneTagCategory;
-  source: 'whatsapp_contact' | 'wa_business' | 'external_api';
+  source: 'whatsapp_contact' | 'wa_business' | 'external_api' | 'public_directory' | 'wa_bio';
   sourceLabel: string;
 }
 

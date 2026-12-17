@@ -110,6 +110,54 @@ const ID_AREA_CODES: Record<string, string> = {
   '0778': 'Batam',
 };
 
+const ID_KNOWN_PUBLIC_NUMBERS: Record<
+  string,
+  { name: string; category: PhoneTagCategory; orgType: string }
+> = {
+  // Perbankan Indonesia (WA Official & Call Center)
+  '628111500998': { name: 'Halo BCA Official (Bank BCA)', category: 'business', orgType: 'Perbankan Resmi' },
+  '621500888': { name: 'Halo BCA Call Center', category: 'business', orgType: 'Perbankan Resmi' },
+  '628121214017': { name: 'Sabrina BRI Official (Bank BRI)', category: 'business', orgType: 'Perbankan Resmi' },
+  '621500017': { name: 'Contact BRI Call Center', category: 'business', orgType: 'Perbankan Resmi' },
+  '628118414000': { name: 'MITA Bank Mandiri Official', category: 'business', orgType: 'Perbankan Resmi' },
+  '6214000': { name: 'Mandiri Call 14000', category: 'business', orgType: 'Perbankan Resmi' },
+  '628118611946': { name: 'BNI Call Official (Bank BNI)', category: 'business', orgType: 'Perbankan Resmi' },
+  '621500046': { name: 'BNI Call 1500046', category: 'business', orgType: 'Perbankan Resmi' },
+  '6281584114040': { name: 'BSI Official (Bank Syariah Indonesia)', category: 'business', orgType: 'Perbankan Resmi' },
+  '6214040': { name: 'BSI Call 14040', category: 'business', orgType: 'Perbankan Resmi' },
+  '6214041': { name: 'CIMB Niaga 14041', category: 'business', orgType: 'Perbankan Resmi' },
+  '621500365': { name: 'Jenius Help 1500365', category: 'business', orgType: 'Perbankan Resmi' },
+  '621500746': { name: 'Tanya Jago 1500746', category: 'business', orgType: 'Perbankan Resmi' },
+  '621500130': { name: 'SeaBank Indonesia CS', category: 'business', orgType: 'Perbankan Resmi' },
+  // Layanan Publik & BUMN
+  '628122123123': { name: 'PLN 123 Official', category: 'business', orgType: 'Layanan Publik' },
+  '628118165165': { name: 'CHIKA / PANDAWA BPJS Kesehatan', category: 'business', orgType: 'Layanan Publik' },
+  '6281112111121': { name: 'KAI 121 Official (Kereta Api Indonesia)', category: 'business', orgType: 'Transportasi Resmi' },
+  '628111111111': { name: 'Veronika Telkomsel Official', category: 'business', orgType: 'Operator Telekomunikasi' },
+  '628551000185': { name: 'Indosat Ooredoo IM3 Official', category: 'business', orgType: 'Operator Telekomunikasi' },
+  '628170000817': { name: 'Maya XL Axiata Official', category: 'business', orgType: 'Operator Telekomunikasi' },
+  '628881212888': { name: 'Smartfren Care Official', category: 'business', orgType: 'Operator Telekomunikasi' },
+  '628999800123': { name: 'Triva Tri (3 Indonesia) Official', category: 'business', orgType: 'Operator Telekomunikasi' },
+  // Kurir & Logistik
+  '622129278888': { name: 'JNE Express Customer Care', category: 'courier', orgType: 'Logistik / Kurir' },
+  '622180661888': { name: 'J&T Express Customer Care', category: 'courier', orgType: 'Logistik / Kurir' },
+  '622150200050': { name: 'SiCepat Ekspres CS', category: 'courier', orgType: 'Logistik / Kurir' },
+  '628118950050': { name: 'SiCepat Ekspres Official WA', category: 'courier', orgType: 'Logistik / Kurir' },
+  '622150663333': { name: 'AnterAja Customer Service', category: 'courier', orgType: 'Logistik / Kurir' },
+  '621500161': { name: 'Halo Pos Indonesia 1500161', category: 'courier', orgType: 'Logistik / Kurir' },
+  // E-Commerce & Digital
+  '621500702': { name: 'Shopee Indonesia CS', category: 'business', orgType: 'E-Commerce' },
+  '622150849000': { name: 'Gojek Indonesia Support', category: 'business', orgType: 'Layanan Digital' },
+  '622180648777': { name: 'Grab Indonesia Support', category: 'business', orgType: 'Layanan Digital' },
+  '628041500308': { name: 'Traveloka Customer Service', category: 'business', orgType: 'Travel & Tiket' },
+};
+
+export function lookupBuiltInDirectory(
+  normalizedPhone: string
+): { name: string; category: PhoneTagCategory; orgType: string } | null {
+  return ID_KNOWN_PUBLIC_NUMBERS[normalizedPhone] ?? null;
+}
+
 export interface NormalizedPhoneInfo {
   valid: boolean;
   normalizedPhone: string;
@@ -137,7 +185,11 @@ export function normalizePhoneInput(rawInput: string): NormalizedPhoneInfo {
   const digitsOnly = trimmed.replace(/\D/g, '');
 
   let normalized = digitsOnly;
-  if (!hasPlus && digitsOnly.startsWith('00') && digitsOnly.length > 8) {
+  const isShortIdHotline =
+    !hasPlus && /^(140\d{2}|1500\d{3}|150\d{3})$/.test(digitsOnly);
+  if (isShortIdHotline) {
+    normalized = `62${digitsOnly}`;
+  } else if (!hasPlus && digitsOnly.startsWith('00') && digitsOnly.length > 8) {
     normalized = digitsOnly.slice(2);
   } else if (!hasPlus && digitsOnly.startsWith('0')) {
     normalized = `62${digitsOnly.slice(1)}`;
@@ -145,7 +197,7 @@ export function normalizePhoneInput(rawInput: string): NormalizedPhoneInfo {
     normalized = `62${digitsOnly}`;
   }
 
-  const valid = normalized.length >= 8 && normalized.length <= 15;
+  const valid = isShortIdHotline || (normalized.length >= 8 && normalized.length <= 15);
 
   let country: CountryMeta = {
     code: 'INTL',
@@ -173,12 +225,19 @@ export function normalizePhoneInput(rawInput: string): NormalizedPhoneInfo {
   };
 
   if (country.code === 'ID') {
-    if (nationalNumber.startsWith('0800') || subscriber.startsWith('1500')) {
+    if (
+      nationalNumber.startsWith('0800') ||
+      nationalNumber.startsWith('0804') ||
+      subscriber.startsWith('1500') ||
+      subscriber.startsWith('140')
+    ) {
       carrier = {
-        brand: 'Layanan Bebas Pulsa / Call Center',
-        name: 'Toll-Free / Call Center Indonesia',
+        brand: 'Call Center / Hotline',
+        name: 'Call Center / Layanan Resmi Indonesia',
         lineType: 'toll_free',
-        prefix: nationalNumber.slice(0, 4),
+        prefix: subscriber.startsWith('1500') || subscriber.startsWith('140')
+          ? subscriber.slice(0, 4)
+          : nationalNumber.slice(0, 4),
       };
     } else if (nationalNumber.startsWith('08')) {
       const p4 = nationalNumber.slice(0, 4);
@@ -371,14 +430,35 @@ export async function fetchExternalLookupIntel(
   }
 
   await Promise.allSettled(jobs);
+
+  // Zero-config free public instant-answer check (DuckDuckGo official JSON API, no key/CAPTCHA)
+  if (!intel.ownerName) {
+    try {
+      const ddgRes = await fetch(
+        `https://api.duckduckgo.com/?q=${encodeURIComponent(e164)}&format=json&no_html=1&skip_disambig=1`,
+        { signal: AbortSignal.timeout(3_000) }
+      );
+      if (ddgRes.ok) {
+        const ddg = (await ddgRes.json()) as { Heading?: string; AbstractText?: string };
+        if (ddg.Heading && ddg.Heading.trim().length >= 2) {
+          intel.providersUsed.push('Public Web');
+          intel.ownerName = ddg.Heading.trim();
+        }
+      }
+    } catch {
+      // ignore network timeout
+    }
+  }
+
   return intel.providersUsed.length > 0 ? intel : null;
 }
 
 export function buildAutoTags(params: {
+  normalizedPhone?: string;
   whatsapp: WhatsAppNumberLookup;
   external?: ExternalLookupIntel | null;
 }): PhoneAutoTag[] {
-  const { whatsapp, external } = params;
+  const { normalizedPhone, whatsapp, external } = params;
   const out: PhoneAutoTag[] = [];
   const seen = new Set<string>();
   const pushUnique = (tag: PhoneAutoTag) => {
@@ -390,6 +470,20 @@ export function buildAutoTags(params: {
     out.push({ ...tag, label: clean });
   };
 
+  // 1. Built-in verified Indonesian public/official directory (zero config, instant)
+  if (normalizedPhone) {
+    const dirHit = lookupBuiltInDirectory(normalizedPhone);
+    if (dirHit) {
+      pushUnique({
+        label: dirHit.name,
+        category: dirHit.category,
+        source: 'public_directory',
+        sourceLabel: dirHit.orgType,
+      });
+    }
+  }
+
+  // 2. WhatsApp Contact / Business / PushName
   if (whatsapp.contactName) {
     pushUnique({
       label: whatsapp.contactName,
@@ -421,6 +515,38 @@ export function buildAutoTags(params: {
       source: 'wa_business',
       sourceLabel: 'Kategori WA Biz',
     });
+  }
+
+  // 3. Auto-extract handles & domains from WA Bio & Business description
+  const textPool = [
+    whatsapp.about ?? '',
+    whatsapp.businessProfile?.description ?? '',
+    ...(whatsapp.businessProfile?.website ?? []),
+  ].join(' ');
+  const handleMatches = textPool.match(/@[A-Za-z0-9_.]{3,28}/g) ?? [];
+  for (const handle of handleMatches.slice(0, 3)) {
+    pushUnique({
+      label: handle,
+      category: 'business',
+      source: 'wa_bio',
+      sourceLabel: 'Bio WA',
+    });
+  }
+  const urlMatches = textPool.match(/https?:\/\/([a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/g) ?? [];
+  for (const rawUrl of urlMatches.slice(0, 2)) {
+    try {
+      const host = new URL(rawUrl).hostname.replace(/^www\./, '');
+      if (host && !/wa\.me|whatsapp\.com/i.test(host)) {
+        pushUnique({
+          label: host,
+          category: 'business',
+          source: 'wa_bio',
+          sourceLabel: 'Website WA',
+        });
+      }
+    } catch {
+      // ignore
+    }
   }
   if (external?.ownerName) {
     pushUnique({
@@ -465,11 +591,14 @@ export function buildAutoTags(params: {
 }
 
 export function resolveDisplayName(params: {
+  normalizedPhone?: string;
   whatsapp: WhatsAppNumberLookup;
   external?: ExternalLookupIntel | null;
   tags: PhoneTagRecord[];
 }): string | null {
+  const dirHit = params.normalizedPhone ? lookupBuiltInDirectory(params.normalizedPhone) : null;
   return (
+    dirHit?.name ||
     params.whatsapp.contactName ||
     params.whatsapp.verifiedName ||
     params.whatsapp.pushName ||
@@ -517,14 +646,21 @@ export function buildOsintLinks(norm: NormalizedPhoneInfo): PhoneOsintLink[] {
 }
 
 export function assessPhoneRisk(params: {
+  normalizedPhone?: string;
   whatsapp: WhatsAppNumberLookup;
   tags: PhoneTagRecord[];
   carrier: PhoneLookupResult['carrier'];
   external?: ExternalLookupIntel | null;
 }): PhoneRiskAssessment {
-  const { whatsapp, tags, carrier, external } = params;
+  const { normalizedPhone, whatsapp, tags, carrier, external } = params;
   let score = 60;
   const signals: string[] = [];
+
+  const dirHit = normalizedPhone ? lookupBuiltInDirectory(normalizedPhone) : null;
+  if (dirHit) {
+    score += 30;
+    signals.push(`Nomor resmi terverifikasi di direktori Indonesia: ${dirHit.name} (${dirHit.orgType}).`);
+  }
 
   const scamCount = tags.filter((t) => t.category === 'scam').length;
   const spamCount = tags.filter((t) => t.category === 'spam').length;

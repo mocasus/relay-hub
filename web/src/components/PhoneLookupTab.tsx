@@ -335,7 +335,7 @@ export function PhoneLookupTab({ waAccounts, onNotify }: PhoneLookupTabProps) {
               }`}
             >
               <SlidersHorizontal className="h-3.5 w-3.5" />
-              API Provider{activeProviderCount > 0 ? ` (${activeProviderCount})` : ''}
+              API Opsional{activeProviderCount > 0 ? ` (${activeProviderCount})` : ''}
             </button>
             {waAccounts.length > 0 && (
               <select
@@ -531,8 +531,25 @@ export function PhoneLookupTab({ waAccounts, onNotify }: PhoneLookupTabProps) {
                 Siap Memeriksa Nomor Telepon
               </h2>
               <p className="mt-1 max-w-md text-xs leading-relaxed text-[var(--fg-secondary)]">
-                Ketik nomor lokal (08xx) atau internasional (+62 / +65 / +1) untuk menarik identitas WhatsApp (Nama Kontak/PushName, PP, Bio &amp; Business), operator, intel API eksternal, dan link OSINT publik.
+                Langsung jalan tanpa setting API key: otomatis cek WhatsApp (Kontak/PushName, PP, Bio &amp; Business), direktori resmi Indonesia, operator, dan link OSINT publik.
               </p>
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                {[
+                  { label: 'Halo BCA WA', num: '08111500998' },
+                  { label: 'PLN 123 WA', num: '08122123123' },
+                  { label: 'BPJS WA', num: '08118165165' },
+                  { label: 'Telkomsel WA', num: '08111111111' },
+                ].map((sample) => (
+                  <button
+                    key={sample.num}
+                    type="button"
+                    onClick={() => void runLookup(sample.num)}
+                    className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 text-[11px] text-[var(--fg-secondary)] transition-colors hover:border-[var(--signal-live)]/50 hover:text-[var(--fg-primary)]"
+                  >
+                    Coba: {sample.label}
+                  </button>
+                ))}
+              </div>
             </div>
           ) : (
             <>

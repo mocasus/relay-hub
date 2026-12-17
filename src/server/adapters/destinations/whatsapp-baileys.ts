@@ -219,6 +219,34 @@ export class BaileysSessionManager {
     return this.contactCache.get(digits.replace(/\D/g, ''));
   }
 
+  private async syncGroupContacts(): Promise<void> {
+    if (!this.sock || this.status !== 'CONNECTED') return;
+    try {
+      const groups = await withTimeout(
+        this.sock.groupFetchAllParticipating(),
+        12_000,
+        'Group contact sync timeout'
+      );
+      if (!groups || typeof groups !== 'object') return;
+      for (const meta of Object.values(groups)) {
+        const subject = meta?.subject?.trim();
+        const participants = Array.isArray(meta?.participants) ? meta.participants : [];
+        for (const pt of participants) {
+          const jid = pt?.id;
+          if (!jid) continue;
+          const digits = extractDigitsFromJid(jid);
+          if (!digits) continue;
+          const existing = this.contactCache.get(digits);
+          if (!existing && subject) {
+            this.upsertCachedContact(jid, { notify: `Anggota grup: ${subject.slice(0, 40)}` });
+          }
+        }
+      }
+    } catch {
+      // non-critical background warm-up
+    }
+  }
+
   hasSavedAuth(dataDir: string): boolean {
     return fs.existsSync(path.join(resolveAuthDir(dataDir, this.accountId), 'creds.json'));
   }
@@ -366,6 +394,10 @@ export class BaileysSessionManager {
             status: 'CONNECTED',
             phone: this.phone,
           });
+          // Quietly warm up group participant contacts in background for Phone Lookup
+          setTimeout(() => {
+            void this.syncGroupContacts();
+          }, 3_000).unref?.();
         }
 
         if (connection === 'close') {
