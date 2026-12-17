@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type { AddressInfo } from 'node:net';
+import { SelectPrompt } from '@clack/core';
 import * as p from '@clack/prompts';
 import type { RelayMode } from '../shared/types.js';
 import { envConfig } from '../server/config.js';
@@ -627,28 +628,56 @@ function lerpRgb(
   ];
 }
 
-function renderGradientText(text: string, color: boolean): string {
+const ANSI_SHADOW_LOGO = [
+  '██████╗ ███████╗██╗      █████╗ ██╗   ██╗  ██╗  ██╗██╗   ██╗██████╗ ',
+  '██╔══██╗██╔════╝██║     ██╔══██╗╚██╗ ██╔╝  ██║  ██║██║   ██║██╔══██╗',
+  '██████╔╝█████╗  ██║     ███████║ ╚████╔╝   ███████║██║   ██║██████╔╝',
+  '██╔══██╗██╔══╝  ██║     ██╔══██║  ╚██╔╝    ██╔══██║██║   ██║██╔══██╗',
+  '██║  ██║███████╗███████╗██║  ██║   ██║     ██║  ██║╚██████╔╝██████╔╝',
+  '╚═╝  ╚═╝╚══════╝╚══════╝╚═╝  ╚═╝   ╚═╝     ╚═╝  ╚═╝ ╚═════╝ ╚═════╝ ',
+];
+
+const COMPACT_LOGO = [
+  '█▀▀▄ █▀▀▀ █    ▄▀▀▄ █   █   █  █ █  █ █▀▀▄',
+  '█▀▄  █▀▀  █    █▄▄█  ▀▄▀    █▀▀█ █  █ █▀▀▄',
+  '▀  ▀ ▀▀▀▀ ▀▀▀▀ ▀  ▀   ▀     ▀  ▀ ▀▀▀▀ ▀▀▀ ',
+];
+
+function renderShadedGradientLine(text: string, color: boolean): string {
   if (!color) return text;
   const stops: Array<[number, number, number]> = [
     [52, 211, 153], // emerald #34D399
     [56, 189, 248], // sky cyan #38BDF8
-    [167, 139, 250], // violet #A78BFA
+    [129, 140, 248], // indigo #818CF8
+    [192, 132, 252], // purple #C084FC
   ];
   const chars = Array.from(text);
   const len = Math.max(1, chars.length - 1);
+  const shadowChars = new Set(['╔', '╗', '║', '╚', '╝', '═']);
+
   return (
     chars
       .map((ch, idx) => {
         if (ch === ' ') return ' ';
-        const pos = idx / len;
-        const [r, g, b] =
-          pos < 0.5
-            ? lerpRgb(stops[0], stops[1], pos * 2)
-            : lerpRgb(stops[1], stops[2], (pos - 0.5) * 2);
+        const pos = (idx / len) * (stops.length - 1);
+        const seg = Math.min(stops.length - 2, Math.floor(pos));
+        const localT = pos - seg;
+        const [r, g, b] = lerpRgb(stops[seg], stops[seg + 1], localT);
+        if (shadowChars.has(ch)) {
+          // Subtle deeper shade for 3D shadow edges
+          const sr = Math.round(r * 0.44);
+          const sg = Math.round(g * 0.44);
+          const sb = Math.round(b * 0.48);
+          return `\x1b[38;2;${sr};${sg};${sb}m${ch}`;
+        }
         return `\x1b[1;38;2;${r};${g};${b}m${ch}`;
       })
       .join('') + '\x1b[0m'
   );
+}
+
+function renderGradientText(text: string, color: boolean): string {
+  return renderShadedGradientLine(text, color);
 }
 
 function chipPill(text: string, tone: AccentTone, color: boolean): string {
@@ -660,20 +689,32 @@ function chipPill(text: string, tone: AccentTone, color: boolean): string {
 export function renderGradientBanner(color: boolean, width?: number): string {
   const cols = Math.max(52, width ?? (process.stdout.columns || 88));
   const s = ansi(color);
-  if (cols < 64) {
-    return `\n  ${renderGradientText('◆ RELAYHUB', color)} ${s.muted('v2.3.0 · Auto-Post Hub')}\n\n`;
-  }
-  const line1 = renderGradientText('█▀▀█ █▀▀ █   ▄▀█ █ █   █ █ █ █ █▄▄', color);
-  const line2 = renderGradientText('█▀▄  █▀▀ █▄▄ █▀█  █    █▀█ █▄█ █▄█', color);
   const verPill = chipPill('v2.3.0', 'emerald', color);
   const tagline = s.secondary('Dual-Interface Auto-Post Hub');
-  return [
-    '',
-    `  ${line1}   ${verPill}`,
-    `  ${line2}   ${tagline}`,
-    '',
-    '',
-  ].join('\n');
+  const subRule = renderShadedGradientLine('━'.repeat(Math.min(68, Math.max(36, cols - 6))), color);
+
+  if (cols >= 74) {
+    return [
+      '',
+      ...ANSI_SHADOW_LOGO.map((ln) => `  ${renderShadedGradientLine(ln, color)}`),
+      `  ${verPill}  ${tagline}  ${s.muted('·')}  ${toneFg('cyan', 'CLI / TUI + Web GUI', color)}`,
+      `  ${subRule}`,
+      '',
+      '',
+    ].join('\n');
+  }
+
+  if (cols >= 52) {
+    return [
+      '',
+      ...COMPACT_LOGO.map((ln) => `  ${renderShadedGradientLine(ln, color)}`),
+      `  ${verPill}  ${tagline}`,
+      '',
+      '',
+    ].join('\n');
+  }
+
+  return `\n  ${renderGradientText('◆ RELAYHUB', color)} ${s.muted('v2.3.0 · Auto-Post Hub')}\n\n`;
 }
 
 export function formatClackStatusSummary(
@@ -776,6 +817,89 @@ export function formatClackStatusSummary(
   };
 }
 
+export function renderClackSelectRail(opts: {
+  items: ClackLauncherItem[];
+  selectedIndex: number;
+  state: 'initial' | 'active' | 'submit' | 'cancel' | 'error' | 'validating';
+  color: boolean;
+  width?: number;
+}): string {
+  const { items, selectedIndex, state, color } = opts;
+  const cols = Math.max(52, opts.width ?? (process.stdout.columns || 88));
+  const rowW = Math.min(72, Math.max(46, cols - 6));
+  const s = ansi(color);
+  const chosen = items[Math.max(0, Math.min(selectedIndex, items.length - 1))];
+
+  const grayBar = color ? '\x1b[38;2;82;82;91m│\x1b[0m' : '│';
+  const cyanBar = color ? '\x1b[38;2;56;189;248m│\x1b[0m' : '│';
+  const cyanEnd = color ? '\x1b[38;2;56;189;248m└\x1b[0m' : '└';
+
+  if (state === 'submit') {
+    return [
+      grayBar,
+      `${s.live('◇')}  ${s.bold(s.primary('Mode dipilih'))}`,
+      `${grayBar}  ${toneFg(chosen.accent, chosen.label, color, true)}  ${s.muted(`· ${chosen.tag}`)}`,
+      grayBar,
+    ].join('\n');
+  }
+
+  if (state === 'cancel') {
+    return [
+      grayBar,
+      `${s.err('■')}  ${s.secondary('Mau jalankan apa?')}`,
+      `${color ? '\x1b[38;2;82;82;91m└\x1b[0m' : '└'}  ${s.muted('Dibatalkan.')}`,
+    ].join('\n');
+  }
+
+  const lines: string[] = [
+    grayBar,
+    `${toneFg('cyan', '◆', color, true)}  ${s.bold(s.primary('Mau jalankan apa?'))}`,
+  ];
+
+  items.forEach((item, idx) => {
+    const active = idx === selectedIndex;
+    const rgb = ACCENT_RGB[item.accent];
+    const tagPlain = item.tag;
+    const labelMax = Math.max(16, rowW - 10 - tagPlain.length);
+    const labelFit = fitPlain(item.label, labelMax);
+
+    if (active) {
+      const bg = color ? `\x1b[48;2;${rgb.softBg}m` : '';
+      const rst = color ? '\x1b[0m' : '';
+      const dot = color ? `\x1b[1;38;2;${rgb.fg};48;2;${rgb.softBg}m●\x1b[0m${bg}` : '●';
+      const key = color ? `\x1b[1;38;2;${rgb.fg};48;2;${rgb.softBg}m${item.key}\x1b[0m${bg}` : item.key;
+      const lbl = color ? `\x1b[1;38;2;250;250;250;48;2;${rgb.softBg}m${labelFit}\x1b[0m${bg}` : labelFit;
+      const tag = color ? `\x1b[1;38;2;${rgb.fg};48;2;${rgb.softBg}m${tagPlain}\x1b[0m${bg}` : tagPlain;
+      const left1 = ` ${dot} ${key}  ${lbl}`;
+      const right1 = `${tag} `;
+      const gap1 = Math.max(1, rowW - stringDisplayWidth(stripAnsi(left1)) - stringDisplayWidth(stripAnsi(right1)));
+      lines.push(`${cyanBar}  ${bg}${left1}${' '.repeat(gap1)}${right1}${rst}`);
+
+      const descFit = fitPlain(item.desc, Math.max(14, rowW - 8));
+      const descStyled = color
+        ? `\x1b[38;2;186;196;204;48;2;${rgb.softBg}m${descFit}\x1b[0m${bg}`
+        : descFit;
+      const left2 = `      ${descStyled}`;
+      const gap2 = Math.max(0, rowW - stringDisplayWidth(stripAnsi(left2)));
+      lines.push(`${cyanBar}  ${bg}${left2}${' '.repeat(gap2)}${rst}`);
+    } else {
+      const dot = color ? '\x1b[38;2;82;82;91m○\x1b[0m' : '○';
+      const key = s.muted(item.key);
+      const lbl = color ? `\x1b[38;2;161;161;170m${labelFit}\x1b[0m` : labelFit;
+      const tag = color ? `\x1b[38;2;82;82;91m${tagPlain}\x1b[0m` : tagPlain;
+      const left = ` ${dot} ${key}  ${lbl}`;
+      const right = `${tag} `;
+      const gap = Math.max(1, rowW - stringDisplayWidth(stripAnsi(left)) - stringDisplayWidth(stripAnsi(right)));
+      lines.push(`${cyanBar}  ${left}${' '.repeat(gap)}${right}`);
+    }
+  });
+
+  const footer = fitPlain('↑/↓ navigasi · 1-5 pilih cepat · Enter jalankan · q batal', rowW);
+  lines.push(`${cyanEnd}  ${s.muted(footer)}`);
+
+  return lines.join('\n');
+}
+
 export async function promptLaunchChoice(opts?: {
   color?: boolean;
   port?: number;
@@ -807,19 +931,36 @@ export async function promptLaunchChoice(opts?: {
     });
   }
 
-  // Keep labels plain text so Clack's native active/dim styling renders cleanly with zero double-symbols
-  const selected = await p.select<LauncherAction>({
-    message: 'Mau jalankan apa?',
+  const prompt = new SelectPrompt<ClackLauncherItem>({
+    options: items,
     initialValue,
-    options: items.map((item) => ({
-      value: item.value,
-      label: item.label,
-      hint: item.desc,
-    })),
+    render() {
+      return renderClackSelectRail({
+        items,
+        selectedIndex: this.cursor,
+        state: this.state,
+        color,
+        width: process.stdout.columns || 88,
+      });
+    },
   });
 
-  if (p.isCancel(selected)) {
-    p.cancel('Dibatalkan.');
+  prompt.on('key', (char) => {
+    if (!char) return;
+    if (char === 'q' || char === 'Q') {
+      prompt.state = 'cancel';
+      return;
+    }
+    const quickIdx = items.findIndex((item) => item.key === char);
+    if (quickIdx >= 0) {
+      prompt.cursor = quickIdx;
+      prompt.value = items[quickIdx].value;
+      prompt.state = 'submit';
+    }
+  });
+
+  const selected = await prompt.prompt();
+  if (p.isCancel(selected) || !selected) {
     return null;
   }
 

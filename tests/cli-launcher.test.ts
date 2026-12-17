@@ -4,6 +4,8 @@ import {
   LAUNCH_OPTIONS,
   renderClackLauncherFrame,
   renderClackLauncherHeader,
+  renderClackSelectRail,
+  renderGradientBanner,
   renderLauncherMenu,
 } from '../src/cli/launcher.js';
 import { parseEditorCommandLine } from '../src/cli/tui/core/editor.js';
@@ -202,5 +204,31 @@ describe('Interactive RelayHub Launcher & Polish', () => {
 
     const standbySummary = formatClackStatusSummary({ port: 3001, serverRunning: false }, false);
     expect(standbySummary.headline).toContain('standby');
+
+    // ANSI Shadow banner & compact banner stay clean with zero emojis
+    const wideBanner = renderGradientBanner(false, 96);
+    expect(wideBanner).toContain('██████╗');
+    expect(wideBanner).toContain('v2.3.0');
+    expect(/\p{Extended_Pictographic}/u.test(wideBanner)).toBe(false);
+
+    const compactBanner = renderGradientBanner(false, 60);
+    expect(compactBanner).toContain('█▀▀▄');
+    expect(/\p{Extended_Pictographic}/u.test(compactBanner)).toBe(false);
+
+    // Clack select rail maintains constant height across all 5 cursor indices with zero emojis
+    const mockItems = [
+      { key: '1', value: 'daemon' as const, glyph: '◈', accent: 'emerald' as const, label: 'Web Dashboard', desc: 'Online', detailLine1: '', detailLine2: '', tag: 'ONLINE', cmdHint: '' },
+      { key: '2', value: 'cli' as const, glyph: '▣', accent: 'cyan' as const, label: 'Terminal Ops Console', desc: 'TUI', detailLine1: '', detailLine2: '', tag: 'ATTACH', cmdHint: '' },
+      { key: '3', value: 'setup' as const, glyph: '✦', accent: 'amber' as const, label: 'Setup & Quick Ops', desc: 'Wizard', detailLine1: '', detailLine2: '', tag: 'WIZARD', cmdHint: '' },
+      { key: '4', value: 'lookup' as const, glyph: '◎', accent: 'violet' as const, label: 'Cek Nomor', desc: 'Lookup', detailLine1: '', detailLine2: '', tag: 'GETCONTACT', cmdHint: '' },
+      { key: '5', value: 'advanced' as const, glyph: '❖', accent: 'rose' as const, label: 'Mode Server Lanjutan', desc: 'Server', detailLine1: '', detailLine2: '', tag: 'SERVER', cmdHint: '' },
+    ];
+    const railHeights = new Set<number>();
+    for (let i = 0; i < mockItems.length; i++) {
+      const out = renderClackSelectRail({ items: mockItems, selectedIndex: i, state: 'active', color: false, width: 92 });
+      expect(/\p{Extended_Pictographic}/u.test(out)).toBe(false);
+      railHeights.add(out.split('\n').length);
+    }
+    expect(railHeights.size).toBe(1);
   });
 });
