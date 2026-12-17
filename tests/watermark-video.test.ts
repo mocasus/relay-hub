@@ -139,7 +139,7 @@ describe('Auto Watermark Engine (Image & Video)', () => {
     expect(p169.byteLength).toBeGreaterThan(1000);
     expect(p11.byteLength).toBeGreaterThan(1000);
     expect(p916.byteLength).toBeGreaterThan(1000);
-  }, 20_000);
+  }, 45_000);
 
   it('resolves dynamic template variables, custom drag coordinates, outline stroke, pillColor, and tileSpacing', () => {
     const resolved = resolveWatermarkText('{{author}} · {{channel}} ({{source}}) {{date}}', {

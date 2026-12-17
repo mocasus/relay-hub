@@ -61,6 +61,9 @@ function buildLookupCardText(res: PhoneLookupResult, color: boolean): string {
   if (res.whatsapp.about) {
     rows.push(['Bio WA', s.secondary(res.whatsapp.about)]);
   }
+  if (res.whatsapp.sharedGroups && res.whatsapp.sharedGroups.length > 0) {
+    rows.push(['Grup Bersama', s.secondary(res.whatsapp.sharedGroups.slice(0, 4).join(', '))]);
+  }
   if (res.whatsapp.businessProfile) {
     const bp = res.whatsapp.businessProfile;
     if (bp.category) rows.push(['Kategori Biz', s.primary(bp.category)]);

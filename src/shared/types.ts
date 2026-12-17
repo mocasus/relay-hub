@@ -759,6 +759,7 @@ export interface WhatsAppNumberLookup {
   contactName?: string | null;
   pushName?: string | null;
   verifiedName?: string | null;
+  sharedGroups?: string[];
   profilePicUrl: string | null;
   about: string | null;
   aboutSetAt: string | null;

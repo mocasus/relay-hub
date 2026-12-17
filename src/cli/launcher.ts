@@ -804,6 +804,12 @@ export function formatClackStatusSummary(
       ? `  ${s.muted('·')}  ${s.muted('LAN')} ${toneFg('cyan', telemetry.networkUrl.replace(/^https?:\/\//, ''), color)}`
       : '';
     bodyLines.push(`${s.muted('Queue   ')} ${qParts.join(s.muted(' · '))}${netClean}`);
+  } else if (telemetry.authLocked) {
+    bodyLines.push('');
+    bodyLines.push(s.muted('Password dashboard aktif — otomatis diminta saat buka Cek Nomor / Setup.'));
+    if (telemetry.networkUrl) {
+      bodyLines.push(`${s.muted('LAN')}  ${toneFg('cyan', telemetry.networkUrl.replace(/^https?:\/\//, ''), color)}`);
+    }
   } else if (telemetry.networkUrl) {
     bodyLines.push('');
     bodyLines.push(`${s.muted('LAN')}  ${toneFg('cyan', telemetry.networkUrl.replace(/^https?:\/\//, ''), color)}`);

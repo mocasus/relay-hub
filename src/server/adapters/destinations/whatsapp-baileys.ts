@@ -117,16 +117,25 @@ function extractDigitsFromJid(jid: string | null | undefined): string | null {
   return digits.length >= 8 && digits.length <= 15 ? digits : null;
 }
 
-function extractLidKey(jid: string | null | undefined): string | null {
-  if (!jid || !jid.endsWith('@lid')) return null;
-  const left = jid.split('@')[0]?.split(':')[0]?.trim() ?? '';
-  return left ? `lid:${left}` : null;
+function extractLidKey(jid: string | null | undefined, allowBare = false): string | null {
+  if (!jid) return null;
+  const trimmed = jid.trim();
+  if (trimmed.endsWith('@lid')) {
+    const left = trimmed.split('@')[0]?.split(':')[0]?.replace(/\D/g, '') ?? '';
+    return left ? `lid:${left}` : null;
+  }
+  if (allowBare && !trimmed.includes('@')) {
+    const digits = trimmed.replace(/\D/g, '');
+    return digits.length >= 6 ? `lid:${digits}` : null;
+  }
+  return null;
 }
 
 interface CachedWaContact {
   name?: string;
   notify?: string;
   verifiedName?: string;
+  groups?: string[];
   updatedAt: number;
 }
 
@@ -176,10 +185,12 @@ export class BaileysSessionManager {
       try {
         const cacheFile = resolveContactCachePath(targetDir, this.accountId);
         const obj: Record<string, CachedWaContact> = {};
-        // Cap at 5000 most recent entries
+        // Prioritize real named contacts over group-only memberships; cap at 25,000 entries
+        const scoreEntry = (v: CachedWaContact) =>
+          (v.name ? 4 : 0) + (v.verifiedName ? 3 : 0) + (v.notify ? 2 : 0) + (v.groups?.length ? 1 : 0);
         const entries = Array.from(this.contactCache.entries())
-          .sort((a, b) => (b[1].updatedAt ?? 0) - (a[1].updatedAt ?? 0))
-          .slice(0, 5000);
+          .sort((a, b) => scoreEntry(b[1]) - scoreEntry(a[1]) || (b[1].updatedAt ?? 0) - (a[1].updatedAt ?? 0))
+          .slice(0, 25_000);
         for (const [k, v] of entries) {
           obj[k] = v;
         }
@@ -193,36 +204,51 @@ export class BaileysSessionManager {
 
   private upsertCachedContact(
     jid: string | null | undefined,
-    patch: { name?: string | null; notify?: string | null; verifiedName?: string | null; lid?: string | null }
+    patch: {
+      name?: string | null;
+      notify?: string | null;
+      verifiedName?: string | null;
+      lid?: string | null;
+      groupName?: string | null;
+    }
   ): void {
     const keys: string[] = [];
     const digits = extractDigitsFromJid(jid);
     if (digits) keys.push(digits);
     const lidFromId = extractLidKey(jid);
     if (lidFromId) keys.push(lidFromId);
-    const lidFromProp = extractLidKey(patch.lid);
+    const lidFromProp = extractLidKey(patch.lid, true);
     if (lidFromProp && !keys.includes(lidFromProp)) keys.push(lidFromProp);
     if (keys.length === 0) return;
 
     const name = patch.name?.trim() || undefined;
-    const notify = patch.notify?.trim() || undefined;
+    const rawNotify = patch.notify?.trim() || undefined;
+    const notify = rawNotify && !rawNotify.startsWith('Anggota grup:') ? rawNotify : undefined;
     const verifiedName = patch.verifiedName?.trim() || undefined;
-    if (!name && !notify && !verifiedName) return;
+    const groupName = patch.groupName?.trim() || undefined;
+    if (!name && !notify && !verifiedName && !groupName) return;
 
     let changed = false;
     for (const key of keys) {
       const prev = this.contactCache.get(key);
+      const prevGroups = Array.isArray(prev?.groups) ? prev.groups : [];
+      const nextGroups =
+        groupName && !prevGroups.includes(groupName)
+          ? [...prevGroups, groupName].slice(0, 6)
+          : prevGroups;
       const next: CachedWaContact = {
         name: name ?? prev?.name,
         notify: notify ?? prev?.notify,
         verifiedName: verifiedName ?? prev?.verifiedName,
+        ...(nextGroups.length > 0 ? { groups: nextGroups } : {}),
         updatedAt: Date.now(),
       };
       if (
         prev &&
         prev.name === next.name &&
         prev.notify === next.notify &&
-        prev.verifiedName === next.verifiedName
+        prev.verifiedName === next.verifiedName &&
+        prevGroups.length === nextGroups.length
       ) {
         continue;
       }
@@ -236,25 +262,27 @@ export class BaileysSessionManager {
 
   getCachedContactCount(dataDir?: string): number {
     if (dataDir) this.loadContactCache(dataDir);
-    let count = 0;
-    for (const k of this.contactCache.keys()) {
-      if (!k.startsWith('lid:')) count += 1;
-    }
-    return count;
+    return this.contactCache.size;
   }
 
   getCachedContact(digitsOrJid: string, dataDir?: string, lid?: string | null): CachedWaContact | undefined {
     if (dataDir) this.loadContactCache(dataDir);
     const digits = digitsOrJid.includes('@') ? extractDigitsFromJid(digitsOrJid) : digitsOrJid.replace(/\D/g, '');
-    if (digits) {
-      const byPhone = this.contactCache.get(digits);
-      if (byPhone) return byPhone;
-    }
-    const lidKey = extractLidKey(lid) ?? extractLidKey(digitsOrJid);
-    if (lidKey) {
-      return this.contactCache.get(lidKey);
-    }
-    return undefined;
+    const byPhone = digits ? this.contactCache.get(digits) : undefined;
+    const lidKey = extractLidKey(lid, true) ?? extractLidKey(digitsOrJid);
+    const byLid = lidKey ? this.contactCache.get(lidKey) : undefined;
+    if (!byPhone && !byLid) return undefined;
+    if (byPhone && !byLid) return byPhone;
+    if (!byPhone && byLid) return byLid;
+    // Merge phone + LID records so both saved name, pushName, verifiedName, and shared groups combine!
+    const mergedGroups = Array.from(new Set([...(byPhone!.groups ?? []), ...(byLid!.groups ?? [])])).slice(0, 6);
+    return {
+      name: byPhone!.name ?? byLid!.name,
+      notify: byPhone!.notify ?? byLid!.notify,
+      verifiedName: byPhone!.verifiedName ?? byLid!.verifiedName,
+      ...(mergedGroups.length > 0 ? { groups: mergedGroups } : {}),
+      updatedAt: Math.max(byPhone!.updatedAt, byLid!.updatedAt),
+    };
   }
 
   private async syncGroupContacts(): Promise<void> {
@@ -272,22 +300,14 @@ export class BaileysSessionManager {
         for (const pt of participants) {
           const phoneJid = pt?.jid || (pt?.id && !pt.id.endsWith('@lid') ? pt.id : undefined);
           const lidJid = pt?.lid || (pt?.id?.endsWith('@lid') ? pt.id : undefined);
-          const targetKey = phoneJid ? extractDigitsFromJid(phoneJid) : extractLidKey(lidJid);
-          if (!targetKey) continue;
-          const existing = this.contactCache.get(targetKey);
-          if (pt?.name || pt?.notify || pt?.verifiedName) {
-            this.upsertCachedContact(phoneJid ?? lidJid, {
-              lid: lidJid,
-              name: pt.name,
-              notify: pt.notify,
-              verifiedName: pt.verifiedName,
-            });
-          } else if (!existing && subject) {
-            this.upsertCachedContact(phoneJid ?? lidJid, {
-              lid: lidJid,
-              notify: `Anggota grup: ${subject.slice(0, 40)}`,
-            });
-          }
+          if (!phoneJid && !lidJid) continue;
+          this.upsertCachedContact(phoneJid ?? lidJid, {
+            lid: lidJid,
+            name: pt.name,
+            notify: pt.notify,
+            verifiedName: pt.verifiedName,
+            groupName: subject ? subject.slice(0, 48) : undefined,
+          });
         }
       }
     } catch {
@@ -412,8 +432,16 @@ export class BaileysSessionManager {
         if (!Array.isArray(messages)) return;
         for (const msg of messages) {
           if (!msg.pushName) continue;
-          const senderJid = msg.key?.participant || (msg.key?.fromMe ? undefined : msg.key?.remoteJid);
-          this.upsertCachedContact(senderJid, { notify: msg.pushName });
+          const keyObj = msg.key as unknown as Record<string, string | boolean | undefined>;
+          const senderJid =
+            (typeof keyObj?.participant === 'string' && keyObj.participant) ||
+            (!keyObj?.fromMe && typeof keyObj?.remoteJid === 'string' ? keyObj.remoteJid : undefined);
+          const altJid =
+            (typeof keyObj?.participantAlt === 'string' && keyObj.participantAlt) ||
+            (!keyObj?.fromMe && typeof keyObj?.remoteJidAlt === 'string' ? keyObj.remoteJidAlt : undefined);
+          const primary = altJid && !altJid.endsWith('@lid') ? altJid : senderJid;
+          const lid = senderJid?.endsWith('@lid') ? senderJid : altJid?.endsWith('@lid') ? altJid : undefined;
+          this.upsertCachedContact(primary ?? lid, { lid, notify: msg.pushName });
         }
       });
 
@@ -730,6 +758,7 @@ export class BaileysSessionManager {
         contactName: cached?.name ?? null,
         pushName: cached?.notify ?? null,
         verifiedName: cached?.verifiedName ?? null,
+        sharedGroups: cached?.groups ?? [],
         profilePicUrl: null,
         about: null,
         aboutSetAt: null,
@@ -795,7 +824,7 @@ export class BaileysSessionManager {
         }
         if (nested?.setAt) {
           const dt = new Date(String(nested.setAt));
-          if (!Number.isNaN(dt.getTime())) {
+          if (!Number.isNaN(dt.getTime()) && dt.getTime() > 86_400_000) {
             aboutSetAt = dt.toISOString();
           }
         }
@@ -839,6 +868,7 @@ export class BaileysSessionManager {
         contactName: hitCached?.name ?? null,
         pushName: hitCached?.notify ?? null,
         verifiedName: hitCached?.verifiedName ?? null,
+        sharedGroups: hitCached?.groups ?? [],
         profilePicUrl,
         about,
         aboutSetAt,
@@ -855,6 +885,7 @@ export class BaileysSessionManager {
         contactName: cached?.name ?? null,
         pushName: cached?.notify ?? null,
         verifiedName: cached?.verifiedName ?? null,
+        sharedGroups: cached?.groups ?? [],
         profilePicUrl: null,
         about: null,
         aboutSetAt: null,

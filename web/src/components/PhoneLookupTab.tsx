@@ -864,8 +864,8 @@ export function PhoneLookupTab({ waAccounts, onNotify }: PhoneLookupTabProps) {
                   </div>
                 ) : (
                   (!result.autoTags || result.autoTags.length === 0) && (
-                    <p className="mt-3 text-xs text-[var(--fg-secondary)]">
-                      Belum ada tag otomatis dari WA/API untuk nomor ini. Hubungkan API Provider di atas untuk cek reputasi otomatis, atau simpan tag manual di bawah.
+                    <p className="mt-3 text-xs leading-relaxed text-[var(--fg-secondary)]">
+                      Nomor pribadi yang tidak ada di kontak/grup WA kamu dan bukan WA Business menyembunyikan nama di WhatsApp. Gunakan tombol <strong className="text-[var(--fg-primary)]">OSINT</strong> di atas untuk cek laporan publik, pasang <strong className="text-[var(--fg-primary)]">API Opsional</strong>, atau simpan tag lokal di bawah.
                     </p>
                   )
                 )}

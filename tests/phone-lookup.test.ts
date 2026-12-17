@@ -143,6 +143,7 @@ describe('Phone Lookup Engine (GetContact-style)', () => {
         aboutSetAt: null,
         isBusiness: true,
         businessProfile: { category: 'Retail' },
+        sharedGroups: ['Grup Alumni'],
       },
       external: {
         providersUsed: ['IPQualityScore'],
@@ -156,6 +157,7 @@ describe('Phone Lookup Engine (GetContact-style)', () => {
     expect(autoTags.map((t) => t.label)).toContain('PT Maju Jaya');
     expect(autoTags.map((t) => t.label)).toContain('Retail');
     expect(autoTags.map((t) => t.label)).toContain('Kurir JNE');
+    expect(autoTags.map((t) => t.label)).toContain('Grup: Grup Alumni');
 
     const disp = resolveDisplayName({
       whatsapp: {

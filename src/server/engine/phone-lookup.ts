@@ -508,6 +508,14 @@ export function buildAutoTags(params: {
       sourceLabel: 'PushName WA',
     });
   }
+  for (const grp of (whatsapp.sharedGroups ?? []).slice(0, 3)) {
+    pushUnique({
+      label: `Grup: ${grp}`,
+      category: 'other',
+      source: 'whatsapp_contact',
+      sourceLabel: 'Grup Bersama WA',
+    });
+  }
   if (whatsapp.businessProfile?.category) {
     pushUnique({
       label: whatsapp.businessProfile.category,
@@ -685,6 +693,10 @@ export function assessPhoneRisk(params: {
   } else if (whatsapp.pushName) {
     score += 6;
     signals.push(`Terdeteksi PushName WhatsApp "${whatsapp.pushName}".`);
+  }
+  if (whatsapp.sharedGroups && whatsapp.sharedGroups.length > 0) {
+    score += 4;
+    signals.push(`Berada di ${whatsapp.sharedGroups.length} grup WhatsApp yang sama (${whatsapp.sharedGroups.slice(0, 2).join(', ')}).`);
   }
 
   if (whatsapp.checked) {
