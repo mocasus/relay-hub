@@ -16,6 +16,7 @@ import type { RuntimeHandle } from './runtime.js';
 import type { CommandContext } from './commands/index.js';
 import {
   ClackCancelError,
+  ensureClackAuth,
   formatClackIntroTitle,
   unwrapPrompt,
   validateBroadcastText,
@@ -684,6 +685,8 @@ export async function runSetupWizard(parsed: ParsedArgs, ctx: CommandContext): P
         `Terhubung (${handle.mode.toUpperCase()}) · ${s.secondary(handle.url)}`,
       () => ctx.openRuntime({ startLoops: false, silentLogs: true })
     );
+
+    await ensureClackAuth(rt);
 
     const ov = await rt.client.getOverview();
     const waLabel = ov.whatsapp.phone ? `${ov.whatsapp.status} (${ov.whatsapp.phone})` : ov.whatsapp.status;

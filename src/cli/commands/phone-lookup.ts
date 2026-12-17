@@ -5,6 +5,7 @@ import {
   canUseClackDisplay,
   canUseClackPrompts,
   ClackCancelError,
+  ensureClackAuth,
   formatClackIntroTitle,
   unwrapPrompt,
   validateRequiredText,
@@ -98,6 +99,7 @@ function validatePhonePrompt(raw: string | undefined): string | undefined {
 
 export async function runInteractivePhoneLookup(rt: RuntimeHandle, color: boolean): Promise<void> {
   const s = ansi(color);
+  await ensureClackAuth(rt);
   let keepLooking = true;
 
   while (keepLooking) {
@@ -109,12 +111,31 @@ export async function runInteractivePhoneLookup(rt: RuntimeHandle, color: boolea
       })
     ).trim();
 
-    const result = await withClackSpinner(
-      true,
-      `Mengecek identitas & operator untuk ${rawPhone}...`,
-      (r) => `Selesai: ${s.bold(r.formatted)} · ${r.carrier.brand}`,
-      () => rt.client.lookupPhoneNumber(rawPhone)
-    );
+    let result: PhoneLookupResult;
+    try {
+      result = await withClackSpinner(
+        true,
+        `Mengecek identitas & operator untuk ${rawPhone}...`,
+        (r) => `Selesai: ${s.bold(r.formatted)} · ${r.carrier.brand}`,
+        () => rt.client.lookupPhoneNumber(rawPhone)
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/401|autentikasi/i.test(msg)) {
+        rt.authRequired = true;
+        await ensureClackAuth(rt);
+        continue;
+      }
+      p.log.error(`Gagal memeriksa nomor: ${msg}`);
+      const retry = unwrapPrompt(
+        await p.confirm({
+          message: 'Coba cek nomor lain?',
+          initialValue: true,
+        })
+      );
+      if (!retry) break;
+      continue;
+    }
 
     p.note(buildLookupCardText(result, color), `Hasil Cek Nomor · ${result.formatted}`);
 
@@ -266,6 +287,14 @@ export async function runPhoneLookupCommand(parsed: ParsedArgs, ctx: CommandCont
     const useClack = canUseClackDisplay(ctx);
     if (useClack) {
       p.intro(formatClackIntroTitle(ctx.color, 'Cek Nomor'));
+      if (canUseClackPrompts(ctx)) {
+        try {
+          await ensureClackAuth(rt);
+        } catch (err) {
+          if (err instanceof ClackCancelError) return 0;
+          throw err;
+        }
+      }
     }
 
     const res = await withClackSpinner(

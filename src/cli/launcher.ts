@@ -24,6 +24,7 @@ import { startDaemon } from './daemon.js';
 import { copyTextToClipboard, pickPrimaryBrowserUrl } from './network.js';
 import {
   canUseClackDisplay,
+  ClackCancelError,
   formatClackIntroTitle,
   withClackSpinner,
 } from './clack-ui.js';
@@ -1161,8 +1162,10 @@ export async function runLaunchCommand(parsed: ParsedArgs, ctx: CommandContext):
       await runInteractivePhoneLookup(rt, ctx.color);
       p.outro('Cek nomor selesai.');
       return 0;
-    } catch {
-      return 0;
+    } catch (err) {
+      if (err instanceof ClackCancelError) return 0;
+      p.log.error(err instanceof Error ? err.message : String(err));
+      return 1;
     } finally {
       await rt.close();
     }

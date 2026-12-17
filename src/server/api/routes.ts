@@ -3144,11 +3144,12 @@ export function createApiRouter(deps: {
         return;
       }
 
-      // Resolve target WhatsApp account (prefer connected Baileys account in workspace)
+      // Resolve target WhatsApp account (prefer connected Baileys account in workspace, then primary)
       const wsAccounts = repo.listWaAccounts(workspaceId);
       const preferredAccountId =
         parsed.accountId ||
         wsAccounts.find((a) => localBaileys.getStatus(a.id).status === 'CONNECTED')?.id ||
+        (localBaileys.getStatus('primary').status === 'CONNECTED' ? 'primary' : undefined) ||
         wsAccounts[0]?.id ||
         'primary';
 

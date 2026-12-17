@@ -1,5 +1,6 @@
 import * as p from '@clack/prompts';
 import { ansi } from './format.js';
+import type { RuntimeHandle } from './runtime.js';
 import type { CommandContext } from './commands/index.js';
 
 export class ClackCancelError extends Error {
@@ -35,6 +36,37 @@ export function unwrapPrompt<T>(
     throw new ClackCancelError(cancelMessage);
   }
   return value as Exclude<T, symbol>;
+}
+
+export async function ensureClackAuth(rt: RuntimeHandle): Promise<void> {
+  if (!rt.authRequired) return;
+
+  p.log.warn('Server RelayHub ini dikunci dengan Dashboard Password.');
+  while (rt.authRequired) {
+    const pwd = unwrapPrompt(
+      await p.password({
+        message: 'Masukkan Dashboard Password untuk melanjutkan',
+        validate: (v) => (!v || !v.trim() ? 'Password wajib diisi.' : undefined),
+      }),
+      'Autentikasi dibatalkan.'
+    ).trim();
+
+    try {
+      await withClackSpinner(
+        true,
+        'Memverifikasi password...',
+        'Autentikasi berhasil.',
+        async () => {
+          await rt.client.login(pwd);
+          rt.client.setToken(pwd);
+          rt.authRequired = false;
+        },
+        'Password salah.'
+      );
+    } catch {
+      p.log.error('Password salah — silakan coba lagi (atau tekan Esc untuk batal).');
+    }
+  }
 }
 
 export async function withClackSpinner<T>(

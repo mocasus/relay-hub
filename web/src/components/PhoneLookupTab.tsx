@@ -94,6 +94,7 @@ export function PhoneLookupTab({ waAccounts, onNotify }: PhoneLookupTabProps) {
   });
   const [searching, setSearching] = useState(false);
   const [result, setResult] = useState<PhoneLookupResult | null>(null);
+  const [avatarFailed, setAvatarFailed] = useState(false);
   const [copied, setCopied] = useState(false);
 
   // Tag form
@@ -139,6 +140,7 @@ export function PhoneLookupTab({ waAccounts, onNotify }: PhoneLookupTabProps) {
       setSearching(true);
       try {
         const res = await api.lookupPhoneNumber(trimmed, accountId || undefined);
+        setAvatarFailed(false);
         setResult(res);
         setQuery(trimmed);
         void loadSideData(dirSearch);
@@ -325,10 +327,12 @@ export function PhoneLookupTab({ waAccounts, onNotify }: PhoneLookupTabProps) {
               <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
                 <div className="flex flex-wrap items-start justify-between gap-4">
                   <div className="flex items-center gap-4">
-                    {result.whatsapp.profilePicUrl ? (
+                    {result.whatsapp.profilePicUrl && !avatarFailed ? (
                       <img
                         src={result.whatsapp.profilePicUrl}
                         alt={result.formatted}
+                        referrerPolicy="no-referrer"
+                        onError={() => setAvatarFailed(true)}
                         className="h-14 w-14 rounded-2xl border border-[var(--border-subtle)] object-cover"
                       />
                     ) : (
