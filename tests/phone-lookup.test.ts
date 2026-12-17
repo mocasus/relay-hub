@@ -3,7 +3,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/server/index.js';
 import {
   assessPhoneRisk,
+  buildAutoTags,
+  buildOsintLinks,
   normalizePhoneInput,
+  resolveDisplayName,
   summarizePhoneTags,
 } from '../src/server/engine/phone-lookup.js';
 
@@ -123,6 +126,61 @@ describe('Phone Lookup Engine (GetContact-style)', () => {
     ]);
     expect(summary).toHaveLength(1);
     expect(summary[0].count).toBe(2);
+
+    // Auto-tags synthesize WA Contact, WA Business, and External API signals cleanly
+    const autoTags = buildAutoTags({
+      whatsapp: {
+        checked: true,
+        available: true,
+        accountId: 'primary',
+        registered: true,
+        jid: '6281234567890@s.whatsapp.net',
+        contactName: 'Budi Kantor',
+        pushName: 'Budi S',
+        verifiedName: 'PT Maju Jaya',
+        profilePicUrl: null,
+        about: null,
+        aboutSetAt: null,
+        isBusiness: true,
+        businessProfile: { category: 'Retail' },
+      },
+      external: {
+        providersUsed: ['IPQualityScore'],
+        ownerName: 'Budi Santoso',
+        spammer: false,
+        voip: true,
+        externalTags: ['Kurir JNE'],
+      },
+    });
+    expect(autoTags.map((t) => t.label)).toContain('Budi Kantor');
+    expect(autoTags.map((t) => t.label)).toContain('PT Maju Jaya');
+    expect(autoTags.map((t) => t.label)).toContain('Retail');
+    expect(autoTags.map((t) => t.label)).toContain('Kurir JNE');
+
+    const disp = resolveDisplayName({
+      whatsapp: {
+        checked: true,
+        available: true,
+        accountId: 'primary',
+        registered: true,
+        jid: '6281234567890@s.whatsapp.net',
+        contactName: null,
+        pushName: 'Rina',
+        verifiedName: null,
+        profilePicUrl: null,
+        about: null,
+        aboutSetAt: null,
+        isBusiness: false,
+        businessProfile: null,
+      },
+      external: null,
+      tags: [],
+    });
+    expect(disp).toBe('Rina');
+
+    const osint = buildOsintLinks(normalizePhoneInput('0812-3456-7890'));
+    expect(osint.length).toBeGreaterThanOrEqual(4);
+    expect(osint.some((l) => l.url.includes('wa.me/6281234567890'))).toBe(true);
   });
 });
 
@@ -204,5 +262,24 @@ describe('Phone Lookup HTTP API & SQLite Persistence', () => {
     expect(delRes.status).toBe(200);
     const delJson = (await delRes.json()) as { deleted: boolean };
     expect(delJson.deleted).toBe(true);
+
+    // Provider config GET & PUT mask secrets properly
+    const putCfg = await fetch(`${baseUrl}/api/phone-lookup/config`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ipqsApiKey: 'test_secret_123456',
+        customLookupUrl: 'https://example.com/lookup?phone={{phone}}',
+      }),
+    });
+    expect(putCfg.status).toBe(200);
+    const cfgJson = (await putCfg.json()) as {
+      ok: boolean;
+      config: { hasIpqsKey: boolean; ipqsKeyPreview: string; customLookupUrl: string };
+    };
+    expect(cfgJson.ok).toBe(true);
+    expect(cfgJson.config.hasIpqsKey).toBe(true);
+    expect(cfgJson.config.ipqsKeyPreview).not.toBe('test_secret_123456');
+    expect(cfgJson.config.customLookupUrl).toBe('https://example.com/lookup?phone={{phone}}');
   });
 });

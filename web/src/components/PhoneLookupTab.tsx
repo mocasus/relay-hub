@@ -5,8 +5,10 @@ import {
   Check,
   Clock,
   Copy,
+  ExternalLink,
   Globe,
   History,
+  KeyRound,
   Loader2,
   MessageCircle,
   Phone,
@@ -15,12 +17,17 @@ import {
   ShieldAlert,
   ShieldCheck,
   ShieldQuestion,
+  SlidersHorizontal,
   Smartphone,
+  Sparkles,
   Tag,
   Trash2,
+  UserCheck,
+  X,
 } from 'lucide-react';
 import type {
   PhoneLookupHistoryRecord,
+  PhoneLookupProviderConfigPublic,
   PhoneLookupResult,
   PhoneTagCategory,
   PhoneTagRecord,
@@ -97,6 +104,16 @@ export function PhoneLookupTab({ waAccounts, onNotify }: PhoneLookupTabProps) {
   const [avatarFailed, setAvatarFailed] = useState(false);
   const [copied, setCopied] = useState(false);
 
+  // Provider API settings drawer
+  const [showProviders, setShowProviders] = useState(false);
+  const [providerCfg, setProviderCfg] = useState<PhoneLookupProviderConfigPublic | null>(null);
+  const [ipqsInput, setIpqsInput] = useState('');
+  const [abstractInput, setAbstractInput] = useState('');
+  const [customUrlInput, setCustomUrlInput] = useState('');
+  const [customHeaderNameInput, setCustomHeaderNameInput] = useState('');
+  const [customHeaderValInput, setCustomHeaderValInput] = useState('');
+  const [savingProviders, setSavingProviders] = useState(false);
+
   // Tag form
   const [tagLabel, setTagLabel] = useState('');
   const [tagCategory, setTagCategory] = useState<PhoneTagCategory>('personal');
@@ -113,12 +130,18 @@ export function PhoneLookupTab({ waAccounts, onNotify }: PhoneLookupTabProps) {
   const loadSideData = useCallback(async (tagQuery = '') => {
     setLoadingSide(true);
     try {
-      const [hRes, tRes] = await Promise.all([
+      const [hRes, tRes, cRes] = await Promise.all([
         api.listPhoneLookupHistory(25),
         api.listPhoneTags({ q: tagQuery }),
+        api.getPhoneLookupConfig().catch(() => null),
       ]);
       setHistory(hRes.history);
       setDirectoryTags(tRes.tags);
+      if (cRes?.config) {
+        setProviderCfg(cRes.config);
+        setCustomUrlInput(cRes.config.customLookupUrl || '');
+        setCustomHeaderNameInput(cRes.config.customLookupHeaderName || '');
+      }
     } catch {
       // ignore initial load errors
     } finally {
@@ -158,6 +181,41 @@ export function PhoneLookupTab({ waAccounts, onNotify }: PhoneLookupTabProps) {
     void runLookup(query);
   };
 
+  const handleSaveProviders = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingProviders(true);
+    try {
+      const patch: Record<string, string> = {
+        customLookupUrl: customUrlInput.trim(),
+        customLookupHeaderName: customHeaderNameInput.trim(),
+      };
+      if (ipqsInput.trim()) patch.ipqsApiKey = ipqsInput.trim();
+      if (abstractInput.trim()) patch.abstractApiKey = abstractInput.trim();
+      if (customHeaderValInput.trim()) patch.customLookupHeaderValue = customHeaderValInput.trim();
+      const res = await api.updatePhoneLookupConfig(patch);
+      setProviderCfg(res.config);
+      setIpqsInput('');
+      setAbstractInput('');
+      setCustomHeaderValInput('');
+      onNotify('Pengaturan provider lookup real-time disimpan.');
+      setShowProviders(false);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Gagal menyimpan pengaturan provider.', true);
+    } finally {
+      setSavingProviders(false);
+    }
+  };
+
+  const handleClearProviderKey = async (field: 'ipqsApiKey' | 'abstractApiKey' | 'customLookupHeaderValue') => {
+    try {
+      const res = await api.updatePhoneLookupConfig({ [field]: '' });
+      setProviderCfg(res.config);
+      onNotify('Kunci provider dihapus.');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Gagal menghapus kunci.', true);
+    }
+  };
+
   const handleAddTag = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!result) return;
@@ -176,7 +234,6 @@ export function PhoneLookupTab({ waAccounts, onNotify }: PhoneLookupTabProps) {
       setTagLabel('');
       setTagNote('');
       onNotify('Tag nomor berhasil disimpan.');
-      // Re-run lookup to refresh trust score & tags cleanly
       const updated = await api.lookupPhoneNumber(result.normalizedPhone, accountId || undefined);
       setResult(updated);
       void loadSideData(dirSearch);
@@ -207,6 +264,11 @@ export function PhoneLookupTab({ waAccounts, onNotify }: PhoneLookupTabProps) {
     setCopied(true);
     setTimeout(() => setCopied(false), 1600);
   };
+
+  const activeProviderCount =
+    (providerCfg?.hasIpqsKey ? 1 : 0) +
+    (providerCfg?.hasAbstractKey ? 1 : 0) +
+    (providerCfg?.customLookupUrl ? 1 : 0);
 
   const riskMeta = result
     ? result.risk.level === 'safe'
@@ -249,16 +311,33 @@ export function PhoneLookupTab({ waAccounts, onNotify }: PhoneLookupTabProps) {
                 <Phone className="h-3.5 w-3.5" />
               </span>
               <h1 className="text-lg font-semibold tracking-tight text-[var(--fg-primary)]">
-                Cek Nomor &amp; Identitas Kontak
+                Cek Nomor &amp; Identitas Real-Time
               </h1>
             </div>
             <p className="mt-1 text-xs text-[var(--fg-secondary)]">
-              Periksa pendaftaran WhatsApp, profil WA Business, deteksi operator Indonesia/internasional, dan kelola buku tag lokal ala GetContact.
+              Identitas WhatsApp (Kontak/PushName, PP, Bio &amp; Business), deteksi operator, reputasi API eksternal, OSINT publik &amp; buku tag lokal.
             </p>
           </div>
-          {waAccounts.length > 0 && (
-            <div className="flex items-center gap-2">
-              <span className="text-[11px] text-[var(--fg-secondary)]">Sesi WA:</span>
+          <div className="flex flex-wrap items-center gap-2">
+            {providerCfg && (
+              <span className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[11px] text-[var(--fg-secondary)]">
+                <UserCheck className="h-3.5 w-3.5 text-[var(--signal-live)]" />
+                {providerCfg.waCachedContacts} kontak WA ter-cache
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowProviders((v) => !v)}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                showProviders || activeProviderCount > 0
+                  ? 'border-emerald-500/35 bg-emerald-500/10 text-[var(--signal-live)]'
+                  : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
+              }`}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              API Provider{activeProviderCount > 0 ? ` (${activeProviderCount})` : ''}
+            </button>
+            {waAccounts.length > 0 && (
               <select
                 value={accountId}
                 onChange={(e) => setAccountId(e.target.value)}
@@ -270,9 +349,143 @@ export function PhoneLookupTab({ waAccounts, onNotify }: PhoneLookupTabProps) {
                   </option>
                 ))}
               </select>
-            </div>
-          )}
+            )}
+          </div>
         </div>
+
+        {/* Collapsible Provider API Settings Panel */}
+        {showProviders && (
+          <form
+            onSubmit={handleSaveProviders}
+            className="mt-4 space-y-3 rounded-xl border border-emerald-500/20 bg-[var(--bg-canvas)] p-4"
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[var(--fg-primary)]">
+                <KeyRound className="h-3.5 w-3.5 text-[var(--signal-live)]" />
+                Provider Lookup Real-Time (Opsional — API Resmi)
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowProviders(false)}
+                className="rounded p-1 text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <p className="text-[11px] text-[var(--fg-secondary)]">
+              Pasang API key gratis/berbayar dari provider resmi untuk menarik nama pemilik, skor spam/fraud, deteksi VoIP, dan tag eksternal otomatis setiap kali cek nomor.
+            </p>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <div className="mb-1 flex items-center justify-between text-[11px]">
+                  <span className="font-medium text-[var(--fg-primary)]">IPQualityScore API Key</span>
+                  {providerCfg?.hasIpqsKey ? (
+                    <span className="flex items-center gap-1.5 text-[var(--signal-live)]">
+                      Aktif ({providerCfg.ipqsKeyPreview})
+                      <button
+                        type="button"
+                        onClick={() => void handleClearProviderKey('ipqsApiKey')}
+                        className="text-[var(--signal-err)] hover:underline"
+                      >
+                        hapus
+                      </button>
+                    </span>
+                  ) : (
+                    <span className="text-[var(--fg-secondary)]">Gratis 1.000/bln (CNAM + Spam)</span>
+                  )}
+                </div>
+                <input
+                  type="password"
+                  value={ipqsInput}
+                  onChange={(e) => setIpqsInput(e.target.value)}
+                  placeholder={providerCfg?.hasIpqsKey ? 'Kosongkan untuk pertahankan key lama' : 'Tempel IPQS API Key...'}
+                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--fg-primary)] outline-none focus:border-[var(--signal-live)]"
+                />
+              </div>
+              <div>
+                <div className="mb-1 flex items-center justify-between text-[11px]">
+                  <span className="font-medium text-[var(--fg-primary)]">AbstractAPI Phone Key</span>
+                  {providerCfg?.hasAbstractKey ? (
+                    <span className="flex items-center gap-1.5 text-[var(--signal-live)]">
+                      Aktif ({providerCfg.abstractKeyPreview})
+                      <button
+                        type="button"
+                        onClick={() => void handleClearProviderKey('abstractApiKey')}
+                        className="text-[var(--signal-err)] hover:underline"
+                      >
+                        hapus
+                      </button>
+                    </span>
+                  ) : (
+                    <span className="text-[var(--fg-secondary)]">Validasi HLR &amp; Carrier</span>
+                  )}
+                </div>
+                <input
+                  type="password"
+                  value={abstractInput}
+                  onChange={(e) => setAbstractInput(e.target.value)}
+                  placeholder={providerCfg?.hasAbstractKey ? 'Kosongkan untuk pertahankan key lama' : 'Tempel AbstractAPI Key...'}
+                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--fg-primary)] outline-none focus:border-[var(--signal-live)]"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="mb-1 block text-[11px] font-medium text-[var(--fg-primary)]">
+                  Custom Lookup JSON Endpoint (opsional — gunakan <code className="text-[var(--signal-live)]">{'{{phone}}'}</code> atau <code className="text-[var(--signal-live)]">{'{{e164}}'}</code>)
+                </label>
+                <input
+                  type="text"
+                  value={customUrlInput}
+                  onChange={(e) => setCustomUrlInput(e.target.value)}
+                  placeholder="https://api.providerkamu.com/lookup?phone={{phone}}"
+                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 font-mono text-xs text-[var(--fg-primary)] outline-none focus:border-[var(--signal-live)]"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] text-[var(--fg-secondary)]">
+                  Custom Header Name (opsional)
+                </label>
+                <input
+                  type="text"
+                  value={customHeaderNameInput}
+                  onChange={(e) => setCustomHeaderNameInput(e.target.value)}
+                  placeholder="Authorization / X-API-Key"
+                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--fg-primary)] outline-none focus:border-[var(--signal-live)]"
+                />
+              </div>
+              <div>
+                <div className="mb-1 flex items-center justify-between text-[11px] text-[var(--fg-secondary)]">
+                  <span>Custom Header Value (opsional)</span>
+                  {providerCfg?.hasCustomHeaderValue && (
+                    <button
+                      type="button"
+                      onClick={() => void handleClearProviderKey('customLookupHeaderValue')}
+                      className="text-[var(--signal-err)] hover:underline"
+                    >
+                      hapus secret
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="password"
+                  value={customHeaderValInput}
+                  onChange={(e) => setCustomHeaderValInput(e.target.value)}
+                  placeholder={providerCfg?.hasCustomHeaderValue ? 'Tersimpan · kosongkan jika tetap' : 'Bearer ...'}
+                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--fg-primary)] outline-none focus:border-[var(--signal-live)]"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={savingProviders}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--signal-live)] px-3.5 py-1.5 text-xs font-semibold text-zinc-950 hover:opacity-90 disabled:opacity-60"
+              >
+                {savingProviders && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                Simpan Pengaturan API
+              </button>
+            </div>
+          </form>
+        )}
 
         <form onSubmit={handleSubmitLookup} className="mt-4 flex flex-col gap-2.5 sm:flex-row">
           <div className="relative flex-1">
@@ -318,7 +531,7 @@ export function PhoneLookupTab({ waAccounts, onNotify }: PhoneLookupTabProps) {
                 Siap Memeriksa Nomor Telepon
               </h2>
               <p className="mt-1 max-w-md text-xs leading-relaxed text-[var(--fg-secondary)]">
-                Ketik nomor lokal (08xx) atau internasional (+62 / +65 / +1) di kolom atas untuk melihat status WhatsApp, profil bisnis, operator seluler, skor kepercayaan, dan tag kontak.
+                Ketik nomor lokal (08xx) atau internasional (+62 / +65 / +1) untuk menarik identitas WhatsApp (Nama Kontak/PushName, PP, Bio &amp; Business), operator, intel API eksternal, dan link OSINT publik.
               </p>
             </div>
           ) : (
@@ -341,8 +554,13 @@ export function PhoneLookupTab({ waAccounts, onNotify }: PhoneLookupTabProps) {
                       </div>
                     )}
                     <div>
+                      {result.displayName && (
+                        <div className="mb-0.5 text-base font-semibold text-[var(--fg-primary)]">
+                          {result.displayName}
+                        </div>
+                      )}
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono text-lg font-semibold tracking-tight text-[var(--fg-primary)]">
+                        <span className="font-mono text-base font-semibold tracking-tight text-[var(--fg-primary)]">
                           {result.formatted}
                         </span>
                         <button
@@ -375,6 +593,11 @@ export function PhoneLookupTab({ waAccounts, onNotify }: PhoneLookupTabProps) {
                           <span className="inline-flex items-center gap-1 rounded-full border border-sky-500/30 bg-sky-500/10 px-2.5 py-0.5 text-[11px] font-medium text-sky-300">
                             <Building2 className="h-3 w-3" />
                             WA Business
+                          </span>
+                        )}
+                        {result.whatsapp.pushName && (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-violet-500/30 bg-violet-500/10 px-2.5 py-0.5 text-[11px] text-violet-300">
+                            PushName: {result.whatsapp.pushName}
                           </span>
                         )}
                         <span className="font-mono text-[11px] text-[var(--fg-secondary)]">
@@ -422,7 +645,9 @@ export function PhoneLookupTab({ waAccounts, onNotify }: PhoneLookupTabProps) {
                       {result.country.name} (+{result.country.dialCode})
                     </div>
                     <div className="mt-0.5 text-[11px] text-[var(--fg-secondary)]">
-                      {result.country.timezone}
+                      {result.external?.city || result.external?.region
+                        ? [result.external.city, result.external.region].filter(Boolean).join(', ')
+                        : result.country.timezone}
                     </div>
                   </div>
 
@@ -438,6 +663,38 @@ export function PhoneLookupTab({ waAccounts, onNotify }: PhoneLookupTabProps) {
                     </div>
                   </div>
                 </div>
+
+                {/* External API Reputation Card */}
+                {result.external && result.external.providersUsed.length > 0 && (
+                  <div className="mt-4 rounded-xl border border-violet-500/25 bg-violet-500/8 p-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-violet-300">
+                        <Sparkles className="h-3.5 w-3.5" />
+                        Intelijen API Real-Time ({result.external.providersUsed.join(' + ')})
+                      </div>
+                      {typeof result.external.fraudScore === 'number' && (
+                        <span
+                          className={`rounded-md border px-2 py-0.5 font-mono text-[11px] font-semibold ${
+                            result.external.fraudScore >= 75
+                              ? 'border-red-500/35 bg-red-500/15 text-red-300'
+                              : result.external.fraudScore >= 45
+                                ? 'border-amber-500/35 bg-amber-500/15 text-amber-300'
+                                : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                          }`}
+                        >
+                          Fraud Score: {result.external.fraudScore}/100
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-2 flex flex-wrap gap-3 text-xs text-[var(--fg-primary)]">
+                      {result.external.ownerName && <span>Pemilik: <strong>{result.external.ownerName}</strong></span>}
+                      {result.external.carrier && <span>Carrier API: {result.external.carrier}</span>}
+                      {result.external.voip && <span className="text-[var(--signal-warn)]">VoIP / Virtual</span>}
+                      {result.external.spammer && <span className="text-[var(--signal-err)]">Dilaporkan Spammer</span>}
+                      {result.external.active === true && <span className="text-[var(--signal-live)]">Saluran Aktif</span>}
+                    </div>
+                  </div>
+                )}
 
                 {/* Business Profile Block */}
                 {result.whatsapp.businessProfile && (
@@ -478,6 +735,30 @@ export function PhoneLookupTab({ waAccounts, onNotify }: PhoneLookupTabProps) {
                   </div>
                 )}
 
+                {/* Quick OSINT Public Links */}
+                {result.osintLinks && result.osintLinks.length > 0 && (
+                  <div className="mt-4 border-t border-[var(--border-subtle)] pt-3.5">
+                    <div className="text-[11px] font-medium text-[var(--fg-secondary)]">
+                      Verifikasi Cepat OSINT &amp; Laporan Publik
+                    </div>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {result.osintLinks.map((link) => (
+                        <a
+                          key={link.id}
+                          href={link.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          title={link.desc}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--fg-primary)] transition-colors hover:border-[var(--signal-live)]/50 hover:text-[var(--signal-live)]"
+                        >
+                          {link.label}
+                          <ExternalLink className="h-3 w-3 opacity-70" />
+                        </a>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 {/* Signals */}
                 {result.risk.signals.length > 0 && (
                   <div className="mt-4 border-t border-[var(--border-subtle)] pt-3">
@@ -496,49 +777,80 @@ export function PhoneLookupTab({ waAccounts, onNotify }: PhoneLookupTabProps) {
                 )}
               </div>
 
-              {/* GetContact-style Tag Cloud & Add Tag */}
+              {/* Real-Time Auto-Tags + Local Tag Book */}
               <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <Tag className="h-4 w-4 text-[var(--signal-live)]" />
                     <h2 className="text-sm font-semibold text-[var(--fg-primary)]">
-                      Tag Kontak ({result.tags.length})
+                      Tag Otomatis &amp; Buku Tag ({(result.autoTags?.length ?? 0) + result.tags.length})
                     </h2>
                   </div>
                   <span className="text-[11px] text-[var(--fg-secondary)]">
-                    Disimpan lokal di workspace ini
+                    Gabungan WA Live, API Eksternal &amp; Tag Lokal
                   </span>
                 </div>
 
-                {result.tags.length > 0 ? (
-                  <div className="mt-3 flex flex-wrap gap-2">
-                    {result.tags.map((tag) => (
-                      <div
-                        key={tag.id}
-                        className={`group inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs ${categoryStyle(tag.category)}`}
-                      >
-                        <span className="font-medium">#{tag.label}</span>
-                        <span className="text-[10px] opacity-75">· {categoryLabel(tag.category)}</span>
-                        {tag.note && (
-                          <span className="max-w-[160px] truncate text-[10px] opacity-75" title={tag.note}>
-                            ({tag.note})
-                          </span>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => void handleDeleteTag(tag.id)}
-                          aria-label={`Hapus tag ${tag.label}`}
-                          className="ml-0.5 rounded p-0.5 opacity-60 transition-opacity hover:opacity-100"
+                {/* Real-time Auto-Tags */}
+                {result.autoTags && result.autoTags.length > 0 && (
+                  <div className="mt-3">
+                    <div className="mb-1.5 flex items-center gap-1 text-[10px] font-semibold tracking-wider text-emerald-400 uppercase">
+                      <Sparkles className="h-3 w-3" />
+                      Terdeteksi Otomatis (Real-Time)
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {result.autoTags.map((at, idx) => (
+                        <span
+                          key={`${at.label}-${idx}`}
+                          className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs ${categoryStyle(at.category)}`}
                         >
-                          <Trash2 className="h-3 w-3" />
-                        </button>
-                      </div>
-                    ))}
+                          <span className="font-semibold">#{at.label}</span>
+                          <span className="rounded bg-black/25 px-1.5 py-0.5 text-[10px] opacity-90">
+                            {at.sourceLabel}
+                          </span>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Local Manual Tags */}
+                {result.tags.length > 0 ? (
+                  <div className="mt-3">
+                    <div className="mb-1.5 text-[10px] font-semibold tracking-wider text-[var(--fg-secondary)] uppercase">
+                      Tag Lokal Tersimpan
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {result.tags.map((tag) => (
+                        <div
+                          key={tag.id}
+                          className={`group inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs ${categoryStyle(tag.category)}`}
+                        >
+                          <span className="font-medium">#{tag.label}</span>
+                          <span className="text-[10px] opacity-75">· {categoryLabel(tag.category)}</span>
+                          {tag.note && (
+                            <span className="max-w-[160px] truncate text-[10px] opacity-75" title={tag.note}>
+                              ({tag.note})
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteTag(tag.id)}
+                            aria-label={`Hapus tag ${tag.label}`}
+                            className="ml-0.5 rounded p-0.5 opacity-60 transition-opacity hover:opacity-100"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 ) : (
-                  <p className="mt-3 text-xs text-[var(--fg-secondary)]">
-                    Belum ada tag untuk nomor ini. Tambahkan nama, instansi, kurir, atau peringatan spam di bawah.
-                  </p>
+                  (!result.autoTags || result.autoTags.length === 0) && (
+                    <p className="mt-3 text-xs text-[var(--fg-secondary)]">
+                      Belum ada tag otomatis dari WA/API untuk nomor ini. Hubungkan API Provider di atas untuk cek reputasi otomatis, atau simpan tag manual di bawah.
+                    </p>
+                  )
                 )}
 
                 <form
@@ -549,7 +861,7 @@ export function PhoneLookupTab({ waAccounts, onNotify }: PhoneLookupTabProps) {
                     type="text"
                     value={tagLabel}
                     onChange={(e) => setTagLabel(e.target.value)}
-                    placeholder="Nama / Tag (mis. Kurir JNE, Penipu Pinjol)"
+                    placeholder="Tambah tag manual (mis. Kurir JNE, Penipu Pinjol)"
                     className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs text-[var(--fg-primary)] outline-none focus:border-[var(--signal-live)] sm:col-span-5"
                   />
                   <select
@@ -631,7 +943,7 @@ export function PhoneLookupTab({ waAccounts, onNotify }: PhoneLookupTabProps) {
             </div>
           )}
 
-          <div className="mt-3 max-h-[520px] space-y-2 overflow-y-auto pr-0.5">
+          <div className="mt-3 max-h-[540px] space-y-2 overflow-y-auto pr-0.5">
             {loadingSide && history.length === 0 && directoryTags.length === 0 ? (
               <div className="py-10 text-center text-xs text-[var(--fg-secondary)]">Memuat...</div>
             ) : sideTab === 'history' ? (
@@ -656,6 +968,11 @@ export function PhoneLookupTab({ waAccounts, onNotify }: PhoneLookupTabProps) {
                         {formatRelativeTime(item.lastCheckedAt)}
                       </span>
                     </div>
+                    {item.waBusinessName && (
+                      <div className="mt-0.5 truncate text-[11px] font-medium text-[var(--signal-live)]">
+                        {item.waBusinessName}
+                      </div>
+                    )}
                     <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-[var(--fg-secondary)]">
                       <span>{item.carrierName}</span>
                       <span>·</span>

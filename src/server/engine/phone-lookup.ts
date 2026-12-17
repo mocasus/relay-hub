@@ -1,5 +1,9 @@
 import type {
+  ExternalLookupIntel,
+  PhoneAutoTag,
+  PhoneLookupProviderConfig,
   PhoneLookupResult,
+  PhoneOsintLink,
   PhoneRiskAssessment,
   PhoneTagCategory,
   PhoneTagRecord,
@@ -38,11 +42,9 @@ const COUNTRY_CODES: CountryMeta[] = [
   { code: 'US', dialCode: '1', name: 'Amerika Serikat / Kanada', timezone: 'America/New_York (UTC-5..8)' },
 ];
 
-// Sorted longest dialCode first so 852/886/971 match before 8/9
 const SORTED_COUNTRIES = [...COUNTRY_CODES].sort((a, b) => b.dialCode.length - a.dialCode.length);
 
 const ID_MOBILE_PREFIXES: Record<string, { brand: string; name: string }> = {
-  // Telkomsel
   '0811': { brand: 'Telkomsel', name: 'Telkomsel (Kartu Halo)' },
   '0812': { brand: 'Telkomsel', name: 'Telkomsel (SimPATI / Halo)' },
   '0813': { brand: 'Telkomsel', name: 'Telkomsel (SimPATI)' },
@@ -52,7 +54,6 @@ const ID_MOBILE_PREFIXES: Record<string, { brand: string; name: string }> = {
   '0851': { brand: 'Telkomsel', name: 'Telkomsel / by.U' },
   '0852': { brand: 'Telkomsel', name: 'Telkomsel (Kartu AS)' },
   '0853': { brand: 'Telkomsel', name: 'Telkomsel (Kartu AS)' },
-  // Indosat Ooredoo Hutchison (IM3)
   '0814': { brand: 'Indosat', name: 'Indosat Ooredoo (M2 Broadband)' },
   '0815': { brand: 'Indosat', name: 'Indosat Ooredoo (Mentari / Matrix)' },
   '0816': { brand: 'Indosat', name: 'Indosat Ooredoo (Mentari / Matrix)' },
@@ -60,25 +61,21 @@ const ID_MOBILE_PREFIXES: Record<string, { brand: string; name: string }> = {
   '0856': { brand: 'Indosat', name: 'Indosat Ooredoo (IM3)' },
   '0857': { brand: 'Indosat', name: 'Indosat Ooredoo (IM3)' },
   '0858': { brand: 'Indosat', name: 'Indosat Ooredoo (Mentari)' },
-  // XL Axiata
   '0817': { brand: 'XL Axiata', name: 'XL Axiata' },
   '0818': { brand: 'XL Axiata', name: 'XL Axiata' },
   '0819': { brand: 'XL Axiata', name: 'XL Axiata' },
   '0859': { brand: 'XL Axiata', name: 'XL Axiata' },
   '0877': { brand: 'XL Axiata', name: 'XL Axiata' },
   '0878': { brand: 'XL Axiata', name: 'XL Axiata' },
-  // Axis (XL Axiata)
   '0831': { brand: 'Axis', name: 'Axis (XL Axiata)' },
   '0832': { brand: 'Axis', name: 'Axis (XL Axiata)' },
   '0833': { brand: 'Axis', name: 'Axis (XL Axiata)' },
   '0838': { brand: 'Axis', name: 'Axis (XL Axiata)' },
-  // Tri (3 / IOH)
   '0895': { brand: 'Tri (3)', name: 'Tri (3 Indonesia / IOH)' },
   '0896': { brand: 'Tri (3)', name: 'Tri (3 Indonesia / IOH)' },
   '0897': { brand: 'Tri (3)', name: 'Tri (3 Indonesia / IOH)' },
   '0898': { brand: 'Tri (3)', name: 'Tri (3 Indonesia / IOH)' },
   '0899': { brand: 'Tri (3)', name: 'Tri (3 Indonesia / IOH)' },
-  // Smartfren
   '0881': { brand: 'Smartfren', name: 'Smartfren Telecom' },
   '0882': { brand: 'Smartfren', name: 'Smartfren Telecom' },
   '0883': { brand: 'Smartfren', name: 'Smartfren Telecom' },
@@ -143,10 +140,8 @@ export function normalizePhoneInput(rawInput: string): NormalizedPhoneInfo {
   if (!hasPlus && digitsOnly.startsWith('00') && digitsOnly.length > 8) {
     normalized = digitsOnly.slice(2);
   } else if (!hasPlus && digitsOnly.startsWith('0')) {
-    // Default Indonesian local format (08xx / 021xxx -> 62xxx)
     normalized = `62${digitsOnly.slice(1)}`;
   } else if (!hasPlus && digitsOnly.startsWith('8') && digitsOnly.length >= 9 && digitsOnly.length <= 13) {
-    // User typed 81234567890 without leading 0 or 62
     normalized = `62${digitsOnly}`;
   }
 
@@ -167,7 +162,7 @@ export function normalizePhoneInput(rawInput: string): NormalizedPhoneInfo {
 
   const subscriber = normalized.slice(country.dialCode.length);
   const nationalNumber = country.code === 'ID' ? `0${subscriber}` : subscriber;
-  const e164 = valid ? `+${normalized}` : `+${normalized}`;
+  const e164 = `+${normalized}`;
   const formatted = valid ? formatGroupedDigits(country.dialCode, subscriber) : trimmed;
 
   let carrier: PhoneLookupResult['carrier'] = {
@@ -246,50 +241,286 @@ export function summarizePhoneTags(
   return Array.from(bucket.values()).sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
 }
 
-export interface ExternalReputationData {
-  source: string;
-  fraudScore?: number;
-  voip?: boolean;
-  active?: boolean;
-  carrier?: string;
+export async function fetchExternalLookupIntel(
+  normalizedPhone: string,
+  e164: string,
+  config?: Partial<PhoneLookupProviderConfig>
+): Promise<ExternalLookupIntel | null> {
+  const ipqsKey = (config?.ipqsApiKey || process.env.IPQS_API_KEY || '').trim();
+  const abstractKey = (config?.abstractApiKey || process.env.ABSTRACT_PHONE_API_KEY || '').trim();
+  const customUrl = (config?.customLookupUrl || '').trim();
+
+  if (!ipqsKey && !abstractKey && !customUrl) return null;
+
+  const intel: ExternalLookupIntel = {
+    providersUsed: [],
+    externalTags: [],
+  };
+
+  const jobs: Array<Promise<void>> = [];
+
+  if (ipqsKey) {
+    jobs.push(
+      (async () => {
+        const res = await fetch(
+          `https://www.ipqualityscore.com/api/json/phone/${encodeURIComponent(ipqsKey)}/${encodeURIComponent(normalizedPhone)}`,
+          { signal: AbortSignal.timeout(5_000) }
+        );
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          success?: boolean;
+          name?: string;
+          fraud_score?: number;
+          spammer?: boolean;
+          recent_abuse?: boolean;
+          VOIP?: boolean;
+          active?: boolean;
+          carrier?: string;
+          city?: string;
+          region?: string;
+        };
+        if (!data.success) return;
+        intel.providersUsed.push('IPQualityScore');
+        if (data.name && data.name !== 'N/A') intel.ownerName = data.name.trim();
+        if (typeof data.fraud_score === 'number') intel.fraudScore = data.fraud_score;
+        if (data.spammer) intel.spammer = true;
+        if (data.recent_abuse) intel.recentAbuse = true;
+        if (data.VOIP) intel.voip = true;
+        if (typeof data.active === 'boolean') intel.active = data.active;
+        if (data.carrier && data.carrier !== 'N/A') intel.carrier = data.carrier.trim();
+        if (data.city && data.city !== 'N/A') intel.city = data.city.trim();
+        if (data.region && data.region !== 'N/A') intel.region = data.region.trim();
+      })()
+    );
+  }
+
+  if (abstractKey) {
+    jobs.push(
+      (async () => {
+        const res = await fetch(
+          `https://phonevalidation.abstractapi.com/v1/?api_key=${encodeURIComponent(abstractKey)}&phone=${encodeURIComponent(e164)}`,
+          { signal: AbortSignal.timeout(5_000) }
+        );
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          valid?: boolean;
+          carrier?: string;
+          location?: string;
+          type?: string;
+        };
+        if (data.valid === undefined) return;
+        intel.providersUsed.push('AbstractAPI');
+        if (data.carrier && !intel.carrier) intel.carrier = data.carrier.trim();
+        if (data.location && !intel.region) intel.region = data.location.trim();
+        if (data.type && /voip/i.test(data.type)) intel.voip = true;
+      })()
+    );
+  }
+
+  if (customUrl) {
+    jobs.push(
+      (async () => {
+        let targetUrl = customUrl
+          .replace(/\{\{phone\}\}/g, encodeURIComponent(normalizedPhone))
+          .replace(/\{\{e164\}\}/g, encodeURIComponent(e164));
+        if (targetUrl === customUrl) {
+          const sep = targetUrl.includes('?') ? '&' : '?';
+          targetUrl = `${targetUrl}${sep}phone=${encodeURIComponent(normalizedPhone)}`;
+        }
+        const headers: Record<string, string> = { Accept: 'application/json' };
+        if (config?.customLookupHeaderName?.trim() && config?.customLookupHeaderValue?.trim()) {
+          headers[config.customLookupHeaderName.trim()] = config.customLookupHeaderValue.trim();
+        }
+        const res = await fetch(targetUrl, { headers, signal: AbortSignal.timeout(6_000) });
+        if (!res.ok) return;
+        const data = (await res.json()) as Record<string, unknown>;
+        intel.providersUsed.push('Custom API');
+        const owner =
+          (typeof data.name === 'string' && data.name) ||
+          (typeof data.owner === 'string' && data.owner) ||
+          (typeof data.displayName === 'string' && data.displayName) ||
+          null;
+        if (owner && !intel.ownerName) intel.ownerName = owner.trim();
+        if (typeof data.carrier === 'string' && data.carrier && !intel.carrier) {
+          intel.carrier = data.carrier.trim();
+        }
+        const score =
+          typeof data.fraudScore === 'number'
+            ? data.fraudScore
+            : typeof data.spamScore === 'number'
+              ? data.spamScore
+              : null;
+        if (score !== null && intel.fraudScore === undefined) intel.fraudScore = score;
+        if (data.spam === true || data.spammer === true) intel.spammer = true;
+        const rawTags = Array.isArray(data.tags)
+          ? data.tags
+          : Array.isArray(data.labels)
+            ? data.labels
+            : [];
+        for (const item of rawTags) {
+          const str =
+            typeof item === 'string'
+              ? item.trim()
+              : item && typeof item === 'object' && typeof (item as { name?: unknown }).name === 'string'
+                ? String((item as { name: string }).name).trim()
+                : '';
+          if (str) intel.externalTags?.push(str);
+        }
+      })()
+    );
+  }
+
+  await Promise.allSettled(jobs);
+  return intel.providersUsed.length > 0 ? intel : null;
 }
 
-export async function fetchOptionalExternalReputation(
-  normalizedPhone: string
-): Promise<ExternalReputationData | null> {
-  const apiKey = process.env.IPQS_API_KEY?.trim();
-  if (!apiKey) return null;
-  try {
-    const res = await fetch(
-      `https://www.ipqualityscore.com/api/json/phone/${encodeURIComponent(apiKey)}/${encodeURIComponent(normalizedPhone)}`,
-      { signal: AbortSignal.timeout(4_500) }
-    );
-    if (!res.ok) return null;
-    const data = (await res.json()) as {
-      success?: boolean;
-      fraud_score?: number;
-      VOIP?: boolean;
-      active?: boolean;
-      carrier?: string;
-    };
-    if (!data.success) return null;
-    return {
-      source: 'IPQualityScore',
-      fraudScore: typeof data.fraud_score === 'number' ? data.fraud_score : undefined,
-      voip: Boolean(data.VOIP),
-      active: typeof data.active === 'boolean' ? data.active : undefined,
-      carrier: data.carrier || undefined,
-    };
-  } catch {
-    return null;
+export function buildAutoTags(params: {
+  whatsapp: WhatsAppNumberLookup;
+  external?: ExternalLookupIntel | null;
+}): PhoneAutoTag[] {
+  const { whatsapp, external } = params;
+  const out: PhoneAutoTag[] = [];
+  const seen = new Set<string>();
+  const pushUnique = (tag: PhoneAutoTag) => {
+    const clean = tag.label.trim();
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({ ...tag, label: clean });
+  };
+
+  if (whatsapp.contactName) {
+    pushUnique({
+      label: whatsapp.contactName,
+      category: 'personal',
+      source: 'whatsapp_contact',
+      sourceLabel: 'Kontak WA',
+    });
   }
+  if (whatsapp.verifiedName) {
+    pushUnique({
+      label: whatsapp.verifiedName,
+      category: 'business',
+      source: 'wa_business',
+      sourceLabel: 'WA Business',
+    });
+  }
+  if (whatsapp.pushName) {
+    pushUnique({
+      label: whatsapp.pushName,
+      category: 'personal',
+      source: 'whatsapp_contact',
+      sourceLabel: 'PushName WA',
+    });
+  }
+  if (whatsapp.businessProfile?.category) {
+    pushUnique({
+      label: whatsapp.businessProfile.category,
+      category: 'business',
+      source: 'wa_business',
+      sourceLabel: 'Kategori WA Biz',
+    });
+  }
+  if (external?.ownerName) {
+    pushUnique({
+      label: external.ownerName,
+      category: external.spammer ? 'spam' : 'personal',
+      source: 'external_api',
+      sourceLabel: external.providersUsed[0] ?? 'API Intel',
+    });
+  }
+  if (external?.spammer || external?.recentAbuse) {
+    pushUnique({
+      label: 'Terindikasi Spam / Abuse',
+      category: 'spam',
+      source: 'external_api',
+      sourceLabel: external.providersUsed[0] ?? 'API Intel',
+    });
+  }
+  if (external?.voip) {
+    pushUnique({
+      label: 'Nomor VoIP / Virtual',
+      category: 'other',
+      source: 'external_api',
+      sourceLabel: external.providersUsed[0] ?? 'API Intel',
+    });
+  }
+  for (const t of external?.externalTags ?? []) {
+    pushUnique({
+      label: t,
+      category: /scam|penipu|fraud/i.test(t)
+        ? 'scam'
+        : /spam|telemarket|pinjol/i.test(t)
+          ? 'spam'
+          : /kurir|jne|jnt|sicepat|gojek|grab|shopee/i.test(t)
+            ? 'courier'
+            : 'other',
+      source: 'external_api',
+      sourceLabel: external?.providersUsed.at(-1) ?? 'API Intel',
+    });
+  }
+
+  return out;
+}
+
+export function resolveDisplayName(params: {
+  whatsapp: WhatsAppNumberLookup;
+  external?: ExternalLookupIntel | null;
+  tags: PhoneTagRecord[];
+}): string | null {
+  return (
+    params.whatsapp.contactName ||
+    params.whatsapp.verifiedName ||
+    params.whatsapp.pushName ||
+    params.external?.ownerName ||
+    params.tags[0]?.label ||
+    null
+  );
+}
+
+export function buildOsintLinks(norm: NormalizedPhoneInfo): PhoneOsintLink[] {
+  const localNum = norm.nationalNumber;
+  const e164 = norm.e164;
+  return [
+    {
+      id: 'google-exact',
+      label: 'Cari di Google',
+      url: `https://www.google.com/search?q=${encodeURIComponent(`"${localNum}" OR "${e164}"`)}`,
+      desc: 'Cek jejak nomor di web & media sosial',
+    },
+    {
+      id: 'google-scam',
+      label: 'Cek Laporan Penipuan',
+      url: `https://www.google.com/search?q=${encodeURIComponent(`"${localNum}" penipu OR scam OR spam OR pinjol`)}`,
+      desc: 'Cari laporan publik penipuan/spam',
+    },
+    {
+      id: 'truecaller',
+      label: 'Truecaller Web',
+      url: `https://www.truecaller.com/search/${norm.country.code.toLowerCase()}/${encodeURIComponent(localNum)}`,
+      desc: 'Buka pencarian direktori Truecaller',
+    },
+    {
+      id: 'cekrekening',
+      label: 'CekRekening Kominfo',
+      url: 'https://cekrekening.id/home',
+      desc: 'Portal resmi laporan penipuan Kominfo',
+    },
+    {
+      id: 'wa-direct',
+      label: 'Buka Chat WA',
+      url: `https://wa.me/${norm.normalizedPhone}`,
+      desc: 'Buka langsung di WhatsApp Web / App',
+    },
+  ];
 }
 
 export function assessPhoneRisk(params: {
   whatsapp: WhatsAppNumberLookup;
   tags: PhoneTagRecord[];
   carrier: PhoneLookupResult['carrier'];
-  external?: ExternalReputationData | null;
+  external?: ExternalLookupIntel | null;
 }): PhoneRiskAssessment {
   const { whatsapp, tags, carrier, external } = params;
   let score = 60;
@@ -312,6 +543,14 @@ export function assessPhoneRisk(params: {
     signals.push(`Memiliki ${trustedCount} tag kontak terpercaya di buku tag lokal.`);
   }
 
+  if (whatsapp.contactName) {
+    score += 12;
+    signals.push(`Tersimpan di kontak WhatsApp kamu sebagai "${whatsapp.contactName}".`);
+  } else if (whatsapp.pushName) {
+    score += 6;
+    signals.push(`Terdeteksi PushName WhatsApp "${whatsapp.pushName}".`);
+  }
+
   if (whatsapp.checked) {
     if (whatsapp.registered === true) {
       score += 10;
@@ -330,7 +569,7 @@ export function assessPhoneRisk(params: {
       signals.push('Nomor tidak terdaftar di WhatsApp.');
     }
   } else {
-    signals.push('WhatsApp belum terhubung — cek identitas WA dilewati (hanya analisis operator & tag lokal).');
+    signals.push('WhatsApp belum terhubung — cek identitas WA live dilewati.');
   }
 
   if (carrier.lineType === 'mobile') {
@@ -342,30 +581,38 @@ export function assessPhoneRisk(params: {
   }
 
   if (external) {
+    const srcLabel = external.providersUsed.join(' + ');
     if (typeof external.fraudScore === 'number') {
       if (external.fraudScore >= 80) {
         score -= 40;
-        signals.push(`${external.source}: Skor risiko tinggi (${external.fraudScore}/100).`);
+        signals.push(`${srcLabel}: Skor risiko tinggi (${external.fraudScore}/100).`);
       } else if (external.fraudScore >= 50) {
         score -= 18;
-        signals.push(`${external.source}: Skor risiko sedang (${external.fraudScore}/100).`);
+        signals.push(`${srcLabel}: Skor risiko sedang (${external.fraudScore}/100).`);
       } else {
         score += 10;
-        signals.push(`${external.source}: Reputasi bersih (fraud score ${external.fraudScore}/100).`);
+        signals.push(`${srcLabel}: Reputasi bersih (fraud score ${external.fraudScore}/100).`);
       }
+    }
+    if (external.spammer || external.recentAbuse) {
+      score -= 30;
+      signals.push(`${srcLabel}: Terdeteksi laporan spam / penyalahgunaan terbaru.`);
     }
     if (external.voip) {
       score -= 15;
-      signals.push(`${external.source}: Terdeteksi sebagai nomor VoIP / virtual.`);
+      signals.push(`${srcLabel}: Terdeteksi sebagai nomor VoIP / virtual.`);
+    }
+    if (external.ownerName) {
+      signals.push(`${srcLabel}: Nama terdaftar "${external.ownerName}".`);
     }
   }
 
   score = Math.max(0, Math.min(100, Math.round(score)));
 
   let level: PhoneRiskAssessment['level'] = 'neutral';
-  if (scamCount > 0 || score <= 30) {
+  if (scamCount > 0 || external?.spammer || score <= 30) {
     level = 'danger';
-  } else if (spamCount > 0 || score < 50) {
+  } else if (spamCount > 0 || external?.recentAbuse || score < 50) {
     level = 'caution';
   } else if (score >= 72) {
     level = 'safe';
@@ -375,6 +622,6 @@ export function assessPhoneRisk(params: {
     level,
     trustScore: score,
     signals,
-    externalSource: external?.source ?? null,
+    externalSource: external?.providersUsed.join(', ') ?? null,
   };
 }

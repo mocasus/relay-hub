@@ -97,6 +97,27 @@ function resolveAuthDir(dataDir: string, accountId: string): string {
     : path.join(dataDir, `baileys-auth-${safeId}`);
 }
 
+function resolveContactCachePath(dataDir: string, accountId: string): string {
+  const safeId = accountId.replace(/[^a-zA-Z0-9_-]/g, '') || 'primary';
+  return path.join(dataDir, `wa-contacts-${safeId}.json`);
+}
+
+function extractDigitsFromJid(jid: string | null | undefined): string | null {
+  if (!jid || jid.endsWith('@g.us') || jid.endsWith('@newsletter') || jid.endsWith('@broadcast')) {
+    return null;
+  }
+  const left = jid.split('@')[0]?.split(':')[0] ?? '';
+  const digits = left.replace(/\D/g, '');
+  return digits.length >= 8 && digits.length <= 15 ? digits : null;
+}
+
+interface CachedWaContact {
+  name?: string;
+  notify?: string;
+  verifiedName?: string;
+  updatedAt: number;
+}
+
 export class BaileysSessionManager {
   private sock: WASocket | null = null;
   private status: WhatsAppSessionStatus['status'] = 'DISCONNECTED';
@@ -107,8 +128,96 @@ export class BaileysSessionManager {
   private connecting = false;
   private manualDisconnect = false;
   private reconnectTimer: NodeJS.Timeout | null = null;
+  private contactCache = new Map<string, CachedWaContact>();
+  private contactCacheLoaded = false;
+  private contactSaveTimer: NodeJS.Timeout | null = null;
+  private lastDataDir: string | null = null;
 
   constructor(public readonly accountId: string = 'primary') {}
+
+  private loadContactCache(dataDir: string): void {
+    this.lastDataDir = dataDir;
+    if (this.contactCacheLoaded) return;
+    this.contactCacheLoaded = true;
+    try {
+      const cacheFile = resolveContactCachePath(dataDir, this.accountId);
+      if (!fs.existsSync(cacheFile)) return;
+      const parsed = JSON.parse(fs.readFileSync(cacheFile, 'utf8')) as Record<string, CachedWaContact>;
+      if (parsed && typeof parsed === 'object') {
+        for (const [k, v] of Object.entries(parsed)) {
+          if (v && typeof v === 'object') {
+            this.contactCache.set(k, v);
+          }
+        }
+      }
+    } catch {
+      // ignore corrupted cache
+    }
+  }
+
+  private scheduleSaveContactCache(): void {
+    if (!this.lastDataDir) return;
+    if (this.contactSaveTimer) return;
+    const targetDir = this.lastDataDir;
+    this.contactSaveTimer = setTimeout(() => {
+      this.contactSaveTimer = null;
+      try {
+        const cacheFile = resolveContactCachePath(targetDir, this.accountId);
+        const obj: Record<string, CachedWaContact> = {};
+        // Cap at 5000 most recent entries
+        const entries = Array.from(this.contactCache.entries())
+          .sort((a, b) => (b[1].updatedAt ?? 0) - (a[1].updatedAt ?? 0))
+          .slice(0, 5000);
+        for (const [k, v] of entries) {
+          obj[k] = v;
+        }
+        fs.writeFileSync(cacheFile, JSON.stringify(obj), 'utf8');
+      } catch {
+        // ignore save error
+      }
+    }, 2_000);
+    this.contactSaveTimer.unref?.();
+  }
+
+  private upsertCachedContact(
+    jid: string | null | undefined,
+    patch: { name?: string | null; notify?: string | null; verifiedName?: string | null }
+  ): void {
+    const digits = extractDigitsFromJid(jid);
+    if (!digits) return;
+    const name = patch.name?.trim() || undefined;
+    const notify = patch.notify?.trim() || undefined;
+    const verifiedName = patch.verifiedName?.trim() || undefined;
+    if (!name && !notify && !verifiedName) return;
+
+    const prev = this.contactCache.get(digits);
+    const next: CachedWaContact = {
+      name: name ?? prev?.name,
+      notify: notify ?? prev?.notify,
+      verifiedName: verifiedName ?? prev?.verifiedName,
+      updatedAt: Date.now(),
+    };
+    if (
+      prev &&
+      prev.name === next.name &&
+      prev.notify === next.notify &&
+      prev.verifiedName === next.verifiedName
+    ) {
+      return;
+    }
+    this.contactCache.set(digits, next);
+    this.scheduleSaveContactCache();
+  }
+
+  getCachedContactCount(dataDir?: string): number {
+    if (dataDir) this.loadContactCache(dataDir);
+    return this.contactCache.size;
+  }
+
+  getCachedContact(digits: string, dataDir?: string): CachedWaContact | undefined {
+    if (dataDir) this.loadContactCache(dataDir);
+    return this.contactCache.get(digits.replace(/\D/g, ''));
+  }
 
   hasSavedAuth(dataDir: string): boolean {
     return fs.existsSync(path.join(resolveAuthDir(dataDir, this.accountId), 'creds.json'));
@@ -141,6 +250,7 @@ export class BaileysSessionManager {
 
     const authDir = resolveAuthDir(dataDir, this.accountId);
     fs.mkdirSync(authDir, { recursive: true });
+    this.loadContactCache(dataDir);
 
     try {
       const { state, saveCreds } = await useMultiFileAuthState(authDir);
@@ -183,6 +293,49 @@ export class BaileysSessionManager {
 
       sock.ev.on('creds.update', () => {
         void saveCreds();
+      });
+
+      // Capture real-time WhatsApp contact names, PushNames & verified business names for Phone Lookup
+      sock.ev.on('messaging-history.set', ({ contacts }) => {
+        if (!Array.isArray(contacts)) return;
+        for (const c of contacts) {
+          this.upsertCachedContact(c.id, {
+            name: c.name,
+            notify: c.notify,
+            verifiedName: c.verifiedName,
+          });
+        }
+      });
+
+      sock.ev.on('contacts.upsert', (contacts) => {
+        if (!Array.isArray(contacts)) return;
+        for (const c of contacts) {
+          this.upsertCachedContact(c.id, {
+            name: c.name,
+            notify: c.notify,
+            verifiedName: c.verifiedName,
+          });
+        }
+      });
+
+      sock.ev.on('contacts.update', (updates) => {
+        if (!Array.isArray(updates)) return;
+        for (const c of updates) {
+          this.upsertCachedContact(c.id, {
+            name: c.name,
+            notify: c.notify,
+            verifiedName: c.verifiedName,
+          });
+        }
+      });
+
+      sock.ev.on('messages.upsert', ({ messages }) => {
+        if (!Array.isArray(messages)) return;
+        for (const msg of messages) {
+          if (!msg.pushName) continue;
+          const senderJid = msg.key?.participant || (msg.key?.fromMe ? undefined : msg.key?.remoteJid);
+          this.upsertCachedContact(senderJid, { notify: msg.pushName });
+        }
       });
 
       sock.ev.on('connection.update', (update) => {
@@ -481,8 +634,9 @@ export class BaileysSessionManager {
     return { externalMessageId: res?.key?.id || `baileys-${Date.now()}` };
   }
 
-  async lookupNumber(digits: string): Promise<WhatsAppNumberLookup> {
+  async lookupNumber(digits: string, dataDir?: string): Promise<WhatsAppNumberLookup> {
     const clean = digits.replace(/\D/g, '');
+    const cached = this.getCachedContact(clean, dataDir);
     if (!this.sock || this.status !== 'CONNECTED') {
       return {
         checked: false,
@@ -490,10 +644,13 @@ export class BaileysSessionManager {
         accountId: this.accountId,
         registered: null,
         jid: null,
+        contactName: cached?.name ?? null,
+        pushName: cached?.notify ?? null,
+        verifiedName: cached?.verifiedName ?? null,
         profilePicUrl: null,
         about: null,
         aboutSetAt: null,
-        isBusiness: false,
+        isBusiness: Boolean(cached?.verifiedName),
         businessProfile: null,
         error: 'Sesi WhatsApp belum terhubung.',
       };
@@ -513,6 +670,9 @@ export class BaileysSessionManager {
           accountId: this.accountId,
           registered: false,
           jid: null,
+          contactName: cached?.name ?? null,
+          pushName: cached?.notify ?? null,
+          verifiedName: cached?.verifiedName ?? null,
           profilePicUrl: null,
           about: null,
           aboutSetAt: null,
@@ -523,6 +683,7 @@ export class BaileysSessionManager {
 
       const jid = hit.jid;
       const sock = this.sock;
+      const hitCached = this.getCachedContact(jid, dataDir) ?? cached;
 
       const [picRes, statusRes, bizRes] = await Promise.allSettled([
         withTimeout(
@@ -591,10 +752,13 @@ export class BaileysSessionManager {
         accountId: this.accountId,
         registered: true,
         jid,
+        contactName: hitCached?.name ?? null,
+        pushName: hitCached?.notify ?? null,
+        verifiedName: hitCached?.verifiedName ?? null,
         profilePicUrl,
         about,
         aboutSetAt,
-        isBusiness,
+        isBusiness: isBusiness || Boolean(hitCached?.verifiedName),
         businessProfile,
       };
     } catch (err) {
@@ -604,10 +768,13 @@ export class BaileysSessionManager {
         accountId: this.accountId,
         registered: null,
         jid: null,
+        contactName: cached?.name ?? null,
+        pushName: cached?.notify ?? null,
+        verifiedName: cached?.verifiedName ?? null,
         profilePicUrl: null,
         about: null,
         aboutSetAt: null,
-        isBusiness: false,
+        isBusiness: Boolean(cached?.verifiedName),
         businessProfile: null,
         error: err instanceof Error ? err.message : String(err),
       };
@@ -668,8 +835,12 @@ class LocalBaileysPool {
     return this.getSession(accountId).publish(channelRef, payload);
   }
 
-  lookupNumber(digits: string, accountId = 'primary'): Promise<WhatsAppNumberLookup> {
-    return this.getSession(accountId).lookupNumber(digits);
+  lookupNumber(digits: string, accountId = 'primary', dataDir?: string): Promise<WhatsAppNumberLookup> {
+    return this.getSession(accountId).lookupNumber(digits, dataDir);
+  }
+
+  getCachedContactCount(accountId = 'primary', dataDir?: string): number {
+    return this.getSession(accountId).getCachedContactCount(dataDir);
   }
 
   async disconnectAll(dataDir: string): Promise<void> {

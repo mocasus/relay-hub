@@ -85,8 +85,11 @@ import {
 } from '../catalog/index.js';
 import {
   assessPhoneRisk,
-  fetchOptionalExternalReputation,
+  buildAutoTags,
+  buildOsintLinks,
+  fetchExternalLookupIntel,
   normalizePhoneInput,
+  resolveDisplayName,
   summarizePhoneTags,
 } from '../engine/phone-lookup.js';
 
@@ -3134,6 +3137,58 @@ export function createApiRouter(deps: {
     note: z.string().trim().max(240).optional(),
   });
 
+  const maskSecret = (val: string): string => {
+    const clean = val.trim();
+    if (!clean) return '';
+    if (clean.length <= 6) return '••••••';
+    return `${clean.slice(0, 3)}••••${clean.slice(-3)}`;
+  };
+
+  const buildPublicLookupConfig = () => {
+    const cfg = repo.getPhoneLookupConfig();
+    const effectiveIpqs = cfg.ipqsApiKey || process.env.IPQS_API_KEY?.trim() || '';
+    const effectiveAbstract = cfg.abstractApiKey || process.env.ABSTRACT_PHONE_API_KEY?.trim() || '';
+    return {
+      hasIpqsKey: Boolean(effectiveIpqs),
+      ipqsKeyPreview: maskSecret(effectiveIpqs),
+      hasAbstractKey: Boolean(effectiveAbstract),
+      abstractKeyPreview: maskSecret(effectiveAbstract),
+      customLookupUrl: cfg.customLookupUrl,
+      customLookupHeaderName: cfg.customLookupHeaderName,
+      hasCustomHeaderValue: Boolean(cfg.customLookupHeaderValue),
+      waCachedContacts: localBaileys.getCachedContactCount('primary', dataDir),
+    };
+  };
+
+  const phoneLookupConfigSchema = z.object({
+    ipqsApiKey: z.string().max(200).optional(),
+    abstractApiKey: z.string().max(200).optional(),
+    customLookupUrl: z.string().max(500).optional(),
+    customLookupHeaderName: z.string().max(100).optional(),
+    customLookupHeaderValue: z.string().max(300).optional(),
+  });
+
+  router.get('/phone-lookup/config', (_req: Request, res: Response) => {
+    res.json({ config: buildPublicLookupConfig() });
+  });
+
+  router.put('/phone-lookup/config', (req: Request, res: Response) => {
+    try {
+      const parsed = phoneLookupConfigSchema.parse(req.body ?? {});
+      if (parsed.customLookupUrl && parsed.customLookupUrl.trim()) {
+        const u = new URL(parsed.customLookupUrl.trim().replace(/\{\{phone\}\}|\{\{e164\}\}/g, '6281234567890'));
+        if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+          res.status(400).json({ error: 'Custom Lookup URL harus diawali http:// atau https://' });
+          return;
+        }
+      }
+      repo.savePhoneLookupConfig(parsed);
+      res.json({ ok: true, config: buildPublicLookupConfig() });
+    } catch (err) {
+      res.status(400).json({ error: errorMessage(err) });
+    }
+  });
+
   router.post('/phone-lookup', async (req: Request, res: Response) => {
     try {
       const parsed = phoneLookupSchema.parse(req.body ?? {});
@@ -3153,9 +3208,10 @@ export function createApiRouter(deps: {
         wsAccounts[0]?.id ||
         'primary';
 
+      const providerCfg = repo.getPhoneLookupConfig();
       const [whatsapp, external] = await Promise.all([
-        localBaileys.lookupNumber(norm.normalizedPhone, preferredAccountId),
-        fetchOptionalExternalReputation(norm.normalizedPhone),
+        localBaileys.lookupNumber(norm.normalizedPhone, preferredAccountId, dataDir),
+        fetchExternalLookupIntel(norm.normalizedPhone, norm.e164, providerCfg),
       ]);
 
       const effectiveCarrier =
@@ -3165,6 +3221,9 @@ export function createApiRouter(deps: {
 
       const tags = repo.listPhoneTags(norm.normalizedPhone, workspaceId);
       const tagSummary = summarizePhoneTags(tags);
+      const autoTags = buildAutoTags({ whatsapp, external });
+      const displayName = resolveDisplayName({ whatsapp, external, tags });
+      const osintLinks = buildOsintLinks(norm);
       const risk = assessPhoneRisk({
         whatsapp,
         tags,
@@ -3172,7 +3231,11 @@ export function createApiRouter(deps: {
         external,
       });
 
-      const waBizName = whatsapp.businessProfile?.category || whatsapp.businessProfile?.description?.slice(0, 60) || null;
+      const waBizName =
+        displayName ||
+        whatsapp.businessProfile?.category ||
+        whatsapp.businessProfile?.description?.slice(0, 60) ||
+        null;
       repo.recordPhoneLookupHistory({
         workspaceId,
         normalizedPhone: norm.normalizedPhone,
@@ -3190,12 +3253,16 @@ export function createApiRouter(deps: {
         e164: norm.e164,
         formatted: norm.formatted,
         nationalNumber: norm.nationalNumber,
+        displayName,
         country: norm.country,
         carrier: effectiveCarrier,
         whatsapp,
+        external,
         risk,
+        autoTags,
         tags,
         tagSummary,
+        osintLinks,
         checkedAt: new Date().toISOString(),
       });
     } catch (err) {

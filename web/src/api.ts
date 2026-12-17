@@ -16,6 +16,8 @@ import type {
   NormalizedPost,
   OverviewResponse,
   PhoneLookupHistoryRecord,
+  PhoneLookupProviderConfig,
+  PhoneLookupProviderConfigPublic,
   PhoneLookupResult,
   PhoneTagCategory,
   PhoneTagRecord,
@@ -819,6 +821,13 @@ export const api = {
   deletePhoneTag: (id: string) =>
     apiRequest<{ deleted: boolean }>(`/api/phone-lookup/tags/${encodeURIComponent(id)}`, {
       method: 'DELETE',
+    }),
+  getPhoneLookupConfig: () =>
+    apiRequest<{ config: PhoneLookupProviderConfigPublic }>('/api/phone-lookup/config'),
+  updatePhoneLookupConfig: (patch: Partial<PhoneLookupProviderConfig>) =>
+    apiRequest<{ ok: boolean; config: PhoneLookupProviderConfigPublic }>('/api/phone-lookup/config', {
+      method: 'PUT',
+      body: JSON.stringify(patch),
     }),
 };
 

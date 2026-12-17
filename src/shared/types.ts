@@ -756,12 +756,62 @@ export interface WhatsAppNumberLookup {
   accountId: string;
   registered: boolean | null;
   jid: string | null;
+  contactName?: string | null;
+  pushName?: string | null;
+  verifiedName?: string | null;
   profilePicUrl: string | null;
   about: string | null;
   aboutSetAt: string | null;
   isBusiness: boolean;
   businessProfile: WhatsAppBusinessProfileInfo | null;
   error?: string;
+}
+
+export interface PhoneAutoTag {
+  label: string;
+  category: PhoneTagCategory;
+  source: 'whatsapp_contact' | 'wa_business' | 'external_api';
+  sourceLabel: string;
+}
+
+export interface ExternalLookupIntel {
+  providersUsed: string[];
+  ownerName?: string | null;
+  city?: string | null;
+  region?: string | null;
+  carrier?: string | null;
+  fraudScore?: number | null;
+  spammer?: boolean;
+  recentAbuse?: boolean;
+  voip?: boolean;
+  active?: boolean | null;
+  externalTags?: string[];
+}
+
+export interface PhoneOsintLink {
+  id: string;
+  label: string;
+  url: string;
+  desc: string;
+}
+
+export interface PhoneLookupProviderConfig {
+  ipqsApiKey: string;
+  abstractApiKey: string;
+  customLookupUrl: string;
+  customLookupHeaderName: string;
+  customLookupHeaderValue: string;
+}
+
+export interface PhoneLookupProviderConfigPublic {
+  hasIpqsKey: boolean;
+  ipqsKeyPreview: string;
+  hasAbstractKey: boolean;
+  abstractKeyPreview: string;
+  customLookupUrl: string;
+  customLookupHeaderName: string;
+  hasCustomHeaderValue: boolean;
+  waCachedContacts: number;
 }
 
 export interface PhoneRiskAssessment {
@@ -778,6 +828,7 @@ export interface PhoneLookupResult {
   e164: string;
   formatted: string;
   nationalNumber: string;
+  displayName?: string | null;
   country: {
     code: string;
     dialCode: string;
@@ -792,8 +843,11 @@ export interface PhoneLookupResult {
     region?: string;
   };
   whatsapp: WhatsAppNumberLookup;
+  external?: ExternalLookupIntel | null;
   risk: PhoneRiskAssessment;
+  autoTags: PhoneAutoTag[];
   tags: PhoneTagRecord[];
   tagSummary: Array<{ label: string; category: PhoneTagCategory; count: number }>;
+  osintLinks: PhoneOsintLink[];
   checkedAt: string;
 }

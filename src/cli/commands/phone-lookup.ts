@@ -44,6 +44,7 @@ function buildLookupCardText(res: PhoneLookupResult, color: boolean): string {
       : s.warn('○ Tidak terdaftar di WhatsApp');
 
   const rows: Array<[string, string]> = [
+    ...(res.displayName ? [['Nama', s.bold(s.live(res.displayName))] as [string, string]] : []),
     ['Nomor', `${s.bold(s.primary(res.formatted))}  ${s.muted(`(${res.e164})`)}`],
     ['Negara', `${res.country.name}  ${s.muted(res.country.timezone)}`],
     ['Operator', `${res.carrier.name}  ${s.muted(`[${res.carrier.lineType}]`)}`],
@@ -51,6 +52,12 @@ function buildLookupCardText(res: PhoneLookupResult, color: boolean): string {
     ['Kepercayaan', formatRiskBadge(res.risk, color)],
   ];
 
+  if (res.whatsapp.contactName) {
+    rows.push(['Kontak WA', s.primary(res.whatsapp.contactName)]);
+  }
+  if (res.whatsapp.pushName && res.whatsapp.pushName !== res.whatsapp.contactName) {
+    rows.push(['PushName WA', s.secondary(res.whatsapp.pushName)]);
+  }
   if (res.whatsapp.about) {
     rows.push(['Bio WA', s.secondary(res.whatsapp.about)]);
   }
@@ -60,6 +67,27 @@ function buildLookupCardText(res: PhoneLookupResult, color: boolean): string {
     if (bp.description) rows.push(['Deskripsi', s.secondary(bp.description.slice(0, 120))]);
     if (bp.website && bp.website.length > 0) rows.push(['Website', s.live(bp.website[0])]);
     if (bp.address) rows.push(['Alamat', s.secondary(bp.address)]);
+  }
+  if (res.external && res.external.providersUsed.length > 0) {
+    const extParts = [
+      res.external.ownerName ? `Nama: ${res.external.ownerName}` : '',
+      typeof res.external.fraudScore === 'number' ? `Fraud ${res.external.fraudScore}/100` : '',
+      res.external.city || res.external.region
+        ? [res.external.city, res.external.region].filter(Boolean).join(', ')
+        : '',
+      res.external.voip ? 'VoIP' : '',
+    ].filter(Boolean);
+    if (extParts.length > 0) {
+      rows.push([`Intel (${res.external.providersUsed[0]})`, s.secondary(extParts.join(' · '))]);
+    }
+  }
+
+  if (res.autoTags && res.autoTags.length > 0) {
+    const autoPills = res.autoTags
+      .slice(0, 8)
+      .map((t) => `${s.live(`#${t.label}`)} ${s.muted(`[${t.sourceLabel}]`)}`)
+      .join('  ');
+    rows.push(['Auto-Tag Live', autoPills]);
   }
 
   if (res.tagSummary.length > 0) {
@@ -73,9 +101,9 @@ function buildLookupCardText(res: PhoneLookupResult, color: boolean): string {
         return s.primary(badge);
       })
       .join('  ');
-    rows.push(['Tag Kontak', tagPills]);
-  } else {
-    rows.push(['Tag Kontak', s.muted('Belum ada tag lokal tersimpan')]);
+    rows.push(['Tag Lokal', tagPills]);
+  } else if (!res.autoTags || res.autoTags.length === 0) {
+    rows.push(['Tag Kontak', s.muted('Belum ada tag ditemukan')]);
   }
 
   const lines = [formatKeyValue(rows, { color })];

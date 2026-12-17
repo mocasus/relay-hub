@@ -18,6 +18,7 @@ import type {
   MediaUploadRecord,
   NormalizedPost,
   PhoneLookupHistoryRecord,
+  PhoneLookupProviderConfig,
   PhoneTagCategory,
   PhoneTagRecord,
   RelayMode,
@@ -2413,5 +2414,50 @@ export class RelayRepository {
       tagCount: Number(r.tag_count ?? 0),
       lastCheckedAt: String(r.last_checked_at),
     }));
+  }
+
+  getPhoneLookupConfig(): PhoneLookupProviderConfig {
+    const raw = this.getSettingRaw('phoneLookupProviders');
+    const defaults: PhoneLookupProviderConfig = {
+      ipqsApiKey: '',
+      abstractApiKey: '',
+      customLookupUrl: '',
+      customLookupHeaderName: '',
+      customLookupHeaderValue: '',
+    };
+    if (!raw) return defaults;
+    try {
+      const parsed = JSON.parse(raw) as Partial<PhoneLookupProviderConfig>;
+      return {
+        ipqsApiKey: typeof parsed.ipqsApiKey === 'string' ? parsed.ipqsApiKey : '',
+        abstractApiKey: typeof parsed.abstractApiKey === 'string' ? parsed.abstractApiKey : '',
+        customLookupUrl: typeof parsed.customLookupUrl === 'string' ? parsed.customLookupUrl : '',
+        customLookupHeaderName:
+          typeof parsed.customLookupHeaderName === 'string' ? parsed.customLookupHeaderName : '',
+        customLookupHeaderValue:
+          typeof parsed.customLookupHeaderValue === 'string' ? parsed.customLookupHeaderValue : '',
+      };
+    } catch {
+      return defaults;
+    }
+  }
+
+  savePhoneLookupConfig(patch: Partial<PhoneLookupProviderConfig>): PhoneLookupProviderConfig {
+    const current = this.getPhoneLookupConfig();
+    const next: PhoneLookupProviderConfig = {
+      ipqsApiKey: patch.ipqsApiKey !== undefined ? patch.ipqsApiKey.trim() : current.ipqsApiKey,
+      abstractApiKey: patch.abstractApiKey !== undefined ? patch.abstractApiKey.trim() : current.abstractApiKey,
+      customLookupUrl: patch.customLookupUrl !== undefined ? patch.customLookupUrl.trim() : current.customLookupUrl,
+      customLookupHeaderName:
+        patch.customLookupHeaderName !== undefined
+          ? patch.customLookupHeaderName.trim()
+          : current.customLookupHeaderName,
+      customLookupHeaderValue:
+        patch.customLookupHeaderValue !== undefined
+          ? patch.customLookupHeaderValue.trim()
+          : current.customLookupHeaderValue,
+    };
+    this.setSettingRaw('phoneLookupProviders', JSON.stringify(next));
+    return next;
   }
 }
