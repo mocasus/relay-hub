@@ -1334,6 +1334,7 @@ export function App() {
                 <InboxTab
                   inboxVersion={inboxVersion}
                   onUnreadChange={setInboxUnread}
+                  onOpenSettings={() => selectTab('settings')}
                   onNotify={notify}
                 />
               )}

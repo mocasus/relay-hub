@@ -1,8 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import { useShouldReduceMotion } from '@animate-ui/react/utils/motion';
 import {
   AlertCircle,
+  ArrowLeft,
+  ArrowUpRight,
   BadgeCheck,
+  Check,
   CheckCheck,
+  Copy,
   Inbox,
   Mail,
   MessageCircle,
@@ -10,11 +16,14 @@ import {
   RefreshCw,
   Search,
   Send,
+  Settings,
+  Sparkles,
   Trash2,
   User,
   Users,
   Wifi,
   WifiOff,
+  X,
 } from 'lucide-react';
 import type {
   WaInboxChatSummary,
@@ -23,11 +32,13 @@ import type {
   XDmConversation,
   XDmMessage,
 } from '../../../src/shared/types';
-import { api, formatRelativeTime, formatTime } from '../api';
+import { api, formatRelativeTime } from '../api';
+import { playSfx } from '../utils/sfx';
 
 interface InboxTabProps {
   inboxVersion: number;
   onUnreadChange: (count: number) => void;
+  onOpenSettings?: () => void;
   onNotify: (msg: string, isError?: boolean) => void;
 }
 
@@ -46,6 +57,22 @@ const X_MEDIA_BADGE: Record<NonNullable<XDmMessage['mediaType']>, string> = {
   tweet: 'Tweet',
 };
 
+const QUICK_REPLIES = [
+  'Siap kak, terima kasih!',
+  'Sebentar ya, lagi aku cek dulu.',
+  'Oke, sudah diproses ya.',
+  'Boleh kirim detailnya kak?',
+];
+
+const AVATAR_TONES = [
+  'bg-emerald-500/15 text-emerald-400 border-emerald-500/25',
+  'bg-sky-500/15 text-sky-400 border-sky-500/25',
+  'bg-violet-500/15 text-violet-400 border-violet-500/25',
+  'bg-amber-500/15 text-amber-400 border-amber-500/25',
+  'bg-rose-500/15 text-rose-400 border-rose-500/25',
+  'bg-teal-500/15 text-teal-400 border-teal-500/25',
+];
+
 function getInitials(name: string): string {
   const clean = name.trim();
   if (!clean) return '?';
@@ -54,11 +81,93 @@ function getInitials(name: string): string {
   return clean.slice(0, 2).toUpperCase();
 }
 
-export function InboxTab({ inboxVersion, onUnreadChange, onNotify }: InboxTabProps) {
+function getAvatarTone(seed: string): string {
+  let hash = 0;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+  }
+  return AVATAR_TONES[hash % AVATAR_TONES.length];
+}
+
+function parseIsoDate(iso: string): Date {
+  const d = new Date(iso.endsWith('Z') || iso.includes('+') ? iso : `${iso}Z`);
+  return Number.isNaN(d.getTime()) ? new Date() : d;
+}
+
+function formatClock(iso: string): string {
+  return new Intl.DateTimeFormat('id-ID', {
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(parseIsoDate(iso));
+}
+
+function formatDayDivider(iso: string): string {
+  const date = parseIsoDate(iso);
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startOfDate = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const diffDays = Math.round((startOfToday - startOfDate) / 86_400_000);
+  if (diffDays === 0) return 'Hari ini';
+  if (diffDays === 1) return 'Kemarin';
+  return new Intl.DateTimeFormat('id-ID', {
+    day: 'numeric',
+    month: 'short',
+    year: date.getFullYear() === now.getFullYear() ? undefined : 'numeric',
+  }).format(date);
+}
+
+function sameCalendarDay(aIso: string, bIso: string): boolean {
+  const a = parseIsoDate(aIso);
+  const b = parseIsoDate(bIso);
+  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+}
+
+function ConversationSkeletonList() {
+  return (
+    <div className="space-y-1 p-2">
+      {Array.from({ length: 6 }).map((_, idx) => (
+        <div key={idx} className="flex items-center gap-3 rounded-xl px-2.5 py-2.5">
+          <div className="h-10 w-10 shrink-0 animate-pulse rounded-full bg-[var(--bg-elevated)]" />
+          <div className="min-w-0 flex-1 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="h-3 w-28 animate-pulse rounded bg-[var(--bg-elevated)]" />
+              <div className="h-2.5 w-10 animate-pulse rounded bg-[var(--bg-elevated)]" />
+            </div>
+            <div className="h-2.5 w-4/5 animate-pulse rounded bg-[var(--bg-elevated)]/80" />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function ThreadSkeleton() {
+  return (
+    <div className="space-y-4 px-5 py-6">
+      {[false, true, false, false, true].map((mine, i) => (
+        <div key={i} className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
+          <div
+            className={`h-12 animate-pulse rounded-2xl ${
+              mine
+                ? 'w-52 bg-[var(--signal-live-bg)]'
+                : 'w-64 border border-[var(--border-hairline)] bg-[var(--bg-surface)]'
+            }`}
+          />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotify }: InboxTabProps) {
+  const prefersReducedMotion = useShouldReduceMotion();
   const [channel, setChannel] = useState<'x' | 'wa'>('x');
+  const [mobilePane, setMobilePane] = useState<'list' | 'thread'>('list');
+  const [copiedId, setCopiedId] = useState(false);
+  const [showQuickReplies, setShowQuickReplies] = useState(false);
 
   // --- X (Twitter) DM state ---
-  const [xFilter, setXFilter] = useState<'trusted' | 'requests' | 'all'>('all');
+  const [xFilter, setXFilter] = useState<'all' | 'trusted' | 'requests'>('all');
   const [xSearch, setXSearch] = useState('');
   const [xConfigured, setXConfigured] = useState(true);
   const [xSelfHandle, setXSelfHandle] = useState<string | null>(null);
@@ -75,9 +184,10 @@ export function InboxTab({ inboxVersion, onUnreadChange, onNotify }: InboxTabPro
   const [newXText, setNewXText] = useState('');
   const [sendingNewX, setSendingNewX] = useState(false);
   const xBottomRef = useRef<HTMLDivElement | null>(null);
+  const xTextareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   // --- WhatsApp Inbox state ---
-  const [waFilter, setWaFilter] = useState<'all' | 'dm' | 'group'>('dm');
+  const [waFilter, setWaFilter] = useState<'dm' | 'group' | 'all'>('dm');
   const [waSearch, setWaSearch] = useState('');
   const [waChats, setWaChats] = useState<WaInboxChatSummary[]>([]);
   const [waStatus, setWaStatus] = useState<WhatsAppSessionStatus | null>(null);
@@ -92,8 +202,8 @@ export function InboxTab({ inboxVersion, onUnreadChange, onNotify }: InboxTabPro
   const [newWaMsg, setNewWaMsg] = useState('');
   const [sendingNewWa, setSendingNewWa] = useState(false);
   const waBottomRef = useRef<HTMLDivElement | null>(null);
+  const waTextareaRef = useRef<HTMLTextAreaElement | null>(null);
 
-  // Load X DM Inbox
   const loadXInbox = useCallback(
     async (silent = false) => {
       if (!silent) setLoadingXConvs(true);
@@ -126,9 +236,13 @@ export function InboxTab({ inboxVersion, onUnreadChange, onNotify }: InboxTabPro
       try {
         const res = await api.getXDmConversation(conversationId);
         setXMessages(res.messages);
-        setXConvs((prev) =>
-          prev.map((c) => (c.conversationId === conversationId ? { ...c, unread: false } : c))
-        );
+        setXConvs((prev) => {
+          const next = prev.map((c) =>
+            c.conversationId === conversationId ? { ...c, unread: false } : c
+          );
+          onUnreadChange(next.filter((c) => c.unread).length);
+          return next;
+        });
       } catch (err) {
         if (!silent) {
           onNotify(err instanceof Error ? err.message : 'Gagal memuat isi DM X.', true);
@@ -137,10 +251,9 @@ export function InboxTab({ inboxVersion, onUnreadChange, onNotify }: InboxTabPro
         if (!silent) setLoadingXMsgs(false);
       }
     },
-    [onNotify]
+    [onNotify, onUnreadChange]
   );
 
-  // Load WA Inbox
   const loadWaChats = useCallback(
     async (silent = false) => {
       if (!silent) setLoadingWaChats(true);
@@ -200,7 +313,16 @@ export function InboxTab({ inboxVersion, onUnreadChange, onNotify }: InboxTabPro
       void loadWaChats(true);
       if (selectedWaJid) void loadWaMessages(selectedWaJid, true);
     }
-  }, [inboxVersion, channel, loadXInbox, loadXConversation, selectedXId, loadWaChats, loadWaMessages, selectedWaJid]);
+  }, [
+    inboxVersion,
+    channel,
+    loadXInbox,
+    loadXConversation,
+    selectedXId,
+    loadWaChats,
+    loadWaMessages,
+    selectedWaJid,
+  ]);
 
   useEffect(() => {
     if (channel !== 'x' || !selectedXId) return;
@@ -214,15 +336,37 @@ export function InboxTab({ inboxVersion, onUnreadChange, onNotify }: InboxTabPro
 
   useEffect(() => {
     if (channel === 'x') {
-      xBottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+      xBottomRef.current?.scrollIntoView({ behavior: prefersReducedMotion ? 'auto' : 'smooth', block: 'end' });
     }
-  }, [channel, xMessages.length, selectedXId]);
+  }, [channel, xMessages.length, selectedXId, prefersReducedMotion]);
 
   useEffect(() => {
     if (channel === 'wa') {
-      waBottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+      waBottomRef.current?.scrollIntoView({ behavior: prefersReducedMotion ? 'auto' : 'smooth', block: 'end' });
     }
-  }, [channel, waMessages.length, selectedWaJid]);
+  }, [channel, waMessages.length, selectedWaJid, prefersReducedMotion]);
+
+  // Auto-size reply textareas smoothly
+  useEffect(() => {
+    const el = xTextareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(132, Math.max(40, el.scrollHeight))}px`;
+  }, [xReplyText]);
+
+  useEffect(() => {
+    const el = waTextareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(132, Math.max(40, el.scrollHeight))}px`;
+  }, [waReplyText]);
+
+  const xCounts = useMemo(() => {
+    const trusted = xConvs.filter((c) => c.trusted).length;
+    const requests = xConvs.length - trusted;
+    const unread = xConvs.filter((c) => c.unread).length;
+    return { all: xConvs.length, trusted, requests, unread };
+  }, [xConvs]);
 
   const filteredXConvs = useMemo(() => {
     const q = xSearch.trim().toLowerCase();
@@ -259,6 +403,17 @@ export function InboxTab({ inboxVersion, onUnreadChange, onNotify }: InboxTabPro
     [waChats, selectedWaJid]
   );
 
+  const handleCopyText = async (value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedId(true);
+      playSfx('pop');
+      setTimeout(() => setCopiedId(false), 1600);
+    } catch {
+      onNotify('Gagal menyalin ke clipboard.', true);
+    }
+  };
+
   const handleSendXReply = async () => {
     if (!activeXConv) return;
     const text = xReplyText.trim();
@@ -270,7 +425,9 @@ export function InboxTab({ inboxVersion, onUnreadChange, onNotify }: InboxTabPro
         text,
       });
       setXReplyText('');
+      setShowQuickReplies(false);
       setXMessages((prev) => [...prev, res.message]);
+      playSfx('success');
       void loadXInbox(true);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Gagal mengirim balasan DM X.', true);
@@ -289,9 +446,11 @@ export function InboxTab({ inboxVersion, onUnreadChange, onNotify }: InboxTabPro
       setNewXHandle('');
       setNewXText('');
       setShowNewXDm(false);
+      playSfx('success');
       onNotify(`DM X terkirim ke @${handle}!`);
       await loadXInbox(true);
       setSelectedXId(res.conversationId);
+      setMobilePane('thread');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Gagal mengirim DM X baru.', true);
     } finally {
@@ -312,7 +471,9 @@ export function InboxTab({ inboxVersion, onUnreadChange, onNotify }: InboxTabPro
         senderName: activeWaChat.senderName,
       });
       setWaReplyText('');
+      setShowQuickReplies(false);
       setWaMessages((prev) => [...prev, res.message]);
+      playSfx('success');
       void loadWaChats(true);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Gagal mengirim balasan WA.', true);
@@ -331,9 +492,11 @@ export function InboxTab({ inboxVersion, onUnreadChange, onNotify }: InboxTabPro
       setNewWaPhone('');
       setNewWaMsg('');
       setShowNewWaDm(false);
+      playSfx('success');
       onNotify('DM WhatsApp terkirim!');
       await loadWaChats(true);
       setSelectedWaJid(res.message.chatJid);
+      setMobilePane('thread');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Gagal mengirim DM WA.', true);
     } finally {
@@ -347,648 +510,1064 @@ export function InboxTab({ inboxVersion, onUnreadChange, onNotify }: InboxTabPro
       setWaChats([]);
       setWaMessages([]);
       setSelectedWaJid(null);
-      onNotify('Riwayat inbox WA dibersihkan.');
+      onNotify('Riwayat inbox WA lokal dibersihkan.');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Gagal membersihkan inbox WA.', true);
     }
   };
 
   const waConnected = waStatus?.status === 'CONNECTED';
+  const springPill = { type: 'spring' as const, stiffness: 460, damping: 34 };
 
   return (
-    <div className="space-y-4">
-      {/* Header + Channel Switcher */}
+    <div className="space-y-3.5">
+      {/* Compact Command Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-lg font-semibold tracking-tight text-[var(--fg-primary)]">
-            {channel === 'x' ? 'Inbox & Balas DM X (Twitter)' : 'Inbox & Balas DM WhatsApp'}
-          </h2>
-          <p className="text-xs text-[var(--fg-secondary)]">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h2 className="text-lg font-semibold tracking-tight text-[var(--fg-primary)]">
+              {channel === 'x' ? 'Inbox DM X' : 'Inbox WhatsApp'}
+            </h2>
+            {channel === 'x' && xSelfHandle && (
+              <span
+                style={{
+                  color: 'var(--signal-live)',
+                  backgroundColor: 'var(--signal-live-bg)',
+                  borderColor: 'var(--signal-live-border)',
+                }}
+                className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-medium"
+              >
+                <span
+                  style={{ backgroundColor: 'var(--signal-live)' }}
+                  className="h-1.5 w-1.5 rounded-full"
+                />
+                @{xSelfHandle}
+              </span>
+            )}
+            {channel === 'wa' && (
+              <span
+                style={
+                  waConnected
+                    ? {
+                        color: 'var(--signal-live)',
+                        backgroundColor: 'var(--signal-live-bg)',
+                        borderColor: 'var(--signal-live-border)',
+                      }
+                    : undefined
+                }
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-medium ${
+                  waConnected
+                    ? ''
+                    : 'border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--fg-secondary)]'
+                }`}
+              >
+                {waConnected ? <Wifi className="h-3 w-3" /> : <WifiOff className="h-3 w-3" />}
+                {waConnected ? `+${waStatus?.phone ?? ''}` : waStatus?.status || 'Offline'}
+              </span>
+            )}
+          </div>
+          <p className="mt-0.5 text-xs text-[var(--fg-secondary)]">
             {channel === 'x' ? (
               <>
-                Baca &amp; balas DM akun X langsung dari Web Dashboard atau lewat bot WA dengan{' '}
-                <code className="font-mono text-[var(--accent)]">.dm</code>,{' '}
-                <code className="font-mono text-[var(--accent)]">.dm 1</code>, dan{' '}
-                <code className="font-mono text-[var(--accent)]">.balas 1/@user pesan</code>.
+                Balas DM X langsung di sini atau dari WhatsApp Bot:{' '}
+                <code className="rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--fg-primary)]">
+                  .dm
+                </code>{' '}
+                <code className="rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--fg-primary)]">
+                  .dm 1
+                </code>{' '}
+                <code className="rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--fg-primary)]">
+                  .balas 1/@user pesan
+                </code>
               </>
             ) : (
               <>
-                Pantau chat WhatsApp masuk &amp; balas cepat dari web atau perintah{' '}
-                <code className="font-mono text-[var(--accent)]">.wadm</code> /{' '}
-                <code className="font-mono text-[var(--accent)]">.wabalas</code>.
+                Percakapan WhatsApp lokal &amp; balas cepat via{' '}
+                <code className="rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--fg-primary)]">
+                  .wadm
+                </code>{' '}
+                /{' '}
+                <code className="rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--fg-primary)]">
+                  .wabalas
+                </code>
               </>
             )}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5">
-            <button
-              type="button"
-              onClick={() => setChannel('x')}
-              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition ${
-                channel === 'x'
-                  ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
-                  : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
-              }`}
-            >
-              <Mail className="h-3.5 w-3.5" />
-              DM X
-            </button>
-            <button
-              type="button"
-              onClick={() => setChannel('wa')}
-              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition ${
-                channel === 'wa'
-                  ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
-                  : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
-              }`}
-            >
-              <MessageCircle className="h-3.5 w-3.5" />
-              Inbox WA
-            </button>
+          {/* Liquid Segmented Channel Switcher */}
+          <div className="relative inline-flex items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-0.5">
+            {(
+              [
+                { id: 'x', label: 'DM X', icon: Mail },
+                { id: 'wa', label: 'Inbox WA', icon: MessageCircle },
+              ] as const
+            ).map((item) => {
+              const active = channel === item.id;
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    if (channel !== item.id) {
+                      playSfx('water');
+                      setChannel(item.id);
+                      setMobilePane('list');
+                    }
+                  }}
+                  className={`relative z-10 inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors duration-150 ${
+                    active ? 'text-[var(--fg-primary)]' : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
+                  }`}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="inbox-channel-pill"
+                      transition={prefersReducedMotion ? { duration: 0 } : springPill}
+                      className="absolute inset-0 -z-10 rounded-md border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-xs"
+                    />
+                  )}
+                  <Icon className="h-3.5 w-3.5" />
+                  <span>{item.label}</span>
+                  {item.id === 'x' && xCounts.unread > 0 && (
+                    <span
+                      style={{
+                        color: 'var(--signal-live)',
+                        backgroundColor: 'var(--signal-live-bg)',
+                      }}
+                      className="rounded-full px-1.5 py-0.2 font-mono text-[10px] font-semibold"
+                    >
+                      {xCounts.unread}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </div>
 
-          {channel === 'x' ? (
-            <>
-              {xSelfHandle && (
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--signal-live)]/30 bg-[var(--signal-live)]/10 px-2.5 py-1 text-[11px] font-medium text-[var(--signal-live)]">
-                  @{xSelfHandle}
-                </span>
-              )}
-              <button
-                type="button"
-                onClick={() => setShowNewXDm((v) => !v)}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-[var(--accent-fg)] transition hover:opacity-90"
-              >
-                <MessageSquarePlus className="h-3.5 w-3.5" />
-                DM X Baru
-              </button>
-              <button
-                type="button"
-                onClick={() => void loadXInbox(false)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--fg-secondary)] transition hover:text-[var(--fg-primary)]"
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${loadingXConvs ? 'animate-spin' : ''}`} />
-                Refresh
-              </button>
-            </>
-          ) : (
-            <>
-              <span
-                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium ${
-                  waConnected
-                    ? 'border-[var(--signal-live)]/30 bg-[var(--signal-live)]/10 text-[var(--signal-live)]'
-                    : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--fg-secondary)]'
-                }`}
-              >
-                {waConnected ? <Wifi className="h-3.5 w-3.5" /> : <WifiOff className="h-3.5 w-3.5" />}
-                {waConnected ? `WA +${waStatus?.phone ?? ''}` : waStatus?.status || 'Offline'}
-              </span>
-              <button
-                type="button"
-                onClick={() => setShowNewWaDm((v) => !v)}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-[var(--accent-fg)] transition hover:opacity-90"
-              >
-                <MessageSquarePlus className="h-3.5 w-3.5" />
-                DM WA Baru
-              </button>
-              <button
-                type="button"
-                onClick={() => void loadWaChats(false)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--fg-secondary)] transition hover:text-[var(--fg-primary)]"
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${loadingWaChats ? 'animate-spin' : ''}`} />
-                Refresh
-              </button>
-              {waChats.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => void handleClearWaInbox()}
-                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--fg-secondary)] transition hover:border-red-500/40 hover:text-red-400"
-                  title="Hapus riwayat inbox WA lokal"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
-              )}
-            </>
+          <button
+            type="button"
+            onClick={() => {
+              playSfx('pop');
+              if (channel === 'x') setShowNewXDm((v) => !v);
+              else setShowNewWaDm((v) => !v);
+            }}
+            className="btn-primary !min-h-[34px] !px-3 !py-1.5 !text-xs"
+          >
+            <MessageSquarePlus className="h-3.5 w-3.5" />
+            {channel === 'x' ? 'DM Baru' : 'Chat WA Baru'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              playSfx('pop');
+              if (channel === 'x') void loadXInbox(false);
+              else void loadWaChats(false);
+            }}
+            className="btn-secondary !min-h-[34px] !px-2.5 !py-1.5 !text-xs"
+            title="Segarkan percakapan"
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${
+                (channel === 'x' ? loadingXConvs : loadingWaChats) ? 'animate-spin' : ''
+              }`}
+            />
+          </button>
+
+          {channel === 'wa' && waChats.length > 0 && (
+            <button
+              type="button"
+              onClick={() => void handleClearWaInbox()}
+              className="btn-secondary !min-h-[34px] !px-2.5 !py-1.5 !text-xs hover:!border-[var(--signal-err-border)] hover:!text-[var(--signal-err)]"
+              title="Hapus riwayat inbox WA lokal"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
           )}
         </div>
       </div>
 
-      {/* ================= X (TWITTER) DM VIEW ================= */}
-      {channel === 'x' && (
-        <>
-          {showNewXDm && (
-            <div className="rounded-xl border border-[var(--accent)]/30 bg-[var(--bg-surface)] p-3.5">
-              <div className="mb-2 text-xs font-semibold text-[var(--fg-primary)]">
-                Kirim DM X Langsung ke @username
-              </div>
-              <div className="grid gap-2 sm:grid-cols-[200px_1fr_auto]">
-                <input
-                  type="text"
-                  value={newXHandle}
-                  onChange={(e) => setNewXHandle(e.target.value)}
-                  placeholder="@username"
-                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs text-[var(--fg-primary)] outline-none focus:border-[var(--accent)]"
-                />
-                <input
-                  type="text"
-                  value={newXText}
-                  onChange={(e) => setNewXText(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      void handleSendNewXDm();
-                    }
-                  }}
-                  placeholder="Tulis pesan DM X..."
-                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs text-[var(--fg-primary)] outline-none focus:border-[var(--accent)]"
-                />
-                <button
-                  type="button"
-                  disabled={sendingNewX || !newXHandle.trim() || !newXText.trim()}
-                  onClick={() => void handleSendNewXDm()}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-medium text-[var(--accent-fg)] transition hover:opacity-90 disabled:opacity-50"
-                >
-                  <Send className="h-3.5 w-3.5" />
-                  {sendingNewX ? 'Mengirim...' : 'Kirim'}
-                </button>
-              </div>
+      {/* Collapsible New DM Composer Bar */}
+      <AnimatePresence initial={false}>
+        {((channel === 'x' && showNewXDm) || (channel === 'wa' && showNewWaDm)) && (
+          <motion.div
+            initial={prefersReducedMotion ? false : { opacity: 0, y: -6, scale: 0.99 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -6, scale: 0.99 }}
+            transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
+            style={{ borderColor: 'var(--signal-live-border)' }}
+            className="rounded-xl border bg-[var(--bg-surface)] p-3.5 shadow-sm"
+          >
+            <div className="mb-2.5 flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-[var(--fg-primary)]">
+                {channel === 'x' ? 'Mulai DM X ke @username' : 'Kirim DM WhatsApp ke Nomor Baru'}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowNewXDm(false);
+                  setShowNewWaDm(false);
+                }}
+                className="rounded-md p-1 text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]"
+                aria-label="Tutup"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
             </div>
-          )}
-
-          {(!xConfigured || xError) && (
-            <div className="flex items-start gap-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
-              <div>
-                <div className="font-semibold text-amber-100">
-                  {!xConfigured ? 'Cookie X belum dipasang' : 'Gagal memuat DM X'}
-                </div>
-                <p className="mt-0.5 text-amber-200/85">
-                  {xError || 'Pasang auth_token & ct0 akun X kamu di tab Settings → Koneksi X agar inbox DM X aktif.'}
-                </p>
-              </div>
+            <div className="grid gap-2 sm:grid-cols-[210px_1fr_auto]">
+              <input
+                type="text"
+                autoFocus
+                value={channel === 'x' ? newXHandle : newWaPhone}
+                onChange={(e) =>
+                  channel === 'x' ? setNewXHandle(e.target.value) : setNewWaPhone(e.target.value)
+                }
+                placeholder={channel === 'x' ? '@username' : '08123456789'}
+                className="field-input rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-xs text-[var(--fg-primary)] placeholder:text-[var(--fg-secondary)]/60"
+              />
+              <input
+                type="text"
+                value={channel === 'x' ? newXText : newWaMsg}
+                onChange={(e) =>
+                  channel === 'x' ? setNewXText(e.target.value) : setNewWaMsg(e.target.value)
+                }
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    setShowNewXDm(false);
+                    setShowNewWaDm(false);
+                  } else if (e.key === 'Enter') {
+                    e.preventDefault();
+                    if (channel === 'x') void handleSendNewXDm();
+                    else void handleSendNewWaDm();
+                  }
+                }}
+                placeholder={channel === 'x' ? 'Tulis pesan DM X...' : 'Tulis pesan WhatsApp...'}
+                className="field-input rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-xs text-[var(--fg-primary)] placeholder:text-[var(--fg-secondary)]/60"
+              />
+              <button
+                type="button"
+                disabled={
+                  channel === 'x'
+                    ? sendingNewX || !newXHandle.trim() || !newXText.trim()
+                    : sendingNewWa || !newWaPhone.trim() || !newWaMsg.trim()
+                }
+                onClick={() => (channel === 'x' ? void handleSendNewXDm() : void handleSendNewWaDm())}
+                className="btn-primary !min-h-[36px] !px-4 !text-xs"
+              >
+                <Send className="h-3.5 w-3.5" />
+                {(channel === 'x' ? sendingNewX : sendingNewWa) ? 'Mengirim...' : 'Kirim'}
+              </button>
             </div>
-          )}
+          </motion.div>
+        )}
+      </AnimatePresence>
 
-          <div className="grid min-h-[540px] overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] lg:grid-cols-[330px_1fr]">
-            {/* Left pane: X conversations */}
-            <div className="flex flex-col border-b border-[var(--border-subtle)] lg:border-b-0 lg:border-r">
-              <div className="space-y-2 border-b border-[var(--border-subtle)] p-3">
-                <div className="flex items-center gap-1 rounded-lg bg-[var(--bg-canvas)] p-1">
-                  {(
+      {/* X Cookie Warning / Error Banner */}
+      {channel === 'x' && (!xConfigured || xError) && (
+        <div
+          style={{
+            color: 'var(--signal-warn)',
+            backgroundColor: 'var(--signal-warn-bg)',
+            borderColor: 'var(--signal-warn-border)',
+          }}
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-xs"
+        >
+          <div className="flex items-start gap-2.5">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+            <div>
+              <div className="font-semibold">
+                {!xConfigured ? 'Cookie X belum terpasang' : 'Tidak dapat memuat DM X'}
+              </div>
+              <p className="mt-0.5 opacity-90">
+                {xError || 'Pasang auth_token & ct0 di Settings → Koneksi X untuk membaca & membalas DM X.'}
+              </p>
+            </div>
+          </div>
+          {onOpenSettings && (
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              className="btn-secondary !min-h-[32px] !px-3 !text-xs"
+            >
+              <Settings className="h-3.5 w-3.5" />
+              Buka Settings X
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* ================= MASTER-DETAIL INBOX SHELL ================= */}
+      <div className="grid h-[calc(100vh-225px)] min-h-[540px] max-h-[820px] overflow-hidden rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-sm lg:grid-cols-[340px_1fr]">
+        {/* LEFT PANE: CONVERSATIONS */}
+        <div
+          className={`flex min-h-0 flex-col border-[var(--border-hairline)] bg-[var(--bg-rail)]/65 lg:border-r ${
+            mobilePane === 'thread' ? 'hidden lg:flex' : 'flex'
+          }`}
+        >
+          {/* Filter Pills + Search */}
+          <div className="space-y-2.5 border-b border-[var(--border-hairline)] p-3">
+            <div className="grid grid-cols-3 gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-0.5">
+              {channel === 'x'
+                ? (
                     [
-                      { id: 'all', label: 'Semua' },
-                      { id: 'trusted', label: 'Utama' },
-                      { id: 'requests', label: 'Permintaan' },
+                      { id: 'all', label: 'Semua', count: xCounts.all },
+                      { id: 'trusted', label: 'Utama', count: xCounts.trusted },
+                      { id: 'requests', label: 'Minta', count: xCounts.requests },
                     ] as const
-                  ).map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => setXFilter(opt.id)}
-                      className={`flex-1 rounded-md py-1 text-[11px] font-medium transition ${
-                        xFilter === opt.id
-                          ? 'bg-[var(--bg-surface)] text-[var(--fg-primary)] shadow-xs'
-                          : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="relative">
-                  <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--fg-secondary)]" />
-                  <input
-                    type="text"
-                    value={xSearch}
-                    onChange={(e) => setXSearch(e.target.value)}
-                    placeholder="Cari nama, @handle, atau pesan..."
-                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] py-1.5 pl-8 pr-3 text-xs text-[var(--fg-primary)] outline-none focus:border-[var(--accent)]"
-                  />
-                </div>
-              </div>
-
-              <div className="max-h-[460px] flex-1 divide-y divide-[var(--border-subtle)]/60 overflow-y-auto">
-                {loadingXConvs && filteredXConvs.length === 0 ? (
-                  <div className="py-14 text-center text-xs text-[var(--fg-secondary)]">
-                    Memuat inbox DM X...
-                  </div>
-                ) : filteredXConvs.length === 0 ? (
-                  <div className="flex flex-col items-center justify-center px-4 py-14 text-center">
-                    <Inbox className="mb-2 h-8 w-8 text-[var(--fg-secondary)]/50" />
-                    <div className="text-xs font-medium text-[var(--fg-primary)]">
-                      Tidak ada percakapan DM X
-                    </div>
-                    <p className="mt-1 text-[11px] text-[var(--fg-secondary)]">
-                      Pastikan cookie X aktif, lalu klik Refresh atau kirim DM baru.
-                    </p>
-                  </div>
-                ) : (
-                  filteredXConvs.map((conv) => {
-                    const active = conv.conversationId === selectedXId;
-                    const verifiedPeer = conv.participants.some((p) => p.verified && p.screenName === conv.handle);
+                  ).map((opt) => {
+                    const active = xFilter === opt.id;
                     return (
                       <button
-                        key={conv.conversationId}
+                        key={opt.id}
                         type="button"
-                        onClick={() => setSelectedXId(conv.conversationId)}
-                        className={`flex w-full items-start gap-2.5 px-3 py-2.5 text-left transition ${
-                          active ? 'bg-[var(--accent)]/12' : 'hover:bg-[var(--bg-elevated)]/70'
+                        onClick={() => {
+                          setXFilter(opt.id);
+                          playSfx('pop');
+                        }}
+                        className={`relative z-10 flex items-center justify-center gap-1 rounded-md py-1 text-[11px] font-medium transition-colors ${
+                          active
+                            ? 'text-[var(--fg-primary)]'
+                            : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
                         }`}
                       >
-                        {conv.avatarUrl ? (
-                          <img
-                            src={conv.avatarUrl}
-                            alt={conv.title}
-                            loading="lazy"
-                            className="mt-0.5 h-9 w-9 shrink-0 rounded-full object-cover"
+                        {active && (
+                          <motion.span
+                            layoutId="inbox-x-filter-pill"
+                            transition={prefersReducedMotion ? { duration: 0 } : springPill}
+                            className="absolute inset-0 -z-10 rounded-md bg-[var(--bg-elevated)] shadow-xs"
                           />
-                        ) : (
-                          <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--accent)]/15 text-xs font-semibold text-[var(--accent)]">
-                            {conv.type === 'GROUP_DM' ? (
-                              <Users className="h-4 w-4" />
-                            ) : (
-                              getInitials(conv.title)
-                            )}
-                          </div>
                         )}
-
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="flex items-center gap-1 truncate text-xs font-semibold text-[var(--fg-primary)]">
-                              <span className="truncate">{conv.title}</span>
-                              {verifiedPeer && <BadgeCheck className="h-3.5 w-3.5 shrink-0 text-sky-400" />}
-                            </span>
-                            <span className="shrink-0 text-[10px] text-[var(--fg-secondary)]">
-                              {formatRelativeTime(conv.lastAt)}
-                            </span>
-                          </div>
-                          {conv.handle && (
-                            <div className="truncate font-mono text-[10px] text-[var(--fg-secondary)]">
-                              @{conv.handle}
-                            </div>
-                          )}
-                          <div className="mt-0.5 flex items-center justify-between gap-2">
-                            <p className="truncate text-[11px] text-[var(--fg-secondary)]">
-                              {conv.lastDirection === 'out' ? 'Anda: ' : ''}
-                              {conv.lastMessage}
-                            </p>
-                            {conv.unread && (
-                              <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-[var(--accent)]" />
-                            )}
-                          </div>
-                        </div>
+                        <span>{opt.label}</span>
+                        {opt.count > 0 && (
+                          <span className="font-mono text-[10px] opacity-65">{opt.count}</span>
+                        )}
                       </button>
                     );
                   })
-                )}
-              </div>
-            </div>
-
-            {/* Right pane: X DM thread + reply composer */}
-            <div className="flex flex-col bg-[var(--bg-canvas)]/40">
-              {!activeXConv ? (
-                <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
-                  <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--fg-secondary)]">
-                    <Mail className="h-5 w-5" />
-                  </div>
-                  <div className="text-sm font-medium text-[var(--fg-primary)]">
-                    Pilih percakapan DM X untuk membaca &amp; membalas
-                  </div>
-                  <p className="mt-1 max-w-xs text-xs text-[var(--fg-secondary)]">
-                    Atau gunakan tombol <strong>DM X Baru</strong> untuk kirim pesan langsung ke @username.
-                  </p>
-                </div>
-              ) : (
-                <>
-                  <div className="flex items-center justify-between gap-3 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3">
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      {activeXConv.avatarUrl ? (
-                        <img
-                          src={activeXConv.avatarUrl}
-                          alt={activeXConv.title}
-                          className="h-9 w-9 shrink-0 rounded-full object-cover"
-                        />
-                      ) : (
-                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--accent)]/15 text-xs font-semibold text-[var(--accent)]">
-                          {getInitials(activeXConv.title)}
-                        </div>
-                      )}
-                      <div className="min-w-0">
-                        <div className="truncate text-sm font-semibold text-[var(--fg-primary)]">
-                          {activeXConv.title}
-                        </div>
-                        <div className="truncate font-mono text-[11px] text-[var(--fg-secondary)]">
-                          {activeXConv.handle ? `@${activeXConv.handle}` : `${activeXConv.participants.length} peserta`}
-                        </div>
-                      </div>
-                    </div>
-                    <span className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-[var(--fg-secondary)]">
-                      {activeXConv.trusted ? 'Utama' : 'Permintaan'}
-                    </span>
-                  </div>
-
-                  <div className="max-h-[410px] flex-1 space-y-2.5 overflow-y-auto px-4 py-4">
-                    {loadingXMsgs && xMessages.length === 0 ? (
-                      <div className="py-12 text-center text-xs text-[var(--fg-secondary)]">
-                        Memuat percakapan DM X...
-                      </div>
-                    ) : xMessages.length === 0 ? (
-                      <div className="py-12 text-center text-xs text-[var(--fg-secondary)]">
-                        Belum ada pesan di percakapan ini.
-                      </div>
-                    ) : (
-                      xMessages.map((m) => (
-                        <div key={m.id} className={`flex ${m.isMine ? 'justify-end' : 'justify-start'}`}>
-                          <div
-                            className={`max-w-[78%] rounded-2xl px-3.5 py-2 text-xs leading-relaxed shadow-xs ${
-                              m.isMine
-                                ? 'rounded-br-sm bg-[var(--accent)] text-[var(--accent-fg)]'
-                                : 'rounded-bl-sm border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--fg-primary)]'
-                            }`}
-                          >
-                            {!m.isMine && activeXConv.type === 'GROUP_DM' && (
-                              <div className="mb-0.5 text-[10px] font-semibold text-[var(--accent)]">
-                                {m.senderName} (@{m.senderHandle})
-                              </div>
-                            )}
-                            {m.mediaType && (
-                              <div
-                                className={`mb-1 inline-block rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
-                                  m.isMine
-                                    ? 'bg-black/15 text-[var(--accent-fg)]'
-                                    : 'bg-[var(--bg-elevated)] text-[var(--fg-secondary)]'
-                                }`}
-                              >
-                                {X_MEDIA_BADGE[m.mediaType]}
-                              </div>
-                            )}
-                            <div className="whitespace-pre-wrap break-words">{m.text}</div>
-                            <div
-                              className={`mt-1 flex items-center justify-end gap-1 text-[10px] ${
-                                m.isMine ? 'opacity-80' : 'text-[var(--fg-secondary)]'
-                              }`}
-                            >
-                              <span>{formatTime(m.createdAt)}</span>
-                              {m.isMine && <CheckCheck className="h-3 w-3" />}
-                            </div>
-                          </div>
-                        </div>
-                      ))
-                    )}
-                    <div ref={xBottomRef} />
-                  </div>
-
-                  <div className="border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3">
-                    <div className="flex items-end gap-2">
-                      <textarea
-                        rows={1}
-                        value={xReplyText}
-                        onChange={(e) => setXReplyText(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' && !e.shiftKey) {
-                            e.preventDefault();
-                            void handleSendXReply();
-                          }
-                        }}
-                        placeholder={`Balas ${activeXConv.handle ? `@${activeXConv.handle}` : activeXConv.title} di X... (Enter kirim)`}
-                        className="max-h-28 min-h-[38px] flex-1 resize-none rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs text-[var(--fg-primary)] outline-none focus:border-[var(--accent)]"
-                      />
-                      <button
-                        type="button"
-                        disabled={sendingX || !xReplyText.trim() || !xConfigured}
-                        onClick={() => void handleSendXReply()}
-                        className="inline-flex h-[38px] shrink-0 items-center gap-1.5 rounded-xl bg-[var(--accent)] px-4 text-xs font-semibold text-[var(--accent-fg)] transition hover:opacity-90 disabled:opacity-45"
-                      >
-                        <Send className="h-3.5 w-3.5" />
-                        {sendingX ? 'Mengirim...' : 'Kirim'}
-                      </button>
-                    </div>
-                  </div>
-                </>
-              )}
-            </div>
-          </div>
-        </>
-      )}
-
-      {/* ================= WHATSAPP INBOX VIEW ================= */}
-      {channel === 'wa' && (
-        <>
-          {showNewWaDm && (
-            <div className="rounded-xl border border-[var(--accent)]/30 bg-[var(--bg-surface)] p-3.5">
-              <div className="mb-2 text-xs font-semibold text-[var(--fg-primary)]">
-                Kirim DM WhatsApp ke Nomor Tujuan
-              </div>
-              <div className="grid gap-2 sm:grid-cols-[200px_1fr_auto]">
-                <input
-                  type="text"
-                  value={newWaPhone}
-                  onChange={(e) => setNewWaPhone(e.target.value)}
-                  placeholder="08123456789"
-                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs text-[var(--fg-primary)] outline-none focus:border-[var(--accent)]"
-                />
-                <input
-                  type="text"
-                  value={newWaMsg}
-                  onChange={(e) => setNewWaMsg(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      void handleSendNewWaDm();
-                    }
-                  }}
-                  placeholder="Tulis pesan..."
-                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs text-[var(--fg-primary)] outline-none focus:border-[var(--accent)]"
-                />
-                <button
-                  type="button"
-                  disabled={sendingNewWa || !newWaPhone.trim() || !newWaMsg.trim()}
-                  onClick={() => void handleSendNewWaDm()}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-medium text-[var(--accent-fg)] transition hover:opacity-90 disabled:opacity-50"
-                >
-                  <Send className="h-3.5 w-3.5" />
-                  {sendingNewWa ? 'Mengirim...' : 'Kirim'}
-                </button>
-              </div>
-            </div>
-          )}
-
-          <div className="grid min-h-[540px] overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] lg:grid-cols-[320px_1fr]">
-            <div className="flex flex-col border-b border-[var(--border-subtle)] lg:border-b-0 lg:border-r">
-              <div className="space-y-2 border-b border-[var(--border-subtle)] p-3">
-                <div className="flex items-center gap-1 rounded-lg bg-[var(--bg-canvas)] p-1">
-                  {(
+                : (
                     [
                       { id: 'dm', label: 'DM' },
                       { id: 'group', label: 'Grup' },
                       { id: 'all', label: 'Semua' },
                     ] as const
-                  ).map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => setWaFilter(opt.id)}
-                      className={`flex-1 rounded-md py-1 text-[11px] font-medium transition ${
-                        waFilter === opt.id
-                          ? 'bg-[var(--bg-surface)] text-[var(--fg-primary)] shadow-xs'
-                          : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-                <div className="relative">
-                  <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--fg-secondary)]" />
-                  <input
-                    type="text"
-                    value={waSearch}
-                    onChange={(e) => setWaSearch(e.target.value)}
-                    placeholder="Cari nama, nomor, atau pesan..."
-                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] py-1.5 pl-8 pr-3 text-xs text-[var(--fg-primary)] outline-none focus:border-[var(--accent)]"
-                  />
-                </div>
-              </div>
-
-              <div className="max-h-[460px] flex-1 divide-y divide-[var(--border-subtle)]/60 overflow-y-auto">
-                {filteredWaChats.length === 0 ? (
-                  <div className="flex flex-col items-center justify-center px-4 py-14 text-center">
-                    <Inbox className="mb-2 h-8 w-8 text-[var(--fg-secondary)]/50" />
-                    <div className="text-xs font-medium text-[var(--fg-primary)]">
-                      Belum ada percakapan WA
-                    </div>
-                  </div>
-                ) : (
-                  filteredWaChats.map((chat) => {
-                    const active = chat.chatJid === selectedWaJid;
+                  ).map((opt) => {
+                    const active = waFilter === opt.id;
                     return (
                       <button
-                        key={chat.chatJid}
+                        key={opt.id}
                         type="button"
-                        onClick={() => setSelectedWaJid(chat.chatJid)}
-                        className={`flex w-full items-start gap-2.5 px-3 py-2.5 text-left transition ${
-                          active ? 'bg-[var(--accent)]/12' : 'hover:bg-[var(--bg-elevated)]/70'
+                        onClick={() => {
+                          setWaFilter(opt.id);
+                          playSfx('pop');
+                        }}
+                        className={`relative z-10 rounded-md py-1 text-[11px] font-medium transition-colors ${
+                          active
+                            ? 'text-[var(--fg-primary)]'
+                            : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
                         }`}
                       >
-                        <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--accent)]/15 text-xs font-semibold text-[var(--accent)]">
-                          {chat.chatType === 'group' ? <Users className="h-4 w-4" /> : getInitials(chat.senderName)}
+                        {active && (
+                          <motion.span
+                            layoutId="inbox-wa-filter-pill"
+                            transition={prefersReducedMotion ? { duration: 0 } : springPill}
+                            className="absolute inset-0 -z-10 rounded-md bg-[var(--bg-elevated)] shadow-xs"
+                          />
+                        )}
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+            </div>
+
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--fg-secondary)]" />
+              <input
+                type="text"
+                value={channel === 'x' ? xSearch : waSearch}
+                onChange={(e) =>
+                  channel === 'x' ? setXSearch(e.target.value) : setWaSearch(e.target.value)
+                }
+                placeholder={
+                  channel === 'x' ? 'Cari nama, @handle, pesan...' : 'Cari nama, nomor, pesan...'
+                }
+                className="field-input w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] py-1.5 pl-8 pr-7 text-xs text-[var(--fg-primary)] placeholder:text-[var(--fg-secondary)]/60"
+              />
+              {(channel === 'x' ? xSearch : waSearch) && (
+                <button
+                  type="button"
+                  onClick={() => (channel === 'x' ? setXSearch('') : setWaSearch(''))}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Scrollable Conversation List */}
+          <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
+            {channel === 'x' ? (
+              loadingXConvs && filteredXConvs.length === 0 ? (
+                <ConversationSkeletonList />
+              ) : filteredXConvs.length === 0 ? (
+                <div className="flex h-full flex-col items-center justify-center px-6 py-12 text-center">
+                  <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--fg-secondary)]">
+                    <Inbox className="h-5 w-5" />
+                  </div>
+                  <div className="text-xs font-semibold text-[var(--fg-primary)]">
+                    {xSearch ? 'Pencarian tidak ditemukan' : 'Belum ada percakapan DM X'}
+                  </div>
+                  <p className="mt-1 text-[11px] leading-relaxed text-[var(--fg-secondary)]">
+                    {xSearch
+                      ? 'Coba kata kunci lain atau bersihkan filter pencarian.'
+                      : 'Tekan Refresh untuk menyinkronkan DM X atau mulai DM baru ke @username.'}
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-0.5">
+                  {filteredXConvs.map((conv) => {
+                    const active = conv.conversationId === selectedXId;
+                    const verifiedPeer = conv.participants.some(
+                      (p) => p.verified && p.screenName === conv.handle
+                    );
+                    return (
+                      <button
+                        key={conv.conversationId}
+                        type="button"
+                        onClick={() => {
+                          setSelectedXId(conv.conversationId);
+                          setMobilePane('thread');
+                          playSfx('pop');
+                        }}
+                        style={
+                          active
+                            ? {
+                                backgroundColor: 'var(--bg-active)',
+                                borderColor: 'var(--border-strong)',
+                              }
+                            : undefined
+                        }
+                        className={`group relative flex w-full items-start gap-2.5 rounded-xl border px-2.5 py-2.5 text-left transition-colors duration-150 ${
+                          active
+                            ? ''
+                            : 'border-transparent hover:bg-[var(--bg-hover)]'
+                        }`}
+                      >
+                        {active && (
+                          <span
+                            style={{ backgroundColor: 'var(--signal-live)' }}
+                            className="absolute bottom-2.5 left-0 top-2.5 w-[3px] rounded-r-full"
+                          />
+                        )}
+                        <div className="relative mt-0.5 shrink-0">
+                          {conv.avatarUrl ? (
+                            <img
+                              src={conv.avatarUrl}
+                              alt={conv.title}
+                              loading="lazy"
+                              className="h-10 w-10 rounded-full border border-[var(--border-hairline)] object-cover"
+                            />
+                          ) : (
+                            <div
+                              className={`flex h-10 w-10 items-center justify-center rounded-full border text-xs font-semibold ${getAvatarTone(
+                                conv.title
+                              )}`}
+                            >
+                              {conv.type === 'GROUP_DM' ? (
+                                <Users className="h-4 w-4" />
+                              ) : (
+                                getInitials(conv.title)
+                              )}
+                            </div>
+                          )}
+                          {conv.unread && (
+                            <span
+                              style={{ backgroundColor: 'var(--signal-live)' }}
+                              className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-[var(--bg-surface)]"
+                            />
+                          )}
                         </div>
+
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="truncate text-xs font-semibold text-[var(--fg-primary)]">
-                              {chat.senderName}
+                            <span className="flex min-w-0 items-center gap-1 text-[13px] font-semibold text-[var(--fg-primary)]">
+                              <span className="truncate">{conv.title}</span>
+                              {verifiedPeer && (
+                                <BadgeCheck className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+                              )}
                             </span>
-                            <span className="shrink-0 text-[10px] text-[var(--fg-secondary)]">
-                              {formatRelativeTime(chat.lastAt)}
+                            <span className="shrink-0 font-mono text-[10px] text-[var(--fg-secondary)]">
+                              {formatRelativeTime(conv.lastAt)}
                             </span>
                           </div>
-                          <div className="mt-0.5 flex items-center justify-between gap-2">
-                            <p className="truncate text-[11px] text-[var(--fg-secondary)]">
-                              {chat.lastDirection === 'out' ? 'Anda: ' : ''}
-                              {chat.lastMessage || '(media)'}
-                            </p>
-                            {chat.unreadCount > 0 && (
-                              <span className="inline-flex h-4 min-w-[16px] shrink-0 items-center justify-center rounded-full bg-[var(--accent)] px-1 text-[10px] font-bold text-[var(--accent-fg)]">
-                                {chat.unreadCount}
-                              </span>
+                          {conv.handle && (
+                            <div className="truncate font-mono text-[10.5px] text-[var(--fg-secondary)]/85">
+                              @{conv.handle}
+                            </div>
+                          )}
+                          <p
+                            className={`mt-0.5 truncate text-[11.5px] ${
+                              conv.unread
+                                ? 'font-medium text-[var(--fg-primary)]'
+                                : 'text-[var(--fg-secondary)]'
+                            }`}
+                          >
+                            {conv.lastDirection === 'out' && (
+                              <span className="mr-1 text-[var(--fg-secondary)]/80">Anda:</span>
                             )}
-                          </div>
+                            {conv.lastMessage}
+                          </p>
                         </div>
                       </button>
                     );
-                  })
-                )}
-              </div>
-            </div>
-
-            <div className="flex flex-col bg-[var(--bg-canvas)]/40">
-              {!activeWaChat ? (
-                <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
-                  <User className="mb-2 h-8 w-8 text-[var(--fg-secondary)]/50" />
-                  <div className="text-sm font-medium text-[var(--fg-primary)]">
-                    Pilih chat WhatsApp untuk membalas
-                  </div>
+                  })}
                 </div>
-              ) : (
-                <>
-                  <div className="flex items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3">
+              )
+            ) : loadingWaChats && filteredWaChats.length === 0 ? (
+              <ConversationSkeletonList />
+            ) : filteredWaChats.length === 0 ? (
+              <div className="flex h-full flex-col items-center justify-center px-6 py-12 text-center">
+                <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--fg-secondary)]">
+                  <MessageCircle className="h-5 w-5" />
+                </div>
+                <div className="text-xs font-semibold text-[var(--fg-primary)]">
+                  Belum ada percakapan WA
+                </div>
+                <p className="mt-1 text-[11px] text-[var(--fg-secondary)]">
+                  Chat masuk WhatsApp akan otomatis muncul secara realtime di sini.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-0.5">
+                {filteredWaChats.map((chat) => {
+                  const active = chat.chatJid === selectedWaJid;
+                  return (
+                    <button
+                      key={chat.chatJid}
+                      type="button"
+                      onClick={() => {
+                        setSelectedWaJid(chat.chatJid);
+                        setMobilePane('thread');
+                        playSfx('pop');
+                      }}
+                      style={
+                        active
+                          ? {
+                              backgroundColor: 'var(--bg-active)',
+                              borderColor: 'var(--border-strong)',
+                            }
+                          : undefined
+                      }
+                      className={`group relative flex w-full items-start gap-2.5 rounded-xl border px-2.5 py-2.5 text-left transition-colors duration-150 ${
+                        active ? '' : 'border-transparent hover:bg-[var(--bg-hover)]'
+                      }`}
+                    >
+                      {active && (
+                        <span
+                          style={{ backgroundColor: 'var(--signal-live)' }}
+                          className="absolute bottom-2.5 left-0 top-2.5 w-[3px] rounded-r-full"
+                        />
+                      )}
+                      <div
+                        className={`mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-full border text-xs font-semibold ${getAvatarTone(
+                          chat.senderName
+                        )}`}
+                      >
+                        {chat.chatType === 'group' ? (
+                          <Users className="h-4 w-4" />
+                        ) : (
+                          getInitials(chat.senderName)
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate text-[13px] font-semibold text-[var(--fg-primary)]">
+                            {chat.senderName}
+                          </span>
+                          <span className="shrink-0 font-mono text-[10px] text-[var(--fg-secondary)]">
+                            {formatRelativeTime(chat.lastAt)}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 flex items-center justify-between gap-2">
+                          <p className="truncate text-[11.5px] text-[var(--fg-secondary)]">
+                            {chat.lastDirection === 'out' && (
+                              <span className="mr-1 opacity-75">Anda:</span>
+                            )}
+                            {chat.lastMessage || '(media)'}
+                          </p>
+                          {chat.unreadCount > 0 && (
+                            <span
+                              style={{
+                                backgroundColor: 'var(--signal-live)',
+                                color: '#09090B',
+                              }}
+                              className="inline-flex h-4 min-w-[18px] shrink-0 items-center justify-center rounded-full px-1 font-mono text-[10px] font-bold"
+                            >
+                              {chat.unreadCount}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* RIGHT PANE: MESSAGE THREAD + COMPOSER */}
+        <div
+          className={`flex min-h-0 flex-col bg-[var(--bg-canvas)]/55 ${
+            mobilePane === 'list' ? 'hidden lg:flex' : 'flex'
+          }`}
+        >
+          {channel === 'x' ? (
+            !activeXConv ? (
+              <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
+                <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--fg-secondary)]">
+                  <Mail className="h-5 w-5" />
+                </div>
+                <div className="text-sm font-semibold text-[var(--fg-primary)]">
+                  Pilih percakapan DM X
+                </div>
+                <p className="mt-1 max-w-xs text-xs leading-relaxed text-[var(--fg-secondary)]">
+                  Klik salah satu chat di sisi kiri untuk membaca riwayat pesan &amp; membalas langsung ke X, atau tekan <strong>DM Baru</strong>.
+                </p>
+              </div>
+            ) : (
+              <>
+                {/* Active X Chat Header */}
+                <div className="flex items-center justify-between gap-3 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-3">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setMobilePane('list')}
+                      className="rounded-lg border border-[var(--border-hairline)] p-1.5 text-[var(--fg-secondary)] hover:text-[var(--fg-primary)] lg:hidden"
+                      aria-label="Kembali ke daftar"
+                    >
+                      <ArrowLeft className="h-4 w-4" />
+                    </button>
+                    {activeXConv.avatarUrl ? (
+                      <img
+                        src={activeXConv.avatarUrl}
+                        alt={activeXConv.title}
+                        className="h-9 w-9 shrink-0 rounded-full border border-[var(--border-hairline)] object-cover"
+                      />
+                    ) : (
+                      <div
+                        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border text-xs font-semibold ${getAvatarTone(
+                          activeXConv.title
+                        )}`}
+                      >
+                        {getInitials(activeXConv.title)}
+                      </div>
+                    )}
                     <div className="min-w-0">
-                      <div className="truncate text-sm font-semibold text-[var(--fg-primary)]">
-                        {activeWaChat.senderName}
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate text-sm font-semibold text-[var(--fg-primary)]">
+                          {activeXConv.title}
+                        </span>
+                        <span className="rounded border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-[9.5px] uppercase text-[var(--fg-secondary)]">
+                          {activeXConv.trusted ? 'Utama' : 'Minta'}
+                        </span>
                       </div>
                       <div className="truncate font-mono text-[11px] text-[var(--fg-secondary)]">
-                        {activeWaChat.senderPhone ? `+${activeWaChat.senderPhone}` : activeWaChat.chatJid}
+                        {activeXConv.handle
+                          ? `@${activeXConv.handle}`
+                          : `${activeXConv.participants.length} peserta`}
                       </div>
                     </div>
                   </div>
-                  <div className="max-h-[410px] flex-1 space-y-2.5 overflow-y-auto px-4 py-4">
-                    {loadingWaMsgs && waMessages.length === 0 ? (
-                      <div className="py-12 text-center text-xs text-[var(--fg-secondary)]">Memuat pesan...</div>
-                    ) : (
-                      waMessages.map((m) => {
-                        const isOut = m.direction === 'out';
+
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {activeXConv.handle && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyText(`@${activeXConv.handle}`)}
+                          className="btn-secondary !min-h-[30px] !px-2 !py-1 !text-[11px]"
+                          title="Salin @handle"
+                        >
+                          {copiedId ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                        </button>
+                        <a
+                          href={`https://x.com/${activeXConv.handle}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="btn-secondary !min-h-[30px] !px-2.5 !py-1 !text-[11px]"
+                          title="Buka profil di X"
+                        >
+                          Profil X
+                          <ArrowUpRight className="h-3 w-3" />
+                        </a>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void loadXConversation(activeXConv.conversationId, false)}
+                      className="btn-secondary !min-h-[30px] !px-2 !py-1 !text-[11px]"
+                      title="Muat ulang thread"
+                    >
+                      <RefreshCw className={`h-3.5 w-3.5 ${loadingXMsgs ? 'animate-spin' : ''}`} />
+                    </button>
+                  </div>
+                </div>
+
+                {/* X Message Feed */}
+                <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
+                  {loadingXMsgs && xMessages.length === 0 ? (
+                    <ThreadSkeleton />
+                  ) : xMessages.length === 0 ? (
+                    <div className="flex h-full items-center justify-center text-xs text-[var(--fg-secondary)]">
+                      Belum ada pesan di percakapan ini.
+                    </div>
+                  ) : (
+                    <div className="space-y-1">
+                      {xMessages.map((m, idx) => {
+                        const prev = idx > 0 ? xMessages[idx - 1] : null;
+                        const next = idx < xMessages.length - 1 ? xMessages[idx + 1] : null;
+                        const showDay = !prev || !sameCalendarDay(prev.createdAt, m.createdAt);
+                        const groupedWithPrev =
+                          Boolean(prev) &&
+                          !showDay &&
+                          prev!.senderId === m.senderId &&
+                          parseIsoDate(m.createdAt).getTime() - parseIsoDate(prev!.createdAt).getTime() <
+                            3 * 60_000;
+                        const groupedWithNext =
+                          Boolean(next) &&
+                          sameCalendarDay(m.createdAt, next!.createdAt) &&
+                          next!.senderId === m.senderId &&
+                          parseIsoDate(next!.createdAt).getTime() - parseIsoDate(m.createdAt).getTime() <
+                            3 * 60_000;
+
+                        const radiusClass = m.isMine
+                          ? `${groupedWithPrev ? 'rounded-tr-md' : 'rounded-tr-2xl'} ${
+                              groupedWithNext ? 'rounded-br-md' : 'rounded-br-sm'
+                            } rounded-l-2xl`
+                          : `${groupedWithPrev ? 'rounded-tl-md' : 'rounded-tl-2xl'} ${
+                              groupedWithNext ? 'rounded-bl-md' : 'rounded-bl-sm'
+                            } rounded-r-2xl`;
+
                         return (
-                          <div key={m.id} className={`flex ${isOut ? 'justify-end' : 'justify-start'}`}>
+                          <div key={m.id}>
+                            {showDay && (
+                              <div className="my-4 flex items-center justify-center">
+                                <span className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-0.5 font-mono text-[10px] font-medium text-[var(--fg-secondary)]">
+                                  {formatDayDivider(m.createdAt)}
+                                </span>
+                              </div>
+                            )}
                             <div
-                              className={`max-w-[78%] rounded-2xl px-3.5 py-2 text-xs leading-relaxed shadow-xs ${
-                                isOut
-                                  ? 'rounded-br-sm bg-[var(--accent)] text-[var(--accent-fg)]'
-                                  : 'rounded-bl-sm border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--fg-primary)]'
+                              className={`flex ${m.isMine ? 'justify-end' : 'justify-start'} ${
+                                groupedWithPrev ? 'mt-0.5' : 'mt-2.5'
                               }`}
                             >
-                              {m.mediaType && (
-                                <div className="mb-1 inline-block rounded bg-black/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase">
-                                  {WA_MEDIA_BADGE[m.mediaType]}
-                                </div>
-                              )}
-                              <div className="whitespace-pre-wrap break-words">{m.body}</div>
-                              <div className={`mt-1 flex items-center justify-end gap-1 text-[10px] ${isOut ? 'opacity-80' : 'text-[var(--fg-secondary)]'}`}>
-                                <span>{formatTime(m.createdAt)}</span>
-                                {isOut && <CheckCheck className="h-3 w-3" />}
+                              <div
+                                style={
+                                  m.isMine
+                                    ? {
+                                        backgroundColor: 'var(--signal-live-bg)',
+                                        borderColor: 'var(--signal-live-border)',
+                                      }
+                                    : undefined
+                                }
+                                className={`max-w-[78%] border px-3.5 py-2 text-[13px] leading-relaxed ${radiusClass} ${
+                                  m.isMine
+                                    ? 'text-[var(--fg-primary)]'
+                                    : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--fg-primary)]'
+                                }`}
+                              >
+                                {!m.isMine && activeXConv.type === 'GROUP_DM' && !groupedWithPrev && (
+                                  <div
+                                    style={{ color: 'var(--signal-live)' }}
+                                    className="mb-1 text-[11px] font-semibold"
+                                  >
+                                    {m.senderName}{' '}
+                                    <span className="font-mono font-normal opacity-75">
+                                      @{m.senderHandle}
+                                    </span>
+                                  </div>
+                                )}
+                                {m.mediaType && (
+                                  <div className="mb-1.5 flex items-center gap-2">
+                                    <span className="rounded border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase text-[var(--fg-secondary)]">
+                                      {X_MEDIA_BADGE[m.mediaType]}
+                                    </span>
+                                    {m.mediaUrl && (
+                                      <a
+                                        href={m.mediaUrl}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        style={{ color: 'var(--signal-live)' }}
+                                        className="inline-flex items-center gap-0.5 text-[11px] underline-offset-2 hover:underline"
+                                      >
+                                        Buka lampiran
+                                        <ArrowUpRight className="h-3 w-3" />
+                                      </a>
+                                    )}
+                                  </div>
+                                )}
+                                <div className="whitespace-pre-wrap break-words">{m.text}</div>
+                                {!groupedWithNext && (
+                                  <div className="mt-1 flex items-center justify-end gap-1 font-mono text-[10px] text-[var(--fg-secondary)]">
+                                    <span>{formatClock(m.createdAt)}</span>
+                                    {m.isMine && (
+                                      <CheckCheck
+                                        style={{ color: 'var(--signal-live)' }}
+                                        className="h-3 w-3"
+                                      />
+                                    )}
+                                  </div>
+                                )}
                               </div>
                             </div>
                           </div>
                         );
-                      })
-                    )}
-                    <div ref={waBottomRef} />
-                  </div>
-                  <div className="border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3">
-                    <div className="flex items-end gap-2">
-                      <textarea
-                        rows={1}
-                        value={waReplyText}
-                        onChange={(e) => setWaReplyText(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' && !e.shiftKey) {
-                            e.preventDefault();
-                            void handleSendWaReply();
-                          }
-                        }}
-                        placeholder={`Balas ${activeWaChat.senderName}...`}
-                        className="max-h-28 min-h-[38px] flex-1 resize-none rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs text-[var(--fg-primary)] outline-none focus:border-[var(--accent)]"
-                      />
-                      <button
-                        type="button"
-                        disabled={sendingWa || !waReplyText.trim() || !waConnected}
-                        onClick={() => void handleSendWaReply()}
-                        className="inline-flex h-[38px] shrink-0 items-center gap-1.5 rounded-xl bg-[var(--accent)] px-4 text-xs font-semibold text-[var(--accent-fg)] transition hover:opacity-90 disabled:opacity-45"
+                      })}
+                    </div>
+                  )}
+                  <div ref={xBottomRef} />
+                </div>
+
+                {/* X Reply Composer */}
+                <div className="border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-3">
+                  <AnimatePresence initial={false}>
+                    {showQuickReplies && (
+                      <motion.div
+                        initial={prefersReducedMotion ? false : { opacity: 0, height: 0 }}
+                        animate={{ opacity: 1, height: 'auto' }}
+                        exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, height: 0 }}
+                        transition={{ duration: 0.14 }}
+                        className="mb-2 flex flex-wrap gap-1.5 overflow-hidden"
                       >
-                        <Send className="h-3.5 w-3.5" />
-                        {sendingWa ? 'Mengirim...' : 'Kirim'}
-                      </button>
+                        {QUICK_REPLIES.map((qr) => (
+                          <button
+                            key={qr}
+                            type="button"
+                            onClick={() => {
+                              setXReplyText((prev) => (prev ? `${prev} ${qr}` : qr));
+                              xTextareaRef.current?.focus();
+                              playSfx('pop');
+                            }}
+                            className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2.5 py-1 text-[11px] text-[var(--fg-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]"
+                          >
+                            {qr}
+                          </button>
+                        ))}
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+
+                  <div className="flex items-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowQuickReplies((v) => !v);
+                        playSfx('pop');
+                      }}
+                      style={
+                        showQuickReplies
+                          ? {
+                              color: 'var(--signal-live)',
+                              borderColor: 'var(--signal-live-border)',
+                              backgroundColor: 'var(--signal-live-bg)',
+                            }
+                          : undefined
+                      }
+                      className="inline-flex h-[40px] w-[40px] shrink-0 items-center justify-center rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--fg-secondary)] transition-colors hover:text-[var(--fg-primary)]"
+                      title="Balasan cepat"
+                    >
+                      <Sparkles className="h-4 w-4" />
+                    </button>
+
+                    <textarea
+                      ref={xTextareaRef}
+                      rows={1}
+                      value={xReplyText}
+                      onChange={(e) => setXReplyText(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && !e.shiftKey) {
+                          e.preventDefault();
+                          void handleSendXReply();
+                        }
+                      }}
+                      placeholder={`Balas ${
+                        activeXConv.handle ? `@${activeXConv.handle}` : activeXConv.title
+                      } di X...`}
+                      className="field-input max-h-32 min-h-[40px] flex-1 resize-none rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-[13px] leading-snug text-[var(--fg-primary)] placeholder:text-[var(--fg-secondary)]/60"
+                    />
+
+                    <button
+                      type="button"
+                      disabled={sendingX || !xReplyText.trim() || !xConfigured}
+                      onClick={() => void handleSendXReply()}
+                      className="btn-primary !min-h-[40px] shrink-0 !rounded-xl !px-4 !text-xs"
+                    >
+                      <Send className="h-3.5 w-3.5" />
+                      {sendingX ? 'Mengirim...' : 'Kirim'}
+                    </button>
+                  </div>
+                  <div className="mt-1.5 flex items-center justify-between px-1 text-[10px] text-[var(--fg-secondary)]/80">
+                    <span>Enter untuk kirim · Shift+Enter baris baru</span>
+                    {xReplyText.length > 0 && (
+                      <span className="font-mono">{xReplyText.length.toLocaleString('id-ID')} karakter</span>
+                    )}
+                  </div>
+                </div>
+              </>
+            )
+          ) : !activeWaChat ? (
+            <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
+              <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--fg-secondary)]">
+                <User className="h-5 w-5" />
+              </div>
+              <div className="text-sm font-semibold text-[var(--fg-primary)]">
+                Pilih percakapan WhatsApp
+              </div>
+              <p className="mt-1 max-w-xs text-xs text-[var(--fg-secondary)]">
+                Klik chat di kiri untuk membalas, atau tekan <strong>Chat WA Baru</strong>.
+              </p>
+            </div>
+          ) : (
+            <>
+              {/* Active WA Chat Header */}
+              <div className="flex items-center justify-between gap-3 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-3">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setMobilePane('list')}
+                    className="rounded-lg border border-[var(--border-hairline)] p-1.5 text-[var(--fg-secondary)] hover:text-[var(--fg-primary)] lg:hidden"
+                    aria-label="Kembali"
+                  >
+                    <ArrowLeft className="h-4 w-4" />
+                  </button>
+                  <div
+                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border text-xs font-semibold ${getAvatarTone(
+                      activeWaChat.senderName
+                    )}`}
+                  >
+                    {activeWaChat.chatType === 'group' ? (
+                      <Users className="h-4 w-4" />
+                    ) : (
+                      getInitials(activeWaChat.senderName)
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="truncate text-sm font-semibold text-[var(--fg-primary)]">
+                      {activeWaChat.senderName}
+                    </div>
+                    <div className="truncate font-mono text-[11px] text-[var(--fg-secondary)]">
+                      {activeWaChat.senderPhone ? `+${activeWaChat.senderPhone}` : activeWaChat.chatJid}
                     </div>
                   </div>
-                </>
-              )}
-            </div>
-          </div>
-        </>
-      )}
+                </div>
+                {activeWaChat.senderPhone && (
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyText(`+${activeWaChat.senderPhone}`)}
+                    className="btn-secondary !min-h-[30px] !px-2 !py-1 !text-[11px]"
+                    title="Salin nomor"
+                  >
+                    {copiedId ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                  </button>
+                )}
+              </div>
+
+              {/* WA Message Feed */}
+              <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
+                {loadingWaMsgs && waMessages.length === 0 ? (
+                  <ThreadSkeleton />
+                ) : (
+                  <div className="space-y-1">
+                    {waMessages.map((m, idx) => {
+                      const prev = idx > 0 ? waMessages[idx - 1] : null;
+                      const showDay = !prev || !sameCalendarDay(prev.createdAt, m.createdAt);
+                      const isOut = m.direction === 'out';
+                      return (
+                        <div key={m.id}>
+                          {showDay && (
+                            <div className="my-4 flex items-center justify-center">
+                              <span className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-0.5 font-mono text-[10px] font-medium text-[var(--fg-secondary)]">
+                                {formatDayDivider(m.createdAt)}
+                              </span>
+                            </div>
+                          )}
+                          <div className={`mt-2 flex ${isOut ? 'justify-end' : 'justify-start'}`}>
+                            <div
+                              style={
+                                isOut
+                                  ? {
+                                      backgroundColor: 'var(--signal-live-bg)',
+                                      borderColor: 'var(--signal-live-border)',
+                                    }
+                                  : undefined
+                              }
+                              className={`max-w-[78%] rounded-2xl border px-3.5 py-2 text-[13px] leading-relaxed ${
+                                isOut
+                                  ? 'rounded-br-sm text-[var(--fg-primary)]'
+                                  : 'rounded-bl-sm border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--fg-primary)]'
+                              }`}
+                            >
+                              {m.mediaType && (
+                                <div className="mb-1 inline-block rounded border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase text-[var(--fg-secondary)]">
+                                  {WA_MEDIA_BADGE[m.mediaType]}
+                                </div>
+                              )}
+                              <div className="whitespace-pre-wrap break-words">{m.body}</div>
+                              <div className="mt-1 flex items-center justify-end gap-1 font-mono text-[10px] text-[var(--fg-secondary)]">
+                                <span>{formatClock(m.createdAt)}</span>
+                                {isOut && (
+                                  <CheckCheck
+                                    style={{ color: 'var(--signal-live)' }}
+                                    className="h-3 w-3"
+                                  />
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+                <div ref={waBottomRef} />
+              </div>
+
+              {/* WA Reply Composer */}
+              <div className="border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-3">
+                <div className="flex items-end gap-2">
+                  <textarea
+                    ref={waTextareaRef}
+                    rows={1}
+                    value={waReplyText}
+                    onChange={(e) => setWaReplyText(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.shiftKey) {
+                        e.preventDefault();
+                        void handleSendWaReply();
+                      }
+                    }}
+                    placeholder={`Balas ${activeWaChat.senderName}...`}
+                    className="field-input max-h-32 min-h-[40px] flex-1 resize-none rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-[13px] leading-snug text-[var(--fg-primary)] placeholder:text-[var(--fg-secondary)]/60"
+                  />
+                  <button
+                    type="button"
+                    disabled={sendingWa || !waReplyText.trim() || !waConnected}
+                    onClick={() => void handleSendWaReply()}
+                    className="btn-primary !min-h-[40px] shrink-0 !rounded-xl !px-4 !text-xs"
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                    {sendingWa ? 'Mengirim...' : 'Kirim'}
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
     </div>
   );
 }
