@@ -987,6 +987,13 @@ export interface XChatStatus {
   lastError: string | null;
 }
 
+export interface XDmRateLimitInfo {
+  limited: boolean;
+  remaining: number | null;
+  resetAt: string | null;
+  cooldownSec: number;
+}
+
 export interface XDmInboxResponse {
   configured: boolean;
   selfUserId: string | null;
@@ -995,6 +1002,8 @@ export interface XDmInboxResponse {
   conversations: XDmConversation[];
   unreadCount: number;
   fetchedAt: string;
+  stale?: boolean;
+  rateLimit?: XDmRateLimitInfo;
   xchat?: XChatStatus;
   error?: string;
 }

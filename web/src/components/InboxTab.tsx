@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { useShouldReduceMotion } from '@animate-ui/react/utils/motion';
 import {
   AlertCircle,
+  ArrowDown,
   ArrowLeft,
   ArrowUpRight,
   BadgeCheck,
@@ -10,6 +11,7 @@ import {
   BellOff,
   Check,
   CheckCheck,
+  Clock,
   Copy,
   Inbox,
   Lock,
@@ -19,6 +21,7 @@ import {
   MessageSquarePlus,
   Moon,
   RefreshCw,
+  RotateCcw,
   Search,
   Send,
   Settings,
@@ -40,6 +43,7 @@ import type {
   XDmBridgeStatusResponse,
   XDmConversation,
   XDmMessage,
+  XDmRateLimitInfo,
 } from '../../../src/shared/types';
 import { api, formatRelativeTime } from '../api';
 import { playSfx } from '../utils/sfx';
@@ -74,12 +78,12 @@ const QUICK_REPLIES = [
 ];
 
 const AVATAR_TONES = [
-  'bg-emerald-500/15 text-emerald-400 border-emerald-500/25',
-  'bg-sky-500/15 text-sky-400 border-sky-500/25',
-  'bg-violet-500/15 text-violet-400 border-violet-500/25',
-  'bg-amber-500/15 text-amber-400 border-amber-500/25',
-  'bg-rose-500/15 text-rose-400 border-rose-500/25',
-  'bg-teal-500/15 text-teal-400 border-teal-500/25',
+  'bg-emerald-500/12 text-emerald-400 border-emerald-500/20',
+  'bg-sky-500/12 text-sky-400 border-sky-500/20',
+  'bg-violet-500/12 text-violet-400 border-violet-500/20',
+  'bg-amber-500/12 text-amber-400 border-amber-500/20',
+  'bg-rose-500/12 text-rose-400 border-rose-500/20',
+  'bg-teal-500/12 text-teal-400 border-teal-500/20',
 ];
 
 function getInitials(name: string): string {
@@ -131,10 +135,61 @@ function sameCalendarDay(aIso: string, bIso: string): boolean {
   return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 }
 
+function formatCooldownClock(sec: number): string {
+  const s = Math.max(0, Math.floor(sec));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+}
+
+function TactileSwitch({
+  checked,
+  disabled,
+  onChange,
+  label,
+}: {
+  checked: boolean;
+  disabled?: boolean;
+  onChange: (next: boolean) => void;
+  label: string;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+      className="group flex w-full items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-left text-xs text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-50"
+    >
+      <span className="truncate">{label}</span>
+      <span
+        style={
+          checked
+            ? {
+                backgroundColor: 'var(--signal-live)',
+                borderColor: 'var(--signal-live)',
+              }
+            : undefined
+        }
+        className={`relative inline-flex h-[18px] w-[32px] shrink-0 items-center rounded-full border transition-colors duration-150 ${
+          checked ? '' : 'border-[var(--border-strong)] bg-[var(--bg-canvas)]'
+        }`}
+      >
+        <span
+          className={`inline-block h-3 w-3 rounded-full bg-white shadow-xs transition-transform duration-150 ${
+            checked ? 'translate-x-[15px]' : 'translate-x-[2px]'
+          }`}
+        />
+      </span>
+    </button>
+  );
+}
+
 function ConversationSkeletonList() {
   return (
     <div className="space-y-1 p-2">
-      {Array.from({ length: 6 }).map((_, idx) => (
+      {Array.from({ length: 7 }).map((_, idx) => (
         <div key={idx} className="flex items-center gap-3 rounded-xl px-2.5 py-2.5">
           <div className="h-10 w-10 shrink-0 animate-pulse rounded-full bg-[var(--bg-elevated)]" />
           <div className="min-w-0 flex-1 space-y-2">
@@ -156,9 +211,9 @@ function ThreadSkeleton() {
       {[false, true, false, false, true].map((mine, i) => (
         <div key={i} className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
           <div
-            className={`h-12 animate-pulse rounded-2xl ${
+            className={`h-11 animate-pulse rounded-2xl ${
               mine
-                ? 'w-52 bg-[var(--signal-live-bg)]'
+                ? 'w-48 bg-[var(--signal-live-bg)]'
                 : 'w-64 border border-[var(--border-hairline)] bg-[var(--bg-surface)]'
             }`}
           />
@@ -172,8 +227,9 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
   const prefersReducedMotion = useShouldReduceMotion();
   const [channel, setChannel] = useState<'x' | 'wa'>('x');
   const [mobilePane, setMobilePane] = useState<'list' | 'thread'>('list');
-  const [copiedId, setCopiedId] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [showQuickReplies, setShowQuickReplies] = useState(false);
+  const [showScrollBottom, setShowScrollBottom] = useState(false);
 
   // --- X (Twitter) DM state ---
   const [xFilter, setXFilter] = useState<'all' | 'trusted' | 'requests'>('all');
@@ -181,6 +237,10 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
   const [xConfigured, setXConfigured] = useState(true);
   const [xSelfHandle, setXSelfHandle] = useState<string | null>(null);
   const [xError, setXError] = useState<string | null>(null);
+  const [xStale, setXStale] = useState(false);
+  const [xRateLimit, setXRateLimit] = useState<XDmRateLimitInfo | null>(null);
+  const [cooldownCountdown, setCooldownCountdown] = useState(0);
+  const [resettingCooldown, setResettingCooldown] = useState(false);
   const [xConvs, setXConvs] = useState<XDmConversation[]>([]);
   const [selectedXId, setSelectedXId] = useState<string | null>(null);
   const [xMessages, setXMessages] = useState<XDmMessage[]>([]);
@@ -192,6 +252,8 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
   const [newXHandle, setNewXHandle] = useState('');
   const [newXText, setNewXText] = useState('');
   const [sendingNewX, setSendingNewX] = useState(false);
+
+  // --- XChat E2EE state ---
   const [xchatStatus, setXchatStatus] = useState<XChatStatus | null>(null);
   const [showXChatPanel, setShowXChatPanel] = useState(false);
   const [xchatPinInput, setXchatPinInput] = useState('');
@@ -205,9 +267,6 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
   const [savingBridge, setSavingBridge] = useState(false);
   const [testingBridge, setTestingBridge] = useState(false);
   const [muteHandleInput, setMuteHandleInput] = useState('');
-
-  const xBottomRef = useRef<HTMLDivElement | null>(null);
-  const xTextareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   // --- WhatsApp Inbox state ---
   const [waFilter, setWaFilter] = useState<'dm' | 'group' | 'all'>('dm');
@@ -224,18 +283,31 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
   const [newWaPhone, setNewWaPhone] = useState('');
   const [newWaMsg, setNewWaMsg] = useState('');
   const [sendingNewWa, setSendingNewWa] = useState(false);
+
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const xFeedRef = useRef<HTMLDivElement | null>(null);
+  const waFeedRef = useRef<HTMLDivElement | null>(null);
+  const xBottomRef = useRef<HTMLDivElement | null>(null);
   const waBottomRef = useRef<HTMLDivElement | null>(null);
+  const xTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const waTextareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const loadXInbox = useCallback(
-    async (silent = false) => {
+    async (silent = false, force = false) => {
       if (!silent) setLoadingXConvs(true);
       setXError(null);
       try {
-        const res = await api.getXDmInbox();
+        const res = await api.getXDmInbox(force);
         setXConfigured(res.configured);
         setXSelfHandle(res.selfHandle);
         setXConvs(res.conversations);
+        setXStale(Boolean(res.stale));
+        setXRateLimit(res.rateLimit ?? null);
+        if (res.rateLimit?.limited && res.rateLimit.cooldownSec > 0) {
+          setCooldownCountdown(res.rateLimit.cooldownSec);
+        } else {
+          setCooldownCountdown(0);
+        }
         if (res.xchat) setXchatStatus(res.xchat);
         if (res.error) setXError(res.error);
         onUnreadChange(res.unreadCount);
@@ -255,10 +327,10 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
   );
 
   const loadXConversation = useCallback(
-    async (conversationId: string, silent = false) => {
+    async (conversationId: string, silent = false, force = false) => {
       if (!silent) setLoadingXMsgs(true);
       try {
-        const res = await api.getXDmConversation(conversationId);
+        const res = await api.getXDmConversation(conversationId, force);
         setXMessages(res.messages);
         setThreadXChatEncrypted(Boolean(res.xchatEncrypted));
         setThreadXChatUnlocked(Boolean(res.xchatUnlocked));
@@ -322,19 +394,48 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
     [onNotify]
   );
 
+  const loadBridgeStatus = useCallback(async () => {
+    try {
+      const data = await api.getXDmBridge();
+      setBridgeData(data);
+    } catch {
+      // silent
+    }
+  }, []);
+
+  // Tick rate-limit cooldown countdown smoothly every second (zero network calls!)
+  useEffect(() => {
+    if (cooldownCountdown <= 0) return;
+    const t = window.setInterval(() => {
+      setCooldownCountdown((prev) => {
+        if (prev <= 1) {
+          void loadXInbox(true, false);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [cooldownCountdown, loadXInbox]);
+
+  useEffect(() => {
+    void loadBridgeStatus();
+  }, [loadBridgeStatus, inboxVersion]);
+
   useEffect(() => {
     if (channel === 'x') {
-      void loadXInbox(false);
+      void loadXInbox(false, false);
     } else {
       void loadWaChats(false);
     }
   }, [channel, loadXInbox, loadWaChats]);
 
+  // Real-time SSE sync pushed from backend delta poller (zero wasted X API polling!)
   useEffect(() => {
     if (inboxVersion === 0) return;
     if (channel === 'x') {
-      void loadXInbox(true);
-      if (selectedXId) void loadXConversation(selectedXId, true);
+      void loadXInbox(true, false);
+      if (selectedXId) void loadXConversation(selectedXId, true, false);
     } else {
       void loadWaChats(true);
       if (selectedWaJid) void loadWaMessages(selectedWaJid, true);
@@ -352,28 +453,26 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
 
   useEffect(() => {
     if (channel !== 'x' || !selectedXId) return;
-    void loadXConversation(selectedXId, false);
+    setShowScrollBottom(false);
+    void loadXConversation(selectedXId, false, false);
   }, [channel, selectedXId, loadXConversation]);
 
   useEffect(() => {
     if (channel !== 'wa' || !selectedWaJid) return;
+    setShowScrollBottom(false);
     void loadWaMessages(selectedWaJid, false);
   }, [channel, selectedWaJid, loadWaMessages]);
 
-  // Active-tab live polling (every 10s when tab is visible) so new X DMs / replies appear smoothly in real time
+  // Lightweight local-only polling ONLY for WhatsApp SQLite inbox (zero X rate-limit cost)
   useEffect(() => {
+    if (channel !== 'wa') return;
     const timer = window.setInterval(() => {
       if (document.hidden) return;
-      if (channel === 'x') {
-        void loadXInbox(true);
-        if (selectedXId) void loadXConversation(selectedXId, true);
-      } else {
-        void loadWaChats(true);
-        if (selectedWaJid) void loadWaMessages(selectedWaJid, true);
-      }
-    }, 10_000);
+      void loadWaChats(true);
+      if (selectedWaJid) void loadWaMessages(selectedWaJid, true);
+    }, 15_000);
     return () => window.clearInterval(timer);
-  }, [channel, loadXInbox, loadXConversation, selectedXId, loadWaChats, loadWaMessages, selectedWaJid]);
+  }, [channel, loadWaChats, loadWaMessages, selectedWaJid]);
 
   useEffect(() => {
     if (channel === 'x') {
@@ -387,7 +486,6 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
     }
   }, [channel, waMessages.length, selectedWaJid, prefersReducedMotion]);
 
-  // Auto-size reply textareas smoothly
   useEffect(() => {
     const el = xTextareaRef.current;
     if (!el) return;
@@ -408,6 +506,11 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
     const unread = xConvs.filter((c) => c.unread).length;
     return { all: xConvs.length, trusted, requests, unread };
   }, [xConvs]);
+
+  const mutedHandleSet = useMemo(
+    () => new Set((bridgeData?.config.mutedHandles ?? []).map((h) => h.toLowerCase())),
+    [bridgeData]
+  );
 
   const filteredXConvs = useMemo(() => {
     const q = xSearch.trim().toLowerCase();
@@ -430,13 +533,14 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
 
   const filteredWaChats = useMemo(() => {
     const q = waSearch.trim().toLowerCase();
-    if (!q) return waChats;
-    return waChats.filter(
-      (c) =>
+    return waChats.filter((c) => {
+      if (!q) return true;
+      return (
         c.senderName.toLowerCase().includes(q) ||
-        (c.senderPhone ?? '').toLowerCase().includes(q) ||
+        (c.senderPhone ?? '').includes(q) ||
         c.lastMessage.toLowerCase().includes(q)
-    );
+      );
+    });
   }, [waChats, waSearch]);
 
   const activeWaChat = useMemo(
@@ -444,21 +548,84 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
     [waChats, selectedWaJid]
   );
 
-  const handleCopyText = async (value: string) => {
+  // Keyboard shortcuts: `/` focuses search, `Alt+Up/Down` switches thread, `Escape` closes drawers
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inEditable =
+        target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
+
+      if (e.key === 'Escape') {
+        setShowNewXDm(false);
+        setShowNewWaDm(false);
+        setShowXChatPanel(false);
+        setShowBridgePanel(false);
+        setShowQuickReplies(false);
+        return;
+      }
+
+      if (e.key === '/' && !inEditable) {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        return;
+      }
+
+      if (e.altKey && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+        e.preventDefault();
+        const delta = e.key === 'ArrowDown' ? 1 : -1;
+        if (channel === 'x' && filteredXConvs.length > 0) {
+          const idx = filteredXConvs.findIndex((c) => c.conversationId === selectedXId);
+          const nextIdx = (idx + delta + filteredXConvs.length) % filteredXConvs.length;
+          setSelectedXId(filteredXConvs[nextIdx].conversationId);
+        } else if (channel === 'wa' && filteredWaChats.length > 0) {
+          const idx = filteredWaChats.findIndex((c) => c.chatJid === selectedWaJid);
+          const nextIdx = (idx + delta + filteredWaChats.length) % filteredWaChats.length;
+          setSelectedWaJid(filteredWaChats[nextIdx].chatJid);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [channel, filteredXConvs, selectedXId, filteredWaChats, selectedWaJid]);
+
+  const handleFeedScroll = (el: HTMLDivElement | null) => {
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    setShowScrollBottom(distanceFromBottom > 180);
+  };
+
+  const handleCopyText = async (text: string, token = 'header') => {
     try {
-      await navigator.clipboard.writeText(value);
-      setCopiedId(true);
+      await navigator.clipboard.writeText(text);
+      setCopiedId(token);
       playSfx('pop');
-      setTimeout(() => setCopiedId(false), 1600);
+      window.setTimeout(() => setCopiedId((prev) => (prev === token ? null : prev)), 1400);
     } catch {
-      onNotify('Gagal menyalin ke clipboard.', true);
+      // ignore clipboard errors
+    }
+  };
+
+  const handleResetCooldown = async () => {
+    if (resettingCooldown) return;
+    setResettingCooldown(true);
+    try {
+      await api.resetXDmCooldown();
+      setCooldownCountdown(0);
+      setXRateLimit(null);
+      setXStale(false);
+      playSfx('pop');
+      onNotify('Cooldown X direset — menyegarkan inbox…');
+      await loadXInbox(false, true);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Gagal mereset cooldown X.', true);
+    } finally {
+      setResettingCooldown(false);
     }
   };
 
   const handleSendXReply = async () => {
-    if (!activeXConv) return;
+    if (!activeXConv || !xReplyText.trim() || sendingX) return;
     const text = xReplyText.trim();
-    if (!text || sendingX) return;
     setSendingX(true);
     try {
       const res = await api.sendXDmReply({
@@ -468,10 +635,28 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
       setXReplyText('');
       setShowQuickReplies(false);
       setXMessages((prev) => [...prev, res.message]);
+      setXConvs((prev) =>
+        prev.map((c) =>
+          c.conversationId === activeXConv.conversationId
+            ? {
+                ...c,
+                lastMessage: text,
+                lastMessageId: res.message.id,
+                lastDirection: 'out',
+                lastAt: res.message.createdAt,
+                unread: false,
+              }
+            : c
+        )
+      );
       playSfx('success');
-      void loadXInbox(true);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Gagal mengirim balasan DM X.', true);
+      const msg = err instanceof Error ? err.message : 'Gagal mengirim DM X.';
+      onNotify(msg, true);
+      if (/XChat E2EE|PIN XChat/i.test(msg)) {
+        setShowXChatPanel(true);
+        setShowBridgePanel(false);
+      }
     } finally {
       setSendingX(false);
     }
@@ -489,20 +674,23 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
       setShowNewXDm(false);
       playSfx('success');
       onNotify(`DM X terkirim ke @${handle}!`);
-      await loadXInbox(true);
+      await loadXInbox(true, true);
       setSelectedXId(res.conversationId);
       setMobilePane('thread');
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Gagal mengirim DM X baru.', true);
+      const msg = err instanceof Error ? err.message : 'Gagal mengirim DM X baru.';
+      onNotify(msg, true);
+      if (/XChat E2EE|PIN XChat/i.test(msg)) {
+        setShowXChatPanel(true);
+      }
     } finally {
       setSendingNewX(false);
     }
   };
 
   const handleSendWaReply = async () => {
-    if (!activeWaChat) return;
+    if (!activeWaChat || !waReplyText.trim() || sendingWa) return;
     const text = waReplyText.trim();
-    if (!text || sendingWa) return;
     setSendingWa(true);
     try {
       const res = await api.replyWaInbox({
@@ -512,7 +700,6 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
         senderName: activeWaChat.senderName,
       });
       setWaReplyText('');
-      setShowQuickReplies(false);
       setWaMessages((prev) => [...prev, res.message]);
       playSfx('success');
       void loadWaChats(true);
@@ -557,19 +744,6 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
     }
   };
 
-  const loadBridgeStatus = useCallback(async () => {
-    try {
-      const data = await api.getXDmBridge();
-      setBridgeData(data);
-    } catch {
-      // silent
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadBridgeStatus();
-  }, [loadBridgeStatus, inboxVersion]);
-
   const handleUnlockXChat = async () => {
     const pin = xchatPinInput.trim();
     if (!pin || unlockingXChat) return;
@@ -582,9 +756,9 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
       playSfx('success');
       onNotify('XChat E2EE berhasil dibuka! Memuat ulang pesan terenkripsi…');
       if (selectedXId) {
-        void loadXConversation(selectedXId, false);
+        void loadXConversation(selectedXId, false, true);
       }
-      void loadXInbox(true);
+      void loadXInbox(true, false);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Gagal membuka kunci XChat.', true);
     } finally {
@@ -632,101 +806,115 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
     }
   };
 
+  const handleToggleMuteHandle = (rawHandle: string) => {
+    if (!bridgeData) return;
+    const clean = rawHandle.trim().replace(/^@+/, '').toLowerCase();
+    if (!clean) return;
+    const isMuted = mutedHandleSet.has(clean);
+    const next = isMuted
+      ? bridgeData.config.mutedHandles.filter((h) => h !== clean)
+      : [...new Set([...bridgeData.config.mutedHandles, clean])];
+    void patchBridge(
+      { mutedHandles: next },
+      isMuted ? `@${clean} di-unmute dari Bridge WA.` : `@${clean} di-mute dari Bridge WA.`
+    );
+  };
+
   const handleAddMutedHandle = () => {
     const clean = muteHandleInput.trim().replace(/^@+/, '').toLowerCase();
     if (!clean || !bridgeData) return;
-    const next = [...new Set([...bridgeData.config.mutedHandles, clean])];
     setMuteHandleInput('');
-    void patchBridge({ mutedHandles: next }, `@${clean} di-mute dari Bridge WA.`);
-  };
-
-  const handleRemoveMutedHandle = (handle: string) => {
-    if (!bridgeData) return;
-    const next = bridgeData.config.mutedHandles.filter((h) => h !== handle);
-    void patchBridge({ mutedHandles: next }, `@${handle} di-unmute.`);
+    if (!mutedHandleSet.has(clean)) {
+      const next = [...new Set([...bridgeData.config.mutedHandles, clean])];
+      void patchBridge({ mutedHandles: next }, `@${clean} di-mute dari Bridge WA.`);
+    }
   };
 
   const waConnected = waStatus?.status === 'CONNECTED';
+  const isRateLimited = Boolean(xRateLimit?.limited || cooldownCountdown > 0);
   const springPill = { type: 'spring' as const, stiffness: 460, damping: 34 };
+  const activeHandleLower = activeXConv?.handle?.toLowerCase() ?? '';
+  const activeIsMuted = Boolean(activeHandleLower && mutedHandleSet.has(activeHandleLower));
 
   return (
-    <div className="space-y-3.5">
-      {/* Compact Command Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h2 className="text-lg font-semibold tracking-tight text-[var(--fg-primary)]">
-              {channel === 'x' ? 'Inbox DM X' : 'Inbox WhatsApp'}
-            </h2>
-            {channel === 'x' && xSelfHandle && (
+    <div className="space-y-3">
+      {/* ================= WORKSPACE-FIRST MASTHEAD ================= */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <h2 className="text-[17px] font-semibold tracking-tight text-[var(--fg-primary)]">
+            {channel === 'x' ? 'Inbox DM X' : 'Inbox WhatsApp'}
+          </h2>
+
+          {channel === 'x' && xSelfHandle && !isRateLimited && (
+            <span
+              style={{
+                color: 'var(--signal-live)',
+                backgroundColor: 'var(--signal-live-bg)',
+                borderColor: 'var(--signal-live-border)',
+              }}
+              className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-medium tabular-nums"
+            >
               <span
-                style={{
-                  color: 'var(--signal-live)',
-                  backgroundColor: 'var(--signal-live-bg)',
-                  borderColor: 'var(--signal-live-border)',
-                }}
-                className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-medium"
-              >
-                <span
-                  style={{ backgroundColor: 'var(--signal-live)' }}
-                  className="h-1.5 w-1.5 animate-pulse rounded-full"
-                />
-                @{xSelfHandle} · Live
+                style={{ backgroundColor: 'var(--signal-live)' }}
+                className="h-1.5 w-1.5 animate-pulse rounded-full"
+              />
+              @{xSelfHandle}
+            </span>
+          )}
+
+          {channel === 'x' && isRateLimited && (
+            <div
+              style={{
+                color: 'var(--signal-warn)',
+                backgroundColor: 'var(--signal-warn-bg)',
+                borderColor: 'var(--signal-warn-border)',
+              }}
+              className="inline-flex items-center gap-2 rounded-full border px-2.5 py-0.5 text-[11px] font-medium"
+            >
+              <Clock className="h-3 w-3 shrink-0" />
+              <span className="font-mono tabular-nums">
+                Cooldown X · {formatCooldownClock(cooldownCountdown)}
               </span>
-            )}
-            {channel === 'wa' && (
-              <span
-                style={
-                  waConnected
-                    ? {
-                        color: 'var(--signal-live)',
-                        backgroundColor: 'var(--signal-live-bg)',
-                        borderColor: 'var(--signal-live-border)',
-                      }
-                    : undefined
-                }
-                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-medium ${
-                  waConnected
-                    ? ''
-                    : 'border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--fg-secondary)]'
-                }`}
+              {xStale && <span className="opacity-75">· Cache</span>}
+              <button
+                type="button"
+                disabled={resettingCooldown}
+                onClick={() => void handleResetCooldown()}
+                className="ml-0.5 inline-flex items-center gap-1 rounded-full border border-current/25 px-1.5 py-0.2 text-[10px] font-semibold transition-opacity hover:opacity-80 disabled:opacity-50"
+                title="Reset cooldown rate-limit dan coba muat ulang"
               >
-                {waConnected ? <Wifi className="h-3 w-3" /> : <WifiOff className="h-3 w-3" />}
-                {waConnected ? `+${waStatus?.phone ?? ''}` : waStatus?.status || 'Offline'}
-              </span>
-            )}
-          </div>
-          <p className="mt-0.5 text-xs text-[var(--fg-secondary)]">
-            {channel === 'x' ? (
-              <>
-                Balas DM X langsung di sini atau dari WhatsApp Bot:{' '}
-                <code className="rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--fg-primary)]">
-                  .dm
-                </code>{' '}
-                <code className="rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--fg-primary)]">
-                  .dm 1
-                </code>{' '}
-                <code className="rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--fg-primary)]">
-                  .balas 1/@user pesan
-                </code>
-              </>
-            ) : (
-              <>
-                Percakapan WhatsApp lokal &amp; balas cepat via{' '}
-                <code className="rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--fg-primary)]">
-                  .wadm
-                </code>{' '}
-                /{' '}
-                <code className="rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--fg-primary)]">
-                  .wabalas
-                </code>
-              </>
-            )}
-          </p>
+                <RotateCcw className={`h-2.5 w-2.5 ${resettingCooldown ? 'animate-spin' : ''}`} />
+                Reset
+              </button>
+            </div>
+          )}
+
+          {channel === 'wa' && (
+            <span
+              style={
+                waConnected
+                  ? {
+                      color: 'var(--signal-live)',
+                      backgroundColor: 'var(--signal-live-bg)',
+                      borderColor: 'var(--signal-live-border)',
+                    }
+                  : undefined
+              }
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-medium ${
+                waConnected
+                  ? ''
+                  : 'border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--fg-secondary)]'
+              }`}
+            >
+              {waConnected ? <Wifi className="h-3 w-3" /> : <WifiOff className="h-3 w-3" />}
+              {waConnected ? `+${waStatus?.phone ?? ''}` : waStatus?.status || 'Offline'}
+            </span>
+          )}
         </div>
 
+        {/* Grouped Control Cluster */}
         <div className="flex flex-wrap items-center gap-2">
-          {/* Liquid Segmented Channel Switcher */}
+          {/* Channel Segmented Track */}
           <div className="relative inline-flex items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-0.5">
             {(
               [
@@ -747,7 +935,7 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
                       setMobilePane('list');
                     }
                   }}
-                  className={`relative z-10 inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors duration-150 ${
+                  className={`relative z-10 inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors duration-150 ${
                     active ? 'text-[var(--fg-primary)]' : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
                   }`}
                 >
@@ -766,7 +954,7 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
                         color: 'var(--signal-live)',
                         backgroundColor: 'var(--signal-live-bg)',
                       }}
-                      className="rounded-full px-1.5 py-0.2 font-mono text-[10px] font-semibold"
+                      className="rounded-full px-1.5 font-mono text-[10px] font-semibold tabular-nums"
                     >
                       {xCounts.unread}
                     </span>
@@ -777,13 +965,14 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
           </div>
 
           {channel === 'x' && (
-            <>
+            <div className="inline-flex items-center gap-1.5 border-l border-[var(--border-hairline)] pl-2">
               <button
                 type="button"
                 onClick={() => {
                   playSfx('pop');
                   setShowXChatPanel((v) => !v);
                   setShowBridgePanel(false);
+                  setShowNewXDm(false);
                 }}
                 style={
                   xchatStatus?.unlocked
@@ -800,15 +989,11 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
                         }
                       : undefined
                 }
-                className="btn-secondary !min-h-[34px] !px-2.5 !py-1.5 !text-xs"
-                title="Buka atau kunci enkripsi XChat E2EE dengan PIN 4 digit X"
+                className="btn-secondary !min-h-[32px] !px-2.5 !py-1 !text-xs"
+                title="Enkripsi XChat E2EE (PIN 4 digit X)"
               >
-                {xchatStatus?.unlocked ? (
-                  <LockOpen className="h-3.5 w-3.5" />
-                ) : (
-                  <Lock className="h-3.5 w-3.5" />
-                )}
-                <span>{xchatStatus?.unlocked ? 'XChat Aktif' : 'Unlock XChat'}</span>
+                {xchatStatus?.unlocked ? <LockOpen className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
+                <span className="hidden sm:inline">{xchatStatus?.unlocked ? 'XChat' : 'Unlock XChat'}</span>
               </button>
 
               <button
@@ -817,6 +1002,7 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
                   playSfx('pop');
                   setShowBridgePanel((v) => !v);
                   setShowXChatPanel(false);
+                  setShowNewXDm(false);
                 }}
                 style={
                   bridgeData?.config.enabled
@@ -827,70 +1013,79 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
                       }
                     : undefined
                 }
-                className="btn-secondary !min-h-[34px] !px-2.5 !py-1.5 !text-xs"
-                title="Pengaturan Real-Time DM X → WhatsApp Bridge"
+                className="btn-secondary !min-h-[32px] !px-2.5 !py-1 !text-xs"
+                title="Real-Time DM X → WhatsApp Bridge"
               >
                 <Zap className="h-3.5 w-3.5" />
-                <span>Bridge WA {bridgeData?.config.enabled ? '· ON' : '· OFF'}</span>
+                <span className="hidden sm:inline">Bridge</span>
+                <span className="font-mono text-[10px] opacity-80">
+                  {bridgeData?.config.enabled ? 'ON' : 'OFF'}
+                </span>
               </button>
-            </>
+            </div>
           )}
 
-          <button
-            type="button"
-            onClick={() => {
-              playSfx('pop');
-              if (channel === 'x') setShowNewXDm((v) => !v);
-              else setShowNewWaDm((v) => !v);
-            }}
-            className="btn-primary !min-h-[34px] !px-3 !py-1.5 !text-xs"
-          >
-            <MessageSquarePlus className="h-3.5 w-3.5" />
-            {channel === 'x' ? 'DM Baru' : 'Chat WA Baru'}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              playSfx('pop');
-              if (channel === 'x') void loadXInbox(false);
-              else void loadWaChats(false);
-            }}
-            className="btn-secondary !min-h-[34px] !px-2.5 !py-1.5 !text-xs"
-            title="Segarkan percakapan"
-          >
-            <RefreshCw
-              className={`h-3.5 w-3.5 ${
-                (channel === 'x' ? loadingXConvs : loadingWaChats) ? 'animate-spin' : ''
-              }`}
-            />
-          </button>
-
-          {channel === 'wa' && waChats.length > 0 && (
+          <div className="inline-flex items-center gap-1.5 border-l border-[var(--border-hairline)] pl-2">
             <button
               type="button"
-              onClick={() => void handleClearWaInbox()}
-              className="btn-secondary !min-h-[34px] !px-2.5 !py-1.5 !text-xs hover:!border-[var(--signal-err-border)] hover:!text-[var(--signal-err)]"
-              title="Hapus riwayat inbox WA lokal"
+              onClick={() => {
+                playSfx('pop');
+                setShowXChatPanel(false);
+                setShowBridgePanel(false);
+                if (channel === 'x') setShowNewXDm((v) => !v);
+                else setShowNewWaDm((v) => !v);
+              }}
+              className="btn-primary !min-h-[32px] !px-3 !py-1 !text-xs"
             >
-              <Trash2 className="h-3.5 w-3.5" />
+              <MessageSquarePlus className="h-3.5 w-3.5" />
+              <span>{channel === 'x' ? 'DM Baru' : 'Chat Baru'}</span>
             </button>
-          )}
+
+            <button
+              type="button"
+              onClick={() => {
+                playSfx('pop');
+                if (channel === 'x') void loadXInbox(false, true);
+                else void loadWaChats(false);
+              }}
+              className="btn-secondary !min-h-[32px] !px-2 !py-1 !text-xs"
+              title="Segarkan percakapan"
+              aria-label="Segarkan"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${
+                  (channel === 'x' ? loadingXConvs : loadingWaChats) ? 'animate-spin' : ''
+                }`}
+              />
+            </button>
+
+            {channel === 'wa' && waChats.length > 0 && (
+              <button
+                type="button"
+                onClick={() => void handleClearWaInbox()}
+                className="btn-secondary !min-h-[32px] !px-2 !py-1 !text-xs hover:!border-[var(--signal-err-border)] hover:!text-[var(--signal-err)]"
+                title="Hapus riwayat inbox WA lokal"
+                aria-label="Hapus riwayat"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
-      {/* Collapsible XChat E2EE PIN Unlock Panel */}
+      {/* ================= COLLAPSIBLE XCHAT PIN PANEL ================= */}
       <AnimatePresence initial={false}>
         {channel === 'x' && showXChatPanel && (
           <motion.div
-            initial={prefersReducedMotion ? false : { opacity: 0, y: -6, scale: 0.99 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -6, scale: 0.99 }}
-            transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
+            initial={prefersReducedMotion ? false : { opacity: 0, y: -6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -6 }}
+            transition={{ duration: 0.15, ease: [0.23, 1, 0.32, 1] }}
             style={{
               borderColor: xchatStatus?.unlocked ? 'var(--signal-live-border)' : 'var(--signal-warn-border)',
             }}
-            className="rounded-xl border bg-[var(--bg-surface)] p-3.5 shadow-sm"
+            className="rounded-xl border bg-[var(--bg-surface)] p-3.5"
           >
             <div className="mb-2 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -901,14 +1096,15 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
                 )}
                 <span className="text-xs font-semibold text-[var(--fg-primary)]">
                   {xchatStatus?.unlocked
-                    ? 'XChat E2EE Terbuka — Siap Baca & Balas DM Terenkripsi'
+                    ? 'XChat E2EE Aktif — Baca & Balas DM Terenkripsi'
                     : 'Buka Kunci XChat E2EE (PIN 4 Digit X)'}
                 </span>
               </div>
               <button
                 type="button"
                 onClick={() => setShowXChatPanel(false)}
-                className="rounded-md p-1 text-[var(--fg-tertiary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--fg-primary)]"
+                className="rounded-md p-1 text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]"
+                aria-label="Tutup panel XChat"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -916,12 +1112,16 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
             {xchatStatus?.unlocked ? (
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <p className="text-xs text-[var(--fg-secondary)]">
-                  Kunci E2EE akun <code className="font-mono text-[var(--fg-primary)]">@{xSelfHandle || xchatStatus.userId}</code> aktif di memori lokal dan auto-unlock tersimpan aman di SQLite lokal.
+                  Kunci E2EE akun{' '}
+                  <code className="rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--fg-primary)]">
+                    @{xSelfHandle || xchatStatus.userId}
+                  </code>{' '}
+                  aktif &amp; tersimpan aman di SQLite lokal untuk auto-unlock.
                 </p>
                 <button
                   type="button"
                   onClick={() => void handleLockXChat()}
-                  className="btn-secondary !min-h-[32px] !px-3 !text-xs hover:!border-[var(--signal-err-border)] hover:!text-[var(--signal-err)]"
+                  className="btn-secondary !min-h-[30px] !px-3 !text-xs hover:!border-[var(--signal-err-border)] hover:!text-[var(--signal-err)]"
                 >
                   <Lock className="h-3.5 w-3.5" />
                   Kunci &amp; Hapus PIN
@@ -929,20 +1129,22 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
               </div>
             ) : (
               <div className="space-y-2.5">
-                <p className="text-xs text-[var(--fg-secondary)]">
-                  Akun X modern memakai <strong>XChat (E2EE)</strong> sehingga API DM lama ditolak X (code 349). Masukkan <strong>PIN XChat 4 digit</strong> yang kamu buat di aplikasi X agar RelayHub bisa mendekripsi &amp; membalas DM terenkripsi langsung (PIN hanya disimpan lokal di server kamu).
+                <p className="text-xs leading-relaxed text-[var(--fg-secondary)]">
+                  Akun X modern memakai <strong>XChat E2EE</strong> sehingga API DM lama ditolak (code 349). Masukkan{' '}
+                  <strong>PIN 4 digit XChat</strong> kamu untuk membuka dekripsi &amp; balasan langsung (tersimpan lokal saja).
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
                   <input
                     type="password"
                     inputMode="numeric"
+                    autoFocus
                     value={xchatPinInput}
                     onChange={(e) => setXchatPinInput(e.target.value)}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') void handleUnlockXChat();
                     }}
-                    placeholder="Masukkan PIN XChat (misal 4 digit)…"
-                    className="input-field !max-w-[240px] !py-1.5 font-mono !text-xs"
+                    placeholder="PIN XChat (4 digit)…"
+                    className="field-input w-56 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-1.5 font-mono text-xs text-[var(--fg-primary)] placeholder:text-[var(--fg-secondary)]/60"
                   />
                   <button
                     type="button"
@@ -951,7 +1153,7 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
                     className="btn-primary !min-h-[34px] !px-3.5 !text-xs"
                   >
                     <LockOpen className="h-3.5 w-3.5" />
-                    {unlockingXChat ? 'Membuka…' : 'Buka Kunci XChat'}
+                    {unlockingXChat ? 'Membuka…' : 'Buka Kunci'}
                   </button>
                 </div>
                 {xchatStatus?.lastError && (
@@ -963,38 +1165,38 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
         )}
       </AnimatePresence>
 
-      {/* Collapsible Feature #1 Advance: Real-Time X DM -> WhatsApp Bridge Drawer */}
+      {/* ================= COLLAPSIBLE BRIDGE WA DRAWER (HAIRLINE MATRIX) ================= */}
       <AnimatePresence initial={false}>
         {channel === 'x' && showBridgePanel && bridgeData && (
           <motion.div
-            initial={prefersReducedMotion ? false : { opacity: 0, y: -6, scale: 0.99 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -6, scale: 0.99 }}
-            transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
+            initial={prefersReducedMotion ? false : { opacity: 0, y: -6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -6 }}
+            transition={{ duration: 0.15, ease: [0.23, 1, 0.32, 1] }}
             style={{ borderColor: bridgeData.config.enabled ? 'var(--signal-live-border)' : 'var(--border-strong)' }}
-            className="rounded-xl border bg-[var(--bg-surface)] p-4 shadow-sm"
+            className="overflow-hidden rounded-xl border bg-[var(--bg-surface)]"
           >
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hairline)] px-4 py-2.5">
               <div className="flex items-center gap-2">
                 <Zap className="h-4 w-4 text-[var(--signal-live)]" />
                 <div>
                   <span className="text-xs font-semibold text-[var(--fg-primary)]">
                     Bridge Real-Time DM X → WhatsApp Owner
                   </span>
-                  <p className="text-[11px] text-[var(--fg-secondary)]">
-                    DM X baru otomatis masuk ke WA Owner · cukup <strong>Reply (Quote)</strong> kartunya untuk balas tanpa command!
-                  </p>
+                  <span className="ml-2 hidden font-mono text-[10.5px] text-[var(--fg-secondary)] md:inline">
+                    Reply kartu notif WA langsung → terkirim ke X tanpa command
+                  </span>
                 </div>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   disabled={testingBridge}
                   onClick={() => void handleTestBridge()}
-                  className="btn-secondary !min-h-[30px] !px-2.5 !text-[11px]"
+                  className="btn-secondary !min-h-[28px] !px-2.5 !text-[11px]"
                 >
                   <Bell className="h-3 w-3" />
-                  {testingBridge ? 'Mengirim…' : 'Tes Notif WA'}
+                  {testingBridge ? 'Mengirim…' : 'Tes Notif'}
                 </button>
                 <button
                   type="button"
@@ -1007,114 +1209,146 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
                   }
                   className={
                     bridgeData.config.enabled
-                      ? 'btn-primary !min-h-[30px] !px-3 !text-[11px]'
-                      : 'btn-secondary !min-h-[30px] !px-3 !text-[11px]'
+                      ? 'btn-primary !min-h-[28px] !px-3 !text-[11px]'
+                      : 'btn-secondary !min-h-[28px] !px-3 !text-[11px]'
                   }
                 >
-                  {bridgeData.config.enabled ? 'Aktif (Matikan)' : 'Nonaktif (Aktifkan)'}
+                  {bridgeData.config.enabled ? 'Aktif' : 'Nonaktif'}
                 </button>
                 <button
                   type="button"
                   onClick={() => setShowBridgePanel(false)}
-                  className="rounded-md p-1 text-[var(--fg-tertiary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--fg-primary)]"
+                  className="rounded-md p-1 text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]"
+                  aria-label="Tutup drawer Bridge"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
               </div>
             </div>
 
-            <div className="grid gap-3 md:grid-cols-3">
-              {/* Toggle Matrix */}
-              <div className="space-y-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)]/40 p-2.5">
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--fg-tertiary)]">
+            {/* Shared-Hairline 3-Column Specification Grid */}
+            <div className="grid gap-px bg-[var(--border-hairline)] md:grid-cols-3">
+              {/* Col 1: Routing Toggles */}
+              <div className="space-y-0.5 bg-[var(--bg-surface)] p-3">
+                <p className="mb-1.5 px-2 font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--fg-secondary)]">
                   Filter &amp; Format
                 </p>
-                {(
-                  [
-                    { key: 'includeRequests', label: 'Permintaan DM (Requests)' },
-                    { key: 'includeGroups', label: 'Grup DM X' },
-                    { key: 'forwardMedia', label: 'Teruskan Foto ke WA' },
-                    { key: 'interactiveButtons', label: 'Tombol Aksi Cepat di WA' },
-                    { key: 'autoMarkReadOnReply', label: 'Auto-Baca Saat Dibalas' },
-                  ] as const
-                ).map((item) => {
-                  const checked = bridgeData.config[item.key];
-                  return (
-                    <label
-                      key={item.key}
-                      className="flex cursor-pointer items-center justify-between gap-2 text-xs text-[var(--fg-primary)]"
-                    >
-                      <span>{item.label}</span>
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        disabled={savingBridge}
-                        onChange={(e) => void patchBridge({ [item.key]: e.target.checked })}
-                        className="h-3.5 w-3.5 accent-[var(--signal-live)]"
-                      />
-                    </label>
-                  );
-                })}
+                <TactileSwitch
+                  label="Permintaan DM (Requests)"
+                  checked={bridgeData.config.includeRequests}
+                  disabled={savingBridge}
+                  onChange={(v) => void patchBridge({ includeRequests: v })}
+                />
+                <TactileSwitch
+                  label="Grup DM X"
+                  checked={bridgeData.config.includeGroups}
+                  disabled={savingBridge}
+                  onChange={(v) => void patchBridge({ includeGroups: v })}
+                />
+                <TactileSwitch
+                  label="Teruskan Foto ke WA"
+                  checked={bridgeData.config.forwardMedia}
+                  disabled={savingBridge}
+                  onChange={(v) => void patchBridge({ forwardMedia: v })}
+                />
+                <TactileSwitch
+                  label="Tombol Aksi Cepat"
+                  checked={bridgeData.config.interactiveButtons}
+                  disabled={savingBridge}
+                  onChange={(v) => void patchBridge({ interactiveButtons: v })}
+                />
+                <TactileSwitch
+                  label="Auto-Baca Saat Dibalas"
+                  checked={bridgeData.config.autoMarkReadOnReply}
+                  disabled={savingBridge}
+                  onChange={(v) => void patchBridge({ autoMarkReadOnReply: v })}
+                />
               </div>
 
-              {/* Quiet Hours & Recipients */}
-              <div className="space-y-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)]/40 p-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--fg-tertiary)]">
-                    <Moon className="h-3 w-3" /> Jam Tenang (DND)
-                  </span>
-                  <input
-                    type="checkbox"
-                    checked={bridgeData.config.quietHoursEnabled}
-                    disabled={savingBridge}
-                    onChange={(e) => void patchBridge({ quietHoursEnabled: e.target.checked })}
-                    className="h-3.5 w-3.5 accent-[var(--signal-live)]"
-                  />
+              {/* Col 2: Quiet Hours & Telemetry */}
+              <div className="flex flex-col justify-between gap-3 bg-[var(--bg-surface)] p-3">
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between px-1">
+                    <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--fg-secondary)]">
+                      <Moon className="h-3 w-3" /> Jam Tenang (DND)
+                    </span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={bridgeData.config.quietHoursEnabled}
+                      disabled={savingBridge}
+                      onClick={() => void patchBridge({ quietHoursEnabled: !bridgeData.config.quietHoursEnabled })}
+                      style={
+                        bridgeData.config.quietHoursEnabled
+                          ? { backgroundColor: 'var(--signal-live)', borderColor: 'var(--signal-live)' }
+                          : undefined
+                      }
+                      className={`relative inline-flex h-[18px] w-[32px] items-center rounded-full border transition-colors ${
+                        bridgeData.config.quietHoursEnabled
+                          ? ''
+                          : 'border-[var(--border-strong)] bg-[var(--bg-canvas)]'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-3 w-3 rounded-full bg-white transition-transform ${
+                          bridgeData.config.quietHoursEnabled ? 'translate-x-[15px]' : 'translate-x-[2px]'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-2 px-1 text-xs">
+                    <input
+                      type="number"
+                      min={0}
+                      max={23}
+                      value={bridgeData.config.quietStartHour}
+                      disabled={!bridgeData.config.quietHoursEnabled || savingBridge}
+                      onChange={(e) =>
+                        void patchBridge({ quietStartHour: Math.max(0, Math.min(23, Number(e.target.value) || 0)) })
+                      }
+                      className="field-input w-16 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] py-1 text-center font-mono text-xs tabular-nums text-[var(--fg-primary)] disabled:opacity-45"
+                    />
+                    <span className="text-[var(--fg-secondary)]">s/d</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={23}
+                      value={bridgeData.config.quietEndHour}
+                      disabled={!bridgeData.config.quietHoursEnabled || savingBridge}
+                      onChange={(e) =>
+                        void patchBridge({ quietEndHour: Math.max(0, Math.min(23, Number(e.target.value) || 0)) })
+                      }
+                      className="field-input w-16 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] py-1 text-center font-mono text-xs tabular-nums text-[var(--fg-primary)] disabled:opacity-45"
+                    />
+                    <span className="font-mono text-[11px] text-[var(--fg-secondary)]">WIB</span>
+                  </div>
                 </div>
-                <div className="flex items-center gap-2 text-xs">
-                  <input
-                    type="number"
-                    min={0}
-                    max={23}
-                    value={bridgeData.config.quietStartHour}
-                    disabled={!bridgeData.config.quietHoursEnabled || savingBridge}
-                    onChange={(e) =>
-                      void patchBridge({ quietStartHour: Math.max(0, Math.min(23, Number(e.target.value) || 0)) })
-                    }
-                    className="input-field !w-16 !py-1 text-center font-mono !text-xs"
-                  />
-                  <span className="text-[var(--fg-tertiary)]">s/d</span>
-                  <input
-                    type="number"
-                    min={0}
-                    max={23}
-                    value={bridgeData.config.quietEndHour}
-                    disabled={!bridgeData.config.quietHoursEnabled || savingBridge}
-                    onChange={(e) =>
-                      void patchBridge({ quietEndHour: Math.max(0, Math.min(23, Number(e.target.value) || 0)) })
-                    }
-                    className="input-field !w-16 !py-1 text-center font-mono !text-xs"
-                  />
-                  <span className="text-[11px] text-[var(--fg-tertiary)]">WIB</span>
-                </div>
-                <div className="border-t border-[var(--border-hairline)] pt-2 text-[11px] text-[var(--fg-secondary)]">
-                  <div>
-                    Penerima WA:{' '}
-                    <span className="font-mono text-[var(--fg-primary)]">
+
+                <div className="space-y-1 border-t border-[var(--border-hairline)] pt-2.5 text-[11px] text-[var(--fg-secondary)]">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span>Penerima Owner</span>
+                    <span className="truncate font-mono text-[10.5px] text-[var(--fg-primary)]">
                       {bridgeData.stats.effectiveRecipients.length > 0
                         ? bridgeData.stats.effectiveRecipients.map((p) => `+${p}`).join(', ')
-                        : 'Owner default'}
+                        : 'Default'}
                     </span>
                   </div>
-                  <div className="mt-0.5 text-[10px] text-[var(--fg-tertiary)]">
-                    {bridgeData.stats.trackedConversations} chat dipantau · {bridgeData.stats.activeReplyBindings} kartu siap direct-reply
+                  <div className="flex items-baseline justify-between gap-2 font-mono text-[10.5px] tabular-nums">
+                    <span>Status Engine</span>
+                    <span>
+                      {bridgeData.stats.trackedConversations} dipantau · {bridgeData.stats.activeReplyBindings} siap reply
+                    </span>
+                  </div>
+                  <div className="pt-1 text-[10px] opacity-80">
+                    WA Shortcut: <code className="font-mono">.xbridge</code> · <code className="font-mono">.dm</code> ·{' '}
+                    <code className="font-mono">.balas</code>
                   </div>
                 </div>
               </div>
 
-              {/* Muted Handles */}
-              <div className="space-y-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)]/40 p-2.5">
-                <p className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--fg-tertiary)]">
+              {/* Col 3: Muted Handles */}
+              <div className="flex flex-col gap-2 bg-[var(--bg-surface)] p-3">
+                <p className="inline-flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--fg-secondary)]">
                   <BellOff className="h-3 w-3" /> Mute @handle ({bridgeData.config.mutedHandles.length})
                 </p>
                 <div className="flex items-center gap-1.5">
@@ -1126,7 +1360,7 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
                       if (e.key === 'Enter') handleAddMutedHandle();
                     }}
                     placeholder="@username…"
-                    className="input-field !py-1 !text-xs"
+                    className="field-input flex-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 py-1 font-mono text-xs text-[var(--fg-primary)] placeholder:text-[var(--fg-secondary)]/60"
                   />
                   <button
                     type="button"
@@ -1137,16 +1371,18 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
                     Mute
                   </button>
                 </div>
-                <div className="flex max-h-20 flex-wrap gap-1 overflow-y-auto">
+                <div className="flex max-h-24 flex-wrap gap-1.5 overflow-y-auto pt-0.5">
                   {bridgeData.config.mutedHandles.length === 0 ? (
-                    <span className="text-[11px] text-[var(--fg-tertiary)]">Belum ada akun yang di-mute.</span>
+                    <span className="text-[11px] text-[var(--fg-secondary)]/80">
+                      Semua akun X aktif meneruskan notifikasi.
+                    </span>
                   ) : (
                     bridgeData.config.mutedHandles.map((h) => (
                       <button
                         key={h}
                         type="button"
-                        onClick={() => handleRemoveMutedHandle(h)}
-                        className="inline-flex items-center gap-1 rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2 py-0.5 font-mono text-[10px] text-[var(--fg-primary)] hover:border-[var(--signal-err-border)] hover:text-[var(--signal-err)]"
+                        onClick={() => handleToggleMuteHandle(h)}
+                        className="inline-flex items-center gap-1 rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-2 py-0.5 font-mono text-[10.5px] text-[var(--fg-primary)] transition-colors hover:border-[var(--signal-err-border)] hover:text-[var(--signal-err)]"
                         title="Klik untuk unmute"
                       >
                         @{h}
@@ -1161,16 +1397,16 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
         )}
       </AnimatePresence>
 
-      {/* Collapsible New DM Composer Bar */}
+      {/* ================= COLLAPSIBLE NEW DM COMPOSER ================= */}
       <AnimatePresence initial={false}>
         {((channel === 'x' && showNewXDm) || (channel === 'wa' && showNewWaDm)) && (
           <motion.div
-            initial={prefersReducedMotion ? false : { opacity: 0, y: -6, scale: 0.99 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -6, scale: 0.99 }}
-            transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
+            initial={prefersReducedMotion ? false : { opacity: 0, y: -6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -6 }}
+            transition={{ duration: 0.15, ease: [0.23, 1, 0.32, 1] }}
             style={{ borderColor: 'var(--signal-live-border)' }}
-            className="rounded-xl border bg-[var(--bg-surface)] p-3.5 shadow-sm"
+            className="rounded-xl border bg-[var(--bg-surface)] p-3.5"
           >
             <div className="mb-2.5 flex items-center justify-between gap-2">
               <span className="text-xs font-semibold text-[var(--fg-primary)]">
@@ -1182,13 +1418,13 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
                   setShowNewXDm(false);
                   setShowNewWaDm(false);
                 }}
-                className="rounded-md p-1 text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]"
+                className="rounded-md p-1 text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]"
                 aria-label="Tutup"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
             </div>
-            <div className="grid gap-2 sm:grid-cols-[210px_1fr_auto]">
+            <div className="grid gap-2 sm:grid-cols-[200px_1fr_auto]">
               <input
                 type="text"
                 autoFocus
@@ -1206,16 +1442,13 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
                   channel === 'x' ? setNewXText(e.target.value) : setNewWaMsg(e.target.value)
                 }
                 onKeyDown={(e) => {
-                  if (e.key === 'Escape') {
-                    setShowNewXDm(false);
-                    setShowNewWaDm(false);
-                  } else if (e.key === 'Enter') {
+                  if (e.key === 'Enter') {
                     e.preventDefault();
                     if (channel === 'x') void handleSendNewXDm();
                     else void handleSendNewWaDm();
                   }
                 }}
-                placeholder={channel === 'x' ? 'Tulis pesan DM X...' : 'Tulis pesan WhatsApp...'}
+                placeholder={channel === 'x' ? 'Tulis pesan DM X…' : 'Tulis pesan WhatsApp…'}
                 className="field-input rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-xs text-[var(--fg-primary)] placeholder:text-[var(--fg-secondary)]/60"
               />
               <button
@@ -1229,15 +1462,15 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
                 className="btn-primary !min-h-[36px] !px-4 !text-xs"
               >
                 <Send className="h-3.5 w-3.5" />
-                {(channel === 'x' ? sendingNewX : sendingNewWa) ? 'Mengirim...' : 'Kirim'}
+                {(channel === 'x' ? sendingNewX : sendingNewWa) ? 'Mengirim…' : 'Kirim'}
               </button>
             </div>
           </motion.div>
         )}
       </AnimatePresence>
 
-      {/* X Cookie Warning / Error Banner */}
-      {channel === 'x' && (!xConfigured || xError) && (
+      {/* X Cookie Missing / Hard Error Banner (hidden when cached conversations are available during cooldown) */}
+      {channel === 'x' && (!xConfigured || (xError && xConvs.length === 0)) && (
         <div
           style={{
             color: 'var(--signal-warn)',
@@ -1250,36 +1483,49 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
             <div>
               <div className="font-semibold">
-                {!xConfigured ? 'Cookie X belum terpasang' : 'Tidak dapat memuat DM X'}
+                {!xConfigured ? 'Cookie X belum terpasang' : isRateLimited ? 'Rate-limit X sedang cooldown' : 'Tidak dapat memuat DM X'}
               </div>
               <p className="mt-0.5 opacity-90">
                 {xError || 'Pasang auth_token & ct0 di Settings → Koneksi X untuk membaca & membalas DM X.'}
               </p>
             </div>
           </div>
-          {onOpenSettings && (
-            <button
-              type="button"
-              onClick={onOpenSettings}
-              className="btn-secondary !min-h-[32px] !px-3 !text-xs"
-            >
-              <Settings className="h-3.5 w-3.5" />
-              Buka Settings X
-            </button>
-          )}
+          <div className="flex items-center gap-2">
+            {isRateLimited && (
+              <button
+                type="button"
+                disabled={resettingCooldown}
+                onClick={() => void handleResetCooldown()}
+                className="btn-secondary !min-h-[30px] !px-3 !text-xs"
+              >
+                <RotateCcw className={`h-3.5 w-3.5 ${resettingCooldown ? 'animate-spin' : ''}`} />
+                Reset Cooldown
+              </button>
+            )}
+            {onOpenSettings && (
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="btn-secondary !min-h-[30px] !px-3 !text-xs"
+              >
+                <Settings className="h-3.5 w-3.5" />
+                Settings X
+              </button>
+            )}
+          </div>
         </div>
       )}
 
       {/* ================= MASTER-DETAIL INBOX SHELL ================= */}
-      <div className="grid h-[calc(100vh-225px)] min-h-[540px] max-h-[820px] overflow-hidden rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-sm lg:grid-cols-[340px_1fr]">
+      <div className="grid h-[calc(100vh-195px)] min-h-[550px] max-h-[840px] overflow-hidden rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] lg:grid-cols-[336px_1fr]">
         {/* LEFT PANE: CONVERSATIONS */}
         <div
-          className={`flex min-h-0 flex-col border-[var(--border-hairline)] bg-[var(--bg-rail)]/65 lg:border-r ${
+          className={`flex min-h-0 flex-col border-[var(--border-hairline)] bg-[var(--bg-rail)]/55 lg:border-r ${
             mobilePane === 'thread' ? 'hidden lg:flex' : 'flex'
           }`}
         >
-          {/* Filter Pills + Search */}
-          <div className="space-y-2.5 border-b border-[var(--border-hairline)] p-3">
+          {/* Filter Segmented Track + Search with `/` keycap */}
+          <div className="space-y-2 border-b border-[var(--border-hairline)] p-3">
             <div className="grid grid-cols-3 gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-0.5">
               {channel === 'x'
                 ? (
@@ -1313,7 +1559,7 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
                         )}
                         <span>{opt.label}</span>
                         {opt.count > 0 && (
-                          <span className="font-mono text-[10px] opacity-65">{opt.count}</span>
+                          <span className="font-mono text-[10px] tabular-nums opacity-65">{opt.count}</span>
                         )}
                       </button>
                     );
@@ -1356,24 +1602,28 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
             <div className="relative">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--fg-secondary)]" />
               <input
+                ref={searchInputRef}
                 type="text"
                 value={channel === 'x' ? xSearch : waSearch}
                 onChange={(e) =>
                   channel === 'x' ? setXSearch(e.target.value) : setWaSearch(e.target.value)
                 }
-                placeholder={
-                  channel === 'x' ? 'Cari nama, @handle, pesan...' : 'Cari nama, nomor, pesan...'
-                }
-                className="field-input w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] py-1.5 pl-8 pr-7 text-xs text-[var(--fg-primary)] placeholder:text-[var(--fg-secondary)]/60"
+                placeholder={channel === 'x' ? 'Cari nama, @handle, pesan…' : 'Cari nama, nomor, pesan…'}
+                className="field-input w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] py-1.5 pl-8 pr-8 text-xs text-[var(--fg-primary)] placeholder:text-[var(--fg-secondary)]/60"
               />
-              {(channel === 'x' ? xSearch : waSearch) && (
+              {(channel === 'x' ? xSearch : waSearch) ? (
                 <button
                   type="button"
                   onClick={() => (channel === 'x' ? setXSearch('') : setWaSearch(''))}
                   className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]"
+                  aria-label="Hapus pencarian"
                 >
                   <X className="h-3 w-3" />
                 </button>
+              ) : (
+                <kbd className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.2 font-mono text-[10px] text-[var(--fg-secondary)]/70">
+                  /
+                </kbd>
               )}
             </div>
           </div>
@@ -1393,8 +1643,8 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
                   </div>
                   <p className="mt-1 text-[11px] leading-relaxed text-[var(--fg-secondary)]">
                     {xSearch
-                      ? 'Coba kata kunci lain atau bersihkan filter pencarian.'
-                      : 'Tekan Refresh untuk menyinkronkan DM X atau mulai DM baru ke @username.'}
+                      ? 'Coba kata kunci atau filter lain.'
+                      : 'Tekan "DM Baru" di atas untuk memulai pesan ke @username X.'}
                   </p>
                 </div>
               ) : (
@@ -1404,6 +1654,7 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
                     const verifiedPeer = conv.participants.some(
                       (p) => p.verified && p.screenName === conv.handle
                     );
+                    const isMuted = Boolean(conv.handle && mutedHandleSet.has(conv.handle.toLowerCase()));
                     return (
                       <button
                         key={conv.conversationId}
@@ -1422,9 +1673,7 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
                             : undefined
                         }
                         className={`group relative flex w-full items-start gap-2.5 rounded-xl border px-2.5 py-2.5 text-left transition-colors duration-150 ${
-                          active
-                            ? ''
-                            : 'border-transparent hover:bg-[var(--bg-hover)]'
+                          active ? '' : 'border-transparent hover:bg-[var(--bg-hover)]'
                         }`}
                       >
                         {active && (
@@ -1463,22 +1712,30 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
                         </div>
 
                         <div className="min-w-0 flex-1">
-                          <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center justify-between gap-1.5">
                             <span className="flex min-w-0 items-center gap-1 text-[13px] font-semibold text-[var(--fg-primary)]">
                               <span className="truncate">{conv.title}</span>
-                              {verifiedPeer && (
-                                <BadgeCheck className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+                              {verifiedPeer && <BadgeCheck className="h-3.5 w-3.5 shrink-0 text-sky-400" />}
+                              {isMuted && (
+                                <BellOff className="h-3 w-3 shrink-0 text-[var(--fg-secondary)]/70" />
                               )}
                             </span>
-                            <span className="shrink-0 font-mono text-[10px] text-[var(--fg-secondary)]">
+                            <span className="shrink-0 font-mono text-[10px] tabular-nums text-[var(--fg-secondary)]">
                               {formatRelativeTime(conv.lastAt)}
                             </span>
                           </div>
-                          {conv.handle && (
-                            <div className="truncate font-mono text-[10.5px] text-[var(--fg-secondary)]/85">
-                              @{conv.handle}
-                            </div>
-                          )}
+                          <div className="flex items-center gap-1.5">
+                            {conv.handle && (
+                              <span className="truncate font-mono text-[10.5px] text-[var(--fg-secondary)]/85">
+                                @{conv.handle}
+                              </span>
+                            )}
+                            {!conv.trusted && xFilter === 'all' && (
+                              <span className="shrink-0 rounded border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-1 py-0 font-mono text-[9px] uppercase text-[var(--fg-secondary)]">
+                                Minta
+                              </span>
+                            )}
+                          </div>
                           <p
                             className={`mt-0.5 truncate text-[11.5px] ${
                               conv.unread
@@ -1558,7 +1815,7 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
                           <span className="truncate text-[13px] font-semibold text-[var(--fg-primary)]">
                             {chat.senderName}
                           </span>
-                          <span className="shrink-0 font-mono text-[10px] text-[var(--fg-secondary)]">
+                          <span className="shrink-0 font-mono text-[10px] tabular-nums text-[var(--fg-secondary)]">
                             {formatRelativeTime(chat.lastAt)}
                           </span>
                         </div>
@@ -1575,7 +1832,7 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
                                 backgroundColor: 'var(--signal-live)',
                                 color: '#09090B',
                               }}
-                              className="inline-flex h-4 min-w-[18px] shrink-0 items-center justify-center rounded-full px-1 font-mono text-[10px] font-bold"
+                              className="inline-flex h-4 min-w-[18px] shrink-0 items-center justify-center rounded-full px-1 font-mono text-[10px] font-bold tabular-nums"
                             >
                               {chat.unreadCount}
                             </span>
@@ -1592,7 +1849,7 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
 
         {/* RIGHT PANE: MESSAGE THREAD + COMPOSER */}
         <div
-          className={`flex min-h-0 flex-col bg-[var(--bg-canvas)]/55 ${
+          className={`relative flex min-h-0 flex-col bg-[var(--bg-canvas)]/55 ${
             mobilePane === 'list' ? 'hidden lg:flex' : 'flex'
           }`}
         >
@@ -1606,13 +1863,17 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
                   Pilih percakapan DM X
                 </div>
                 <p className="mt-1 max-w-xs text-xs leading-relaxed text-[var(--fg-secondary)]">
-                  Klik salah satu chat di sisi kiri untuk membaca riwayat pesan &amp; membalas langsung ke X, atau tekan <strong>DM Baru</strong>.
+                  Klik salah satu chat di sisi kiri untuk membaca &amp; membalas langsung, atau tekan{' '}
+                  <kbd className="rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1 font-mono text-[10px]">
+                    /
+                  </kbd>{' '}
+                  untuk mencari.
                 </p>
               </div>
             ) : (
               <>
                 {/* Active X Chat Header */}
-                <div className="flex items-center justify-between gap-3 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-3">
+                <div className="flex items-center justify-between gap-3 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-2.5">
                   <div className="flex min-w-0 items-center gap-2.5">
                     <button
                       type="button"
@@ -1642,9 +1903,23 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
                         <span className="truncate text-sm font-semibold text-[var(--fg-primary)]">
                           {activeXConv.title}
                         </span>
-                        <span className="rounded border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-[9.5px] uppercase text-[var(--fg-secondary)]">
+                        <span className="rounded border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-1.5 py-0.2 font-mono text-[9.5px] uppercase text-[var(--fg-secondary)]">
                           {activeXConv.trusted ? 'Utama' : 'Minta'}
                         </span>
+                        {threadXChatEncrypted && threadXChatUnlocked && (
+                          <span
+                            style={{
+                              color: 'var(--signal-live)',
+                              backgroundColor: 'var(--signal-live-bg)',
+                              borderColor: 'var(--signal-live-border)',
+                            }}
+                            className="inline-flex items-center gap-1 rounded border px-1.5 py-0.2 font-mono text-[9.5px] font-medium"
+                            title="Pesan terenkripsi end-to-end (XChat E2EE)"
+                          >
+                            <LockOpen className="h-2.5 w-2.5" />
+                            E2EE
+                          </span>
+                        )}
                       </div>
                       <div className="truncate font-mono text-[11px] text-[var(--fg-secondary)]">
                         {activeXConv.handle
@@ -1659,11 +1934,28 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
                       <>
                         <button
                           type="button"
-                          onClick={() => void handleCopyText(`@${activeXConv.handle}`)}
+                          onClick={() => handleToggleMuteHandle(activeXConv.handle!)}
+                          style={
+                            activeIsMuted
+                              ? {
+                                  color: 'var(--signal-warn)',
+                                  borderColor: 'var(--signal-warn-border)',
+                                  backgroundColor: 'var(--signal-warn-bg)',
+                                }
+                              : undefined
+                          }
+                          className="btn-secondary !min-h-[30px] !px-2 !py-1 !text-[11px]"
+                          title={activeIsMuted ? 'Unmute notifikasi Bridge WA' : 'Mute notifikasi Bridge WA untuk akun ini'}
+                        >
+                          {activeIsMuted ? <BellOff className="h-3.5 w-3.5" /> : <Bell className="h-3.5 w-3.5" />}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyText(`@${activeXConv.handle}`, 'header')}
                           className="btn-secondary !min-h-[30px] !px-2 !py-1 !text-[11px]"
                           title="Salin @handle"
                         >
-                          {copiedId ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                          {copiedId === 'header' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
                         </button>
                         <a
                           href={`https://x.com/${activeXConv.handle}`}
@@ -1672,14 +1964,14 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
                           className="btn-secondary !min-h-[30px] !px-2.5 !py-1 !text-[11px]"
                           title="Buka profil di X"
                         >
-                          Profil X
+                          <span className="hidden sm:inline">Profil X</span>
                           <ArrowUpRight className="h-3 w-3" />
                         </a>
                       </>
                     )}
                     <button
                       type="button"
-                      onClick={() => void loadXConversation(activeXConv.conversationId, false)}
+                      onClick={() => void loadXConversation(activeXConv.conversationId, false, true)}
                       className="btn-secondary !min-h-[30px] !px-2 !py-1 !text-[11px]"
                       title="Muat ulang thread"
                     >
@@ -1689,15 +1981,29 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
                 </div>
 
                 {/* X Message Feed */}
-                <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
+                <div
+                  ref={xFeedRef}
+                  onScroll={() => handleFeedScroll(xFeedRef.current)}
+                  className="min-h-0 flex-1 overflow-y-auto px-4 py-4"
+                >
                   {loadingXMsgs && xMessages.length === 0 ? (
                     <ThreadSkeleton />
                   ) : xMessages.length === 0 ? (
-                    <div className="flex h-full items-center justify-center text-xs text-[var(--fg-secondary)]">
-                      Belum ada pesan di percakapan ini.
+                    <div className="flex h-full flex-col items-center justify-center gap-2 text-center text-xs text-[var(--fg-secondary)]">
+                      <span>Belum ada pesan terbaca di percakapan ini.</span>
+                      {threadXChatEncrypted && !threadXChatUnlocked && (
+                        <button
+                          type="button"
+                          onClick={() => setShowXChatPanel(true)}
+                          className="btn-secondary !min-h-[30px] !px-3 !text-xs"
+                        >
+                          <LockOpen className="h-3.5 w-3.5" />
+                          Buka Kunci PIN XChat
+                        </button>
+                      )}
                     </div>
                   ) : (
-                    <div className="space-y-1">
+                    <div className="space-y-0.5">
                       {xMessages.map((m, idx) => {
                         const prev = idx > 0 ? xMessages[idx - 1] : null;
                         const next = idx < xMessages.length - 1 ? xMessages[idx + 1] : null;
@@ -1733,10 +2039,26 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
                               </div>
                             )}
                             <div
-                              className={`flex ${m.isMine ? 'justify-end' : 'justify-start'} ${
-                                groupedWithPrev ? 'mt-0.5' : 'mt-2.5'
-                              }`}
+                              className={`group flex items-end gap-1.5 ${
+                                m.isMine ? 'justify-end' : 'justify-start'
+                              } ${groupedWithPrev ? 'mt-0.5' : 'mt-2.5'}`}
                             >
+                              {m.isMine && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleCopyText(m.text, m.id)}
+                                  className="mb-1 rounded-md p-1 text-[var(--fg-secondary)] opacity-0 transition-opacity hover:bg-[var(--bg-elevated)] hover:text-[var(--fg-primary)] group-hover:opacity-100"
+                                  title="Salin pesan"
+                                  aria-label="Salin pesan"
+                                >
+                                  {copiedId === m.id ? (
+                                    <Check className="h-3 w-3 text-[var(--signal-live)]" />
+                                  ) : (
+                                    <Copy className="h-3 w-3" />
+                                  )}
+                                </button>
+                              )}
+
                               <div
                                 style={
                                   m.isMine
@@ -1764,27 +2086,42 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
                                   </div>
                                 )}
                                 {m.mediaType && (
-                                  <div className="mb-1.5 flex items-center gap-2">
-                                    <span className="rounded border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase text-[var(--fg-secondary)]">
-                                      {X_MEDIA_BADGE[m.mediaType]}
-                                    </span>
-                                    {m.mediaUrl && (
-                                      <a
-                                        href={m.mediaUrl}
-                                        target="_blank"
-                                        rel="noreferrer"
-                                        style={{ color: 'var(--signal-live)' }}
-                                        className="inline-flex items-center gap-0.5 text-[11px] underline-offset-2 hover:underline"
-                                      >
-                                        Buka lampiran
-                                        <ArrowUpRight className="h-3 w-3" />
+                                  <div className="mb-1.5 space-y-1.5">
+                                    <div className="flex items-center gap-2">
+                                      <span className="rounded border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase text-[var(--fg-secondary)]">
+                                        {X_MEDIA_BADGE[m.mediaType]}
+                                      </span>
+                                      {m.mediaUrl && (
+                                        <a
+                                          href={m.mediaUrl}
+                                          target="_blank"
+                                          rel="noreferrer"
+                                          style={{ color: 'var(--signal-live)' }}
+                                          className="inline-flex items-center gap-0.5 text-[11px] underline-offset-2 hover:underline"
+                                        >
+                                          Buka lampiran
+                                          <ArrowUpRight className="h-3 w-3" />
+                                        </a>
+                                      )}
+                                    </div>
+                                    {m.mediaType === 'photo' && m.mediaUrl && (
+                                      <a href={m.mediaUrl} target="_blank" rel="noreferrer" className="block">
+                                        <img
+                                          src={`/api/media-proxy?url=${encodeURIComponent(m.mediaUrl)}`}
+                                          alt="Lampiran DM X"
+                                          loading="lazy"
+                                          onError={(e) => {
+                                            (e.currentTarget as HTMLImageElement).style.display = 'none';
+                                          }}
+                                          className="max-h-56 rounded-lg border border-[var(--border-hairline)] object-cover"
+                                        />
                                       </a>
                                     )}
                                   </div>
                                 )}
                                 <div className="whitespace-pre-wrap break-words">{m.text}</div>
                                 {!groupedWithNext && (
-                                  <div className="mt-1 flex items-center justify-end gap-1 font-mono text-[10px] text-[var(--fg-secondary)]">
+                                  <div className="mt-1 flex items-center justify-end gap-1 font-mono text-[10px] tabular-nums text-[var(--fg-secondary)]">
                                     <span>{formatClock(m.createdAt)}</span>
                                     {m.isMine && (
                                       <CheckCheck
@@ -1795,6 +2132,22 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
                                   </div>
                                 )}
                               </div>
+
+                              {!m.isMine && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleCopyText(m.text, m.id)}
+                                  className="mb-1 rounded-md p-1 text-[var(--fg-secondary)] opacity-0 transition-opacity hover:bg-[var(--bg-elevated)] hover:text-[var(--fg-primary)] group-hover:opacity-100"
+                                  title="Salin pesan"
+                                  aria-label="Salin pesan"
+                                >
+                                  {copiedId === m.id ? (
+                                    <Check className="h-3 w-3 text-[var(--signal-live)]" />
+                                  ) : (
+                                    <Copy className="h-3 w-3" />
+                                  )}
+                                </button>
+                              )}
                             </div>
                           </div>
                         );
@@ -1804,7 +2157,27 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
                   <div ref={xBottomRef} />
                 </div>
 
-                {/* Inline XChat E2EE Status Banner */}
+                {/* Scroll-to-bottom floating pill */}
+                <AnimatePresence>
+                  {showScrollBottom && (
+                    <motion.button
+                      type="button"
+                      initial={{ opacity: 0, y: 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: 8 }}
+                      transition={{ duration: 0.14 }}
+                      onClick={() =>
+                        xBottomRef.current?.scrollIntoView({ behavior: prefersReducedMotion ? 'auto' : 'smooth' })
+                      }
+                      className="absolute bottom-[96px] right-5 z-10 inline-flex items-center gap-1 rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--fg-primary)] shadow-md hover:bg-[var(--bg-elevated)]"
+                    >
+                      <ArrowDown className="h-3.5 w-3.5" />
+                      Terbaru
+                    </motion.button>
+                  )}
+                </AnimatePresence>
+
+                {/* Inline XChat E2EE Locked Banner */}
                 {threadXChatEncrypted && !threadXChatUnlocked && (
                   <div
                     style={{
@@ -1816,7 +2189,7 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
                     <div className="flex items-center gap-2 text-[var(--fg-primary)]">
                       <Lock className="h-3.5 w-3.5 shrink-0 text-[var(--signal-warn)]" />
                       <span>
-                        Obrolan ini memakai <strong>XChat E2EE</strong>. Masukkan PIN XChat 4 digit untuk membaca &amp; membalas pesan terenkripsi.
+                        Obrolan ini memakai <strong>XChat E2EE</strong>. Buka dengan PIN 4 digit untuk membaca &amp; membalas.
                       </span>
                     </div>
                     <button
@@ -1829,13 +2202,13 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
                       className="btn-secondary !min-h-[28px] !px-2.5 !py-1 !text-[11px]"
                     >
                       <LockOpen className="h-3 w-3" />
-                      Buka PIN XChat
+                      Buka PIN
                     </button>
                   </div>
                 )}
 
                 {/* X Reply Composer */}
-                <div className="border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-3">
+                <div className="border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-2.5">
                   <AnimatePresence initial={false}>
                     {showQuickReplies && (
                       <motion.div
@@ -1881,6 +2254,7 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
                       }
                       className="inline-flex h-[40px] w-[40px] shrink-0 items-center justify-center rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--fg-secondary)] transition-colors hover:text-[var(--fg-primary)]"
                       title="Balasan cepat"
+                      aria-label="Balasan cepat"
                     >
                       <Sparkles className="h-4 w-4" />
                     </button>
@@ -1898,7 +2272,7 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
                       }}
                       placeholder={`Balas ${
                         activeXConv.handle ? `@${activeXConv.handle}` : activeXConv.title
-                      } di X...`}
+                      } di X…`}
                       className="field-input max-h-32 min-h-[40px] flex-1 resize-none rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-[13px] leading-snug text-[var(--fg-primary)] placeholder:text-[var(--fg-secondary)]/60"
                     />
 
@@ -1909,13 +2283,15 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
                       className="btn-primary !min-h-[40px] shrink-0 !rounded-xl !px-4 !text-xs"
                     >
                       <Send className="h-3.5 w-3.5" />
-                      {sendingX ? 'Mengirim...' : 'Kirim'}
+                      {sendingX ? 'Mengirim…' : 'Kirim'}
                     </button>
                   </div>
-                  <div className="mt-1.5 flex items-center justify-between px-1 text-[10px] text-[var(--fg-secondary)]/80">
-                    <span>Enter untuk kirim · Shift+Enter baris baru</span>
+                  <div className="mt-1.5 flex items-center justify-between px-1 text-[10px] text-[var(--fg-secondary)]/75">
+                    <span>Enter kirim · Shift+Enter baris baru · Alt+↑↓ pindah chat</span>
                     {xReplyText.length > 0 && (
-                      <span className="font-mono">{xReplyText.length.toLocaleString('id-ID')} karakter</span>
+                      <span className="font-mono tabular-nums">
+                        {xReplyText.length.toLocaleString('id-ID')} karakter
+                      </span>
                     )}
                   </div>
                 </div>
@@ -1930,13 +2306,13 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
                 Pilih percakapan WhatsApp
               </div>
               <p className="mt-1 max-w-xs text-xs text-[var(--fg-secondary)]">
-                Klik chat di kiri untuk membalas, atau tekan <strong>Chat WA Baru</strong>.
+                Klik chat di kiri untuk membalas, atau tekan <strong>Chat Baru</strong>.
               </p>
             </div>
           ) : (
             <>
               {/* Active WA Chat Header */}
-              <div className="flex items-center justify-between gap-3 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-3">
+              <div className="flex items-center justify-between gap-3 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-2.5">
                 <div className="flex min-w-0 items-center gap-2.5">
                   <button
                     type="button"
@@ -1969,25 +2345,51 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
                 {activeWaChat.senderPhone && (
                   <button
                     type="button"
-                    onClick={() => void handleCopyText(`+${activeWaChat.senderPhone}`)}
+                    onClick={() => void handleCopyText(`+${activeWaChat.senderPhone}`, 'wa-header')}
                     className="btn-secondary !min-h-[30px] !px-2 !py-1 !text-[11px]"
                     title="Salin nomor"
                   >
-                    {copiedId ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                    {copiedId === 'wa-header' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
                   </button>
                 )}
               </div>
 
-              {/* WA Message Feed */}
-              <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
+              {/* WA Message Feed (with concentric 3-min grouping & hover copy) */}
+              <div
+                ref={waFeedRef}
+                onScroll={() => handleFeedScroll(waFeedRef.current)}
+                className="min-h-0 flex-1 overflow-y-auto px-4 py-4"
+              >
                 {loadingWaMsgs && waMessages.length === 0 ? (
                   <ThreadSkeleton />
                 ) : (
-                  <div className="space-y-1">
+                  <div className="space-y-0.5">
                     {waMessages.map((m, idx) => {
                       const prev = idx > 0 ? waMessages[idx - 1] : null;
+                      const next = idx < waMessages.length - 1 ? waMessages[idx + 1] : null;
                       const showDay = !prev || !sameCalendarDay(prev.createdAt, m.createdAt);
                       const isOut = m.direction === 'out';
+                      const groupedWithPrev =
+                        Boolean(prev) &&
+                        !showDay &&
+                        prev!.direction === m.direction &&
+                        parseIsoDate(m.createdAt).getTime() - parseIsoDate(prev!.createdAt).getTime() <
+                          3 * 60_000;
+                      const groupedWithNext =
+                        Boolean(next) &&
+                        sameCalendarDay(m.createdAt, next!.createdAt) &&
+                        next!.direction === m.direction &&
+                        parseIsoDate(next!.createdAt).getTime() - parseIsoDate(m.createdAt).getTime() <
+                          3 * 60_000;
+
+                      const radiusClass = isOut
+                        ? `${groupedWithPrev ? 'rounded-tr-md' : 'rounded-tr-2xl'} ${
+                            groupedWithNext ? 'rounded-br-md' : 'rounded-br-sm'
+                          } rounded-l-2xl`
+                        : `${groupedWithPrev ? 'rounded-tl-md' : 'rounded-tl-2xl'} ${
+                            groupedWithNext ? 'rounded-bl-md' : 'rounded-bl-sm'
+                          } rounded-r-2xl`;
+
                       return (
                         <div key={m.id}>
                           {showDay && (
@@ -1997,7 +2399,25 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
                               </span>
                             </div>
                           )}
-                          <div className={`mt-2 flex ${isOut ? 'justify-end' : 'justify-start'}`}>
+                          <div
+                            className={`group flex items-end gap-1.5 ${
+                              isOut ? 'justify-end' : 'justify-start'
+                            } ${groupedWithPrev ? 'mt-0.5' : 'mt-2.5'}`}
+                          >
+                            {isOut && (
+                              <button
+                                type="button"
+                                onClick={() => void handleCopyText(m.body, m.id)}
+                                className="mb-1 rounded-md p-1 text-[var(--fg-secondary)] opacity-0 transition-opacity hover:bg-[var(--bg-elevated)] hover:text-[var(--fg-primary)] group-hover:opacity-100"
+                                title="Salin pesan"
+                              >
+                                {copiedId === m.id ? (
+                                  <Check className="h-3 w-3 text-[var(--signal-live)]" />
+                                ) : (
+                                  <Copy className="h-3 w-3" />
+                                )}
+                              </button>
+                            )}
                             <div
                               style={
                                 isOut
@@ -2007,10 +2427,10 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
                                     }
                                   : undefined
                               }
-                              className={`max-w-[78%] rounded-2xl border px-3.5 py-2 text-[13px] leading-relaxed ${
+                              className={`max-w-[78%] border px-3.5 py-2 text-[13px] leading-relaxed ${radiusClass} ${
                                 isOut
-                                  ? 'rounded-br-sm text-[var(--fg-primary)]'
-                                  : 'rounded-bl-sm border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--fg-primary)]'
+                                  ? 'text-[var(--fg-primary)]'
+                                  : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--fg-primary)]'
                               }`}
                             >
                               {m.mediaType && (
@@ -2019,16 +2439,32 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
                                 </div>
                               )}
                               <div className="whitespace-pre-wrap break-words">{m.body}</div>
-                              <div className="mt-1 flex items-center justify-end gap-1 font-mono text-[10px] text-[var(--fg-secondary)]">
-                                <span>{formatClock(m.createdAt)}</span>
-                                {isOut && (
-                                  <CheckCheck
-                                    style={{ color: 'var(--signal-live)' }}
-                                    className="h-3 w-3"
-                                  />
-                                )}
-                              </div>
+                              {!groupedWithNext && (
+                                <div className="mt-1 flex items-center justify-end gap-1 font-mono text-[10px] tabular-nums text-[var(--fg-secondary)]">
+                                  <span>{formatClock(m.createdAt)}</span>
+                                  {isOut && (
+                                    <CheckCheck
+                                      style={{ color: 'var(--signal-live)' }}
+                                      className="h-3 w-3"
+                                    />
+                                  )}
+                                </div>
+                              )}
                             </div>
+                            {!isOut && (
+                              <button
+                                type="button"
+                                onClick={() => void handleCopyText(m.body, m.id)}
+                                className="mb-1 rounded-md p-1 text-[var(--fg-secondary)] opacity-0 transition-opacity hover:bg-[var(--bg-elevated)] hover:text-[var(--fg-primary)] group-hover:opacity-100"
+                                title="Salin pesan"
+                              >
+                                {copiedId === m.id ? (
+                                  <Check className="h-3 w-3 text-[var(--signal-live)]" />
+                                ) : (
+                                  <Copy className="h-3 w-3" />
+                                )}
+                              </button>
+                            )}
                           </div>
                         </div>
                       );
@@ -2039,7 +2475,7 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
               </div>
 
               {/* WA Reply Composer */}
-              <div className="border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-3">
+              <div className="border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-2.5">
                 <div className="flex items-end gap-2">
                   <textarea
                     ref={waTextareaRef}
@@ -2052,7 +2488,7 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
                         void handleSendWaReply();
                       }
                     }}
-                    placeholder={`Balas ${activeWaChat.senderName}...`}
+                    placeholder={`Balas ${activeWaChat.senderName} di WhatsApp…`}
                     className="field-input max-h-32 min-h-[40px] flex-1 resize-none rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-[13px] leading-snug text-[var(--fg-primary)] placeholder:text-[var(--fg-secondary)]/60"
                   />
                   <button
@@ -2062,8 +2498,16 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
                     className="btn-primary !min-h-[40px] shrink-0 !rounded-xl !px-4 !text-xs"
                   >
                     <Send className="h-3.5 w-3.5" />
-                    {sendingWa ? 'Mengirim...' : 'Kirim'}
+                    {sendingWa ? 'Mengirim…' : 'Kirim'}
                   </button>
+                </div>
+                <div className="mt-1.5 flex items-center justify-between px-1 text-[10px] text-[var(--fg-secondary)]/75">
+                  <span>Enter kirim · Shift+Enter baris baru</span>
+                  {waReplyText.length > 0 && (
+                    <span className="font-mono tabular-nums">
+                      {waReplyText.length.toLocaleString('id-ID')} karakter
+                    </span>
+                  )}
                 </div>
               </div>
             </>

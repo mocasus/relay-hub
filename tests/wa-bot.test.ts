@@ -516,6 +516,12 @@ describe('WhatsApp Command Bot HTTP API & SQLite Config', () => {
     expect(bridgeSaved.config.quietHoursEnabled).toBe(true);
     expect(bridgeSaved.config.quietStartHour).toBe(23);
     expect(bridgeSaved.config.quietEndHour).toBe(7);
+
+    // X DM reset-cooldown endpoint responds cleanly
+    const resetRes = await fetch(`${baseUrl}/api/x-dm/reset-cooldown`, { method: 'POST' });
+    expect(resetRes.status).toBe(200);
+    const resetData = (await resetRes.json()) as { ok: boolean };
+    expect(resetData.ok).toBe(true);
   });
 });
 

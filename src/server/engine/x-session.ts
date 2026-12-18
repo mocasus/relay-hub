@@ -272,14 +272,14 @@ export function harvestXResponseHeaders(
   const rl = parseRateLimitHeaders(headers, nowMs);
   let rateLimitResetAt: string | null = null;
 
-  if (opts?.statusCode === 429 || rl.remaining === 0) {
+  if (opts?.statusCode === 429) {
     const resetMs = rl.resetAtMs ?? nowMs + DEFAULT_RATE_LIMIT_COOLDOWN_MS;
     rateLimitResetAt = new Date(resetMs).toISOString();
     const waitMin = Math.max(1, Math.ceil((resetMs - nowMs) / 60_000));
     appendXSessionEvent(
       repo,
       'rate_limited',
-      `Rate-limit X terdeteksi — jeda otomatis ~${waitMin} menit hingga reset.`,
+      `Rate-limit X (429${opts?.context ? ` · ${opts.context}` : ''}) — jeda otomatis ~${waitMin} menit hingga reset.`,
       {
         rateLimitResetAt,
         rateLimitRemaining: rl.remaining ?? 0,
@@ -477,6 +477,26 @@ export function resetXSafetyFuse(
     nowIso
   );
   hubEvents.publish('settings.updated', { xSafetyFuse: false });
+  return next;
+}
+
+export function clearXRateLimitCooldown(
+  repo: RelayRepository,
+  detail = 'Cooldown rate-limit X direset manual.',
+  nowMs = Date.now()
+): StoredXSessionMeta {
+  const nowIso = new Date(nowMs).toISOString();
+  const next = appendXSessionEvent(
+    repo,
+    'fuse_reset',
+    detail,
+    {
+      rateLimitResetAt: null,
+      rateLimitRemaining: null,
+    },
+    nowIso
+  );
+  hubEvents.publish('settings.updated', { xRateLimited: false, rateLimitResetAt: null });
   return next;
 }
 

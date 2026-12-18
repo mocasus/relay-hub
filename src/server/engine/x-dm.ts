@@ -14,9 +14,11 @@ import {
 } from '../adapters/sources/x-rettiwt.js';
 import { resolveXAccountProfile } from './x-health.js';
 import {
+  clearXRateLimitCooldown,
   createXSessionFetch,
   getXRateLimitCooldownMs,
   isXSafetyFuseActive,
+  readXSessionMeta,
   withXSessionHealing,
 } from './x-session.js';
 import {
@@ -468,11 +470,78 @@ function getXAuthCreds(repo: RelayRepository, workspaceId = 'default'): {
   };
 }
 
+const SELF_PROFILE_CACHE_TTL_MS = 10 * 60_000;
+const INBOX_CACHE_TTL_MS = 45_000;
+const FORCE_REFRESH_MIN_GAP_MS = 12_000;
+const CONV_CACHE_TTL_MS = 20_000;
+
+interface CachedSelfProfile {
+  key: string;
+  expiresAt: number;
+  profile: { id: string | null; handle: string | null; name: string | null };
+}
+
+interface CachedInboxEntry {
+  authKey: string;
+  fetchedAtMs: number;
+  cursor: string | null;
+  response: XDmInboxResponse;
+}
+
+interface CachedConversationEntry {
+  fetchedAtMs: number;
+  data: {
+    conversationId: string;
+    selfUserId: string | null;
+    messages: XDmMessage[];
+    participants: XDmParticipant[];
+    lastMessageId: string | null;
+    xchatEncrypted: boolean;
+    xchatUnlocked: boolean;
+  };
+}
+
+let selfProfileCache: CachedSelfProfile | null = null;
+const inboxCache = new Map<string, CachedInboxEntry>();
+const inFlightInbox = new Map<string, Promise<XDmInboxResponse>>();
+const conversationCache = new Map<string, CachedConversationEntry>();
+
+export function invalidateXDmCaches(conversationId?: string): void {
+  if (conversationId) {
+    conversationCache.delete(conversationId.trim());
+    return;
+  }
+  inboxCache.clear();
+  conversationCache.clear();
+}
+
+export function resetXDmRateLimitCooldown(repo: RelayRepository): { ok: true } {
+  clearXRateLimitCooldown(repo, 'Cooldown rate-limit X direset dari DM Inbox.');
+  invalidateXDmCaches();
+  hubEvents.publish('x_dm.updated', { cooldownReset: true });
+  return { ok: true };
+}
+
+function buildRateLimitInfo(repo: RelayRepository): NonNullable<XDmInboxResponse['rateLimit']> {
+  const cooldownMs = getXRateLimitCooldownMs(repo);
+  const meta = readXSessionMeta(repo);
+  return {
+    limited: cooldownMs > 0,
+    remaining: meta.rateLimitRemaining,
+    resetAt: cooldownMs > 0 ? meta.rateLimitResetAt : null,
+    cooldownSec: Math.ceil(cooldownMs / 1000),
+  };
+}
+
 async function resolveSelfXProfile(
   repo: RelayRepository,
   creds: { authToken: string; ct0: string; twid: string; proxyUrl?: string }
 ): Promise<{ id: string | null; handle: string | null; name: string | null }> {
   const twidDigits = creds.twid.match(/\d{4,25}/)?.[0] ?? null;
+  const cacheKey = `${creds.authToken.slice(0, 12)}:${twidDigits ?? ''}`;
+  if (selfProfileCache && selfProfileCache.key === cacheKey && selfProfileCache.expiresAt > Date.now()) {
+    return selfProfileCache.profile;
+  }
   try {
     const profile = await resolveXAccountProfile({
       authToken: creds.authToken,
@@ -482,11 +551,13 @@ async function resolveSelfXProfile(
       repo,
     });
     if (profile?.id || profile?.userName) {
-      return {
+      const resolved = {
         id: profile.id || twidDigits,
         handle: profile.userName || null,
         name: profile.fullName || profile.userName || null,
       };
+      selfProfileCache = { key: cacheKey, expiresAt: Date.now() + SELF_PROFILE_CACHE_TTL_MS, profile: resolved };
+      return resolved;
     }
   } catch {
     // fallback to twid only
@@ -496,10 +567,13 @@ async function resolveSelfXProfile(
 
 export async function fetchXDmInbox(
   repo: RelayRepository,
-  workspaceId = 'default'
+  workspaceId = 'default',
+  opts?: { forceRefresh?: boolean }
 ): Promise<XDmInboxResponse> {
   const settings = repo.getSettings(workspaceId);
-  if (!settings.xAuthToken.trim() || !settings.xCt0.trim()) {
+  const authToken = settings.xAuthToken.trim();
+  const ct0 = settings.xCt0.trim();
+  if (!authToken || !ct0) {
     return {
       configured: false,
       selfUserId: null,
@@ -512,46 +586,138 @@ export async function fetchXDmInbox(
     };
   }
 
-  return withXSessionHealing(
-    repo,
-    async () => {
-      const creds = getXAuthCreds(repo, workspaceId);
-      const selfProfile = await resolveSelfXProfile(repo, creds);
-      const doFetch = createXSessionFetch(repo, 'x-dm:inbox', fetch);
+  const authKey = `${workspaceId}:${authToken.slice(0, 12)}`;
+  const nowMs = Date.now();
+  const cached = inboxCache.get(authKey);
+  const rlInfo = buildRateLimitInfo(repo);
 
-      const res = await doFetch(
-        `https://x.com/i/api/1.1/dm/inbox_initial_state.json?${X_DM_COMMON_QUERY}`,
-        {
-          headers: buildXHeaders(creds.authToken, creds.ct0, creds.twid),
-          signal: AbortSignal.timeout(15_000),
-        }
-      );
-
-      if (!res.ok) {
-        const bodyText = await res.text().catch(() => '');
-        throw new Error(`X DM API HTTP ${res.status}: ${bodyText.slice(0, 180) || res.statusText}`);
-      }
-
-      const json = (await res.json()) as Record<string, unknown>;
-      const parsed = parseXInboxInitialState(json, selfProfile.id);
-      const effectiveSelfId = parsed.selfUserId ?? selfProfile.id;
-      if (effectiveSelfId) {
-        await checkSelfXChatEnabled(repo, creds, effectiveSelfId);
-      }
-
+  // 1. Graceful stale-while-cooldown: never blow up the Inbox UI during X rate-limit cooldown
+  if (rlInfo.limited) {
+    const mins = Math.max(1, Math.ceil(rlInfo.cooldownSec / 60));
+    if (cached) {
       return {
-        configured: true,
-        selfUserId: effectiveSelfId,
-        selfHandle: parsed.selfHandle ?? selfProfile.handle,
-        selfName: parsed.selfName ?? selfProfile.name,
-        conversations: parsed.conversations,
-        unreadCount: parsed.unreadCount,
-        fetchedAt: new Date().toISOString(),
-        xchat: getXChatStatus(repo, effectiveSelfId),
+        ...cached.response,
+        stale: true,
+        rateLimit: rlInfo,
+        xchat: getXChatStatus(repo, cached.response.selfUserId),
       };
-    },
-    { context: 'x-dm:inbox' }
-  );
+    }
+    return {
+      configured: true,
+      selfUserId: null,
+      selfHandle: null,
+      selfName: null,
+      conversations: [],
+      unreadCount: 0,
+      fetchedAt: new Date().toISOString(),
+      stale: true,
+      rateLimit: rlInfo,
+      xchat: getXChatStatus(repo, null),
+      error: `Rate-limit X sedang cooldown (~${mins} menit lagi). Klik "Reset Cooldown" jika sudah melewati batas waktu.`,
+    };
+  }
+
+  // 2. Serve warm cache to stay well under X's strict 15 req / 15 min inbox_initial_state limit
+  if (cached) {
+    const ageMs = nowMs - cached.fetchedAtMs;
+    if (!opts?.forceRefresh && ageMs < INBOX_CACHE_TTL_MS) {
+      return {
+        ...cached.response,
+        stale: false,
+        rateLimit: rlInfo,
+        xchat: getXChatStatus(repo, cached.response.selfUserId),
+      };
+    }
+    if (opts?.forceRefresh && ageMs < FORCE_REFRESH_MIN_GAP_MS) {
+      return {
+        ...cached.response,
+        stale: false,
+        rateLimit: rlInfo,
+        xchat: getXChatStatus(repo, cached.response.selfUserId),
+      };
+    }
+  }
+
+  // 3. Single-flight deduplication so concurrent UI + poller calls share 1 X request
+  const existingFlight = inFlightInbox.get(authKey);
+  if (existingFlight) {
+    return existingFlight;
+  }
+
+  const flight = (async (): Promise<XDmInboxResponse> => {
+    try {
+      return await withXSessionHealing(
+        repo,
+        async () => {
+          const creds = getXAuthCreds(repo, workspaceId);
+          const selfProfile = await resolveSelfXProfile(repo, creds);
+          const doFetch = createXSessionFetch(repo, 'x-dm:inbox', fetch);
+
+          const res = await doFetch(
+            `https://x.com/i/api/1.1/dm/inbox_initial_state.json?${X_DM_COMMON_QUERY}`,
+            {
+              headers: buildXHeaders(creds.authToken, creds.ct0, creds.twid),
+              signal: AbortSignal.timeout(15_000),
+            }
+          );
+
+          if (!res.ok) {
+            const bodyText = await res.text().catch(() => '');
+            const err = Object.assign(
+              new Error(`X DM API HTTP ${res.status}: ${bodyText.slice(0, 180) || res.statusText}`),
+              { status: res.status, headers: res.headers }
+            );
+            throw err;
+          }
+
+          const json = (await res.json()) as Record<string, unknown>;
+          const rawCursor = (json?.inbox_initial_state as { cursor?: string } | undefined)?.cursor ?? null;
+          const parsed = parseXInboxInitialState(json, selfProfile.id);
+          const effectiveSelfId = parsed.selfUserId ?? selfProfile.id;
+          if (effectiveSelfId) {
+            await checkSelfXChatEnabled(repo, creds, effectiveSelfId);
+          }
+
+          const response: XDmInboxResponse = {
+            configured: true,
+            selfUserId: effectiveSelfId,
+            selfHandle: parsed.selfHandle ?? selfProfile.handle,
+            selfName: parsed.selfName ?? selfProfile.name,
+            conversations: parsed.conversations,
+            unreadCount: parsed.unreadCount,
+            fetchedAt: new Date().toISOString(),
+            stale: false,
+            rateLimit: buildRateLimitInfo(repo),
+            xchat: getXChatStatus(repo, effectiveSelfId),
+          };
+          inboxCache.set(authKey, {
+            authKey,
+            fetchedAtMs: Date.now(),
+            cursor: typeof rawCursor === 'string' && rawCursor.trim() ? rawCursor.trim() : cached?.cursor ?? null,
+            response,
+          });
+          return response;
+        },
+        { context: 'x-dm:inbox' }
+      );
+    } catch (err) {
+      const rlAfter = buildRateLimitInfo(repo);
+      if (cached && rlAfter.limited) {
+        return {
+          ...cached.response,
+          stale: true,
+          rateLimit: rlAfter,
+          xchat: getXChatStatus(repo, cached.response.selfUserId),
+        };
+      }
+      throw err;
+    } finally {
+      inFlightInbox.delete(authKey);
+    }
+  })();
+
+  inFlightInbox.set(authKey, flight);
+  return flight;
 }
 
 export async function getXDmXChatStatus(
@@ -601,7 +767,8 @@ export function lockXDmXChat(repo: RelayRepository, clearSavedPin = false): XCha
 export async function fetchXDmConversation(
   repo: RelayRepository,
   conversationId: string,
-  workspaceId = 'default'
+  workspaceId = 'default',
+  opts?: { forceRefresh?: boolean }
 ): Promise<{
   conversationId: string;
   selfUserId: string | null;
@@ -614,6 +781,17 @@ export async function fetchXDmConversation(
   const cleanId = conversationId.trim();
   if (!cleanId) {
     throw new Error('conversationId X DM wajib diisi.');
+  }
+
+  const cachedConv = conversationCache.get(cleanId);
+  const nowMs = Date.now();
+  if (cachedConv) {
+    if (getXRateLimitCooldownMs(repo) > 0) {
+      return cachedConv.data;
+    }
+    if (!opts?.forceRefresh && nowMs - cachedConv.fetchedAtMs < CONV_CACHE_TTL_MS) {
+      return cachedConv.data;
+    }
   }
 
   return withXSessionHealing(
@@ -633,7 +811,11 @@ export async function fetchXDmConversation(
 
       if (!res.ok) {
         const bodyText = await res.text().catch(() => '');
-        throw new Error(`Gagal memuat chat DM X (HTTP ${res.status}): ${bodyText.slice(0, 160)}`);
+        const err = Object.assign(
+          new Error(`Gagal memuat chat DM X (HTTP ${res.status}): ${bodyText.slice(0, 160)}`),
+          { status: res.status, headers: res.headers }
+        );
+        throw err;
       }
 
       const json = (await res.json()) as Record<string, unknown>;
@@ -668,7 +850,7 @@ export async function fetchXDmConversation(
         }
       }
 
-      return {
+      const result = {
         conversationId: cleanId,
         selfUserId: selfProfile.id,
         messages: mergedMessages,
@@ -677,6 +859,8 @@ export async function fetchXDmConversation(
         xchatEncrypted,
         xchatUnlocked,
       };
+      conversationCache.set(cleanId, { fetchedAtMs: Date.now(), data: result });
+      return result;
     },
     { context: 'x-dm:conversation' }
   );
@@ -803,6 +987,7 @@ export async function sendXDmReply(
                 targetUserId,
                 text,
               });
+              invalidateXDmCaches(conversationId);
               hubEvents.publish('x_dm.updated', {
                 conversationId,
                 direction: 'out',
@@ -983,6 +1168,7 @@ export async function sendXDmReply(
         createdAt: new Date().toISOString(),
       };
 
+      invalidateXDmCaches(conversationId);
       hubEvents.publish('x_dm.updated', {
         conversationId,
         direction: 'out',
@@ -1203,19 +1389,139 @@ export function getXDmBridgeTrackedCount(repo: RelayRepository): number {
 }
 
 /**
- * Real-time background poller that watches X DM inbox for new messages,
- * emits `x_dm.updated` SSE events for the Web Dashboard, and triggers the
- * WhatsApp Owner Bridge on genuinely new inbound X DMs (zero duplicate spam across restarts).
+ * Lightweight delta poll using X's high-quota `dm/user_updates.json?cursor=...` endpoint
+ * (450 req / 15 min vs only 15 req / 15 min on `inbox_initial_state.json`).
+ * Merges any newly arrived messages directly into the cached inbox snapshot!
+ */
+async function pollXDmUserUpdatesDelta(
+  repo: RelayRepository,
+  workspaceId = 'default'
+): Promise<{ inbox: XDmInboxResponse; hadUpdates: boolean } | null> {
+  const settings = repo.getSettings(workspaceId);
+  const authToken = settings.xAuthToken.trim();
+  const ct0 = settings.xCt0.trim();
+  if (!authToken || !ct0) return null;
+
+  const authKey = `${workspaceId}:${authToken.slice(0, 12)}`;
+  const cached = inboxCache.get(authKey);
+  if (!cached || !cached.cursor) return null;
+
+  const creds = getXAuthCreds(repo, workspaceId);
+  const doFetch = createXSessionFetch(repo, 'x-dm:user-updates', fetch);
+  const res = await doFetch(
+    `https://x.com/i/api/1.1/dm/user_updates.json?cursor=${encodeURIComponent(
+      cached.cursor
+    )}&active_chats=true&${X_DM_COMMON_QUERY}`,
+    {
+      headers: buildXHeaders(creds.authToken, creds.ct0, creds.twid),
+      signal: AbortSignal.timeout(12_000),
+    }
+  );
+  if (!res.ok) return null;
+
+  const json = (await res.json()) as {
+    user_events?: {
+      cursor?: string;
+      users?: Record<string, RawXUser>;
+      conversations?: Record<string, RawXConversation>;
+      entries?: RawXMessageEntry[];
+    };
+  };
+  const ue = json.user_events;
+  if (!ue) return null;
+
+  const nextCursor = typeof ue.cursor === 'string' && ue.cursor.trim() ? ue.cursor.trim() : cached.cursor;
+  const newEntries = Array.isArray(ue.entries) ? ue.entries : [];
+  if (newEntries.length === 0) {
+    cached.cursor = nextCursor;
+    cached.fetchedAtMs = Date.now();
+    cached.response = {
+      ...cached.response,
+      fetchedAt: new Date().toISOString(),
+      stale: false,
+      rateLimit: buildRateLimitInfo(repo),
+    };
+    return { inbox: cached.response, hadUpdates: false };
+  }
+
+  // Merge newly received messages into the cached conversation list
+  const selfUserId = cached.response.selfUserId;
+  const usersMap = mapRawUsers(ue.users);
+  const convById = new Map(cached.response.conversations.map((c) => [c.conversationId, { ...c }]));
+  let hadUpdates = false;
+
+  for (const entry of newEntries) {
+    const parsedMsg = parseEntryToMessage(entry, usersMap, selfUserId);
+    if (!parsedMsg) continue;
+    hadUpdates = true;
+    invalidateXDmCaches(parsedMsg.conversationId);
+    const existing = convById.get(parsedMsg.conversationId);
+    const rawConv = ue.conversations?.[parsedMsg.conversationId];
+    if (existing) {
+      if (!existing.lastMessageId || isBiggerNumericId(parsedMsg.id, existing.lastMessageId)) {
+        existing.lastMessage = parsedMsg.text;
+        existing.lastMessageId = parsedMsg.id;
+        existing.lastSenderId = parsedMsg.senderId;
+        existing.lastDirection = parsedMsg.isMine ? 'out' : 'in';
+        existing.lastAt = parsedMsg.createdAt;
+        existing.unread = !parsedMsg.isMine;
+        if (typeof rawConv?.trusted === 'boolean') existing.trusted = rawConv.trusted;
+      }
+      convById.set(parsedMsg.conversationId, existing);
+    } else {
+      const peer = usersMap.get(parsedMsg.senderId);
+      convById.set(parsedMsg.conversationId, {
+        conversationId: parsedMsg.conversationId,
+        type: rawConv?.type === 'GROUP_DM' ? 'GROUP_DM' : 'ONE_TO_ONE',
+        title: rawConv?.name?.trim() || peer?.name || parsedMsg.senderName,
+        handle: peer?.screenName || parsedMsg.senderHandle || null,
+        avatarUrl: upgradeAvatar(rawConv?.avatar_image_https) ?? peer?.avatarUrl ?? null,
+        participants: peer ? [peer] : [],
+        lastMessage: parsedMsg.text,
+        lastMessageId: parsedMsg.id,
+        lastSenderId: parsedMsg.senderId,
+        lastDirection: parsedMsg.isMine ? 'out' : 'in',
+        lastAt: parsedMsg.createdAt,
+        unread: !parsedMsg.isMine,
+        trusted: rawConv?.trusted !== false,
+      });
+    }
+  }
+
+  const mergedConvs = [...convById.values()].sort(
+    (a, b) => new Date(b.lastAt).getTime() - new Date(a.lastAt).getTime()
+  );
+  const nextResponse: XDmInboxResponse = {
+    ...cached.response,
+    conversations: mergedConvs,
+    unreadCount: mergedConvs.filter((c) => c.unread).length,
+    fetchedAt: new Date().toISOString(),
+    stale: false,
+    rateLimit: buildRateLimitInfo(repo),
+    xchat: getXChatStatus(repo, selfUserId),
+  };
+  cached.cursor = nextCursor;
+  cached.fetchedAtMs = Date.now();
+  cached.response = nextResponse;
+  return { inbox: nextResponse, hadUpdates };
+}
+
+/**
+ * Rate-limit-safe background poller:
+ * 1. Seeds initial snapshot once via `inbox_initial_state.json`
+ * 2. Polls every 30s via X's high-quota `dm/user_updates.json?cursor=...` (450 req / 15m!)
+ * 3. Emits real-time `x_dm.updated` SSE events & triggers the WhatsApp Owner Bridge
  */
 export class XDmLivePoller {
   private timer: ReturnType<typeof setInterval> | null = null;
   private running = false;
   private lastSignature = '';
+  private lastFullSnapshotAt = 0;
   private onNewInboundDm: ((event: XDmNewInboundEvent) => Promise<void> | void) | null = null;
 
   constructor(
     private readonly repo: RelayRepository,
-    private readonly intervalMs = 12_000,
+    private readonly intervalMs = 30_000,
     onNewInboundDm?: (event: XDmNewInboundEvent) => Promise<void> | void
   ) {
     this.onNewInboundDm = onNewInboundDm ?? null;
@@ -1231,10 +1537,10 @@ export class XDmLivePoller {
       void this.tick();
     }, this.intervalMs);
     this.timer.unref?.();
-    // Prime initial signature quietly after 4s
+    // Prime initial signature quietly after 6s
     const boot = setTimeout(() => {
       void this.tick();
-    }, 4_000);
+    }, 6_000);
     boot.unref?.();
   }
 
@@ -1254,14 +1560,22 @@ export class XDmLivePoller {
 
     this.running = true;
     try {
-      const inbox = await fetchXDmInbox(this.repo, 'default');
-      if (!inbox.configured) return;
+      // Prefer high-quota delta endpoint `user_updates.json` whenever a cursor is available
+      const delta = await pollXDmUserUpdatesDelta(this.repo, 'default');
+      let inbox: XDmInboxResponse | null = delta?.inbox ?? null;
+      if (!inbox) {
+        // Fallback to full snapshot at most once every 90s to protect the 15 req/15m budget
+        if (Date.now() - this.lastFullSnapshotAt < 90_000) return;
+        this.lastFullSnapshotAt = Date.now();
+        inbox = await fetchXDmInbox(this.repo, 'default', { forceRefresh: true });
+      }
+      if (!inbox.configured || inbox.stale) return;
 
       const top = inbox.conversations.slice(0, 12);
       const signature = `${inbox.unreadCount}|${top
         .map((c) => `${c.conversationId}:${c.lastMessageId ?? c.lastAt}:${c.unread ? 1 : 0}`)
         .join(',')}`;
-      if (this.lastSignature && signature !== this.lastSignature) {
+      if (this.lastSignature && (signature !== this.lastSignature || delta?.hadUpdates)) {
         const newest = top[0];
         hubEvents.publish('x_dm.updated', {
           unreadCount: inbox.unreadCount,
@@ -1301,7 +1615,6 @@ export class XDmLivePoller {
       if (newlyArrived.length > 0 && this.onNewInboundDm) {
         for (const conv of newlyArrived.slice(0, 4)) {
           try {
-            // Fetch conversation details so we get exact attachment URL + decrypted XChat text if unlocked
             let message: XDmMessage = {
               id: conv.lastMessageId || `dm-${Date.now()}`,
               conversationId: conv.conversationId,
@@ -1315,7 +1628,7 @@ export class XDmLivePoller {
               createdAt: conv.lastAt,
             };
             try {
-              const detail = await fetchXDmConversation(this.repo, conv.conversationId, 'default');
+              const detail = await fetchXDmConversation(this.repo, conv.conversationId, 'default', { forceRefresh: true });
               const lastIn = [...detail.messages].reverse().find((m) => !m.isMine);
               if (lastIn) {
                 message = lastIn;

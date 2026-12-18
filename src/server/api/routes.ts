@@ -103,6 +103,7 @@ import {
   getXDmXChatStatus,
   lockXDmXChat,
   markXDmConversationRead,
+  resetXDmRateLimitCooldown,
   saveXDmBridgeConfig,
   sendXDmReply,
   unlockXDmXChat,
@@ -3565,22 +3566,28 @@ export function createApiRouter(deps: {
   router.get('/x-dm/inbox', async (req: Request, res: Response) => {
     try {
       const workspaceId = getWorkspaceId(req);
-      const inbox = await fetchXDmInbox(repo, workspaceId);
+      const forceRefresh = req.query.force === '1' || req.query.force === 'true';
+      const inbox = await fetchXDmInbox(repo, workspaceId, { forceRefresh });
       res.json(inbox);
     } catch (err) {
       res.status(400).json({ error: errorMessage(err) });
     }
   });
 
+  router.post('/x-dm/reset-cooldown', (_req: Request, res: Response) => {
+    res.json(resetXDmRateLimitCooldown(repo));
+  });
+
   router.get('/x-dm/conversation/:conversationId', async (req: Request, res: Response) => {
     try {
       const workspaceId = getWorkspaceId(req);
       const conversationId = String(req.params.conversationId ?? '').trim();
+      const forceRefresh = req.query.force === '1' || req.query.force === 'true';
       if (!conversationId) {
         res.status(400).json({ error: 'conversationId wajib diisi.' });
         return;
       }
-      const data = await fetchXDmConversation(repo, conversationId, workspaceId);
+      const data = await fetchXDmConversation(repo, conversationId, workspaceId, { forceRefresh });
       if (data.lastMessageId && String(req.query.markRead ?? 'true') !== 'false') {
         void markXDmConversationRead(repo, conversationId, data.lastMessageId, workspaceId);
       }

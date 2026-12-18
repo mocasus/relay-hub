@@ -880,8 +880,11 @@ export const api = {
       method: 'DELETE',
     }),
 
-  getXDmInbox: () => apiRequest<XDmInboxResponse>('/api/x-dm/inbox'),
-  getXDmConversation: (conversationId: string) =>
+  getXDmInbox: (force = false) =>
+    apiRequest<XDmInboxResponse>(`/api/x-dm/inbox${force ? '?force=1' : ''}`),
+  resetXDmCooldown: () =>
+    apiRequest<{ ok: boolean }>('/api/x-dm/reset-cooldown', { method: 'POST' }),
+  getXDmConversation: (conversationId: string, force = false) =>
     apiRequest<{
       conversationId: string;
       selfUserId: string | null;
@@ -890,7 +893,7 @@ export const api = {
       lastMessageId: string | null;
       xchatEncrypted?: boolean;
       xchatUnlocked?: boolean;
-    }>(`/api/x-dm/conversation/${encodeURIComponent(conversationId)}`),
+    }>(`/api/x-dm/conversation/${encodeURIComponent(conversationId)}${force ? '?force=1' : ''}`),
   sendXDmReply: (payload: {
     conversationId?: string;
     recipientHandle?: string;
