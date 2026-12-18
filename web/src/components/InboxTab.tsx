@@ -6,13 +6,18 @@ import {
   ArrowLeft,
   ArrowUpRight,
   BadgeCheck,
+  Bell,
+  BellOff,
   Check,
   CheckCheck,
   Copy,
   Inbox,
+  Lock,
+  LockOpen,
   Mail,
   MessageCircle,
   MessageSquarePlus,
+  Moon,
   RefreshCw,
   Search,
   Send,
@@ -24,11 +29,15 @@ import {
   Wifi,
   WifiOff,
   X,
+  Zap,
 } from 'lucide-react';
 import type {
   WaInboxChatSummary,
   WaInboxMessageRecord,
   WhatsAppSessionStatus,
+  XChatStatus,
+  XDmBridgeConfig,
+  XDmBridgeStatusResponse,
   XDmConversation,
   XDmMessage,
 } from '../../../src/shared/types';
@@ -183,6 +192,20 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
   const [newXHandle, setNewXHandle] = useState('');
   const [newXText, setNewXText] = useState('');
   const [sendingNewX, setSendingNewX] = useState(false);
+  const [xchatStatus, setXchatStatus] = useState<XChatStatus | null>(null);
+  const [showXChatPanel, setShowXChatPanel] = useState(false);
+  const [xchatPinInput, setXchatPinInput] = useState('');
+  const [unlockingXChat, setUnlockingXChat] = useState(false);
+  const [threadXChatEncrypted, setThreadXChatEncrypted] = useState(false);
+  const [threadXChatUnlocked, setThreadXChatUnlocked] = useState(false);
+
+  // --- Feature #1 Advance: X DM -> WA Bridge state ---
+  const [bridgeData, setBridgeData] = useState<XDmBridgeStatusResponse | null>(null);
+  const [showBridgePanel, setShowBridgePanel] = useState(false);
+  const [savingBridge, setSavingBridge] = useState(false);
+  const [testingBridge, setTestingBridge] = useState(false);
+  const [muteHandleInput, setMuteHandleInput] = useState('');
+
   const xBottomRef = useRef<HTMLDivElement | null>(null);
   const xTextareaRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -213,6 +236,7 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
         setXConfigured(res.configured);
         setXSelfHandle(res.selfHandle);
         setXConvs(res.conversations);
+        if (res.xchat) setXchatStatus(res.xchat);
         if (res.error) setXError(res.error);
         onUnreadChange(res.unreadCount);
         setSelectedXId((prev) => {
@@ -236,6 +260,8 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
       try {
         const res = await api.getXDmConversation(conversationId);
         setXMessages(res.messages);
+        setThreadXChatEncrypted(Boolean(res.xchatEncrypted));
+        setThreadXChatUnlocked(Boolean(res.xchatUnlocked));
         setXConvs((prev) => {
           const next = prev.map((c) =>
             c.conversationId === conversationId ? { ...c, unread: false } : c
@@ -531,6 +557,95 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
     }
   };
 
+  const loadBridgeStatus = useCallback(async () => {
+    try {
+      const data = await api.getXDmBridge();
+      setBridgeData(data);
+    } catch {
+      // silent
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadBridgeStatus();
+  }, [loadBridgeStatus, inboxVersion]);
+
+  const handleUnlockXChat = async () => {
+    const pin = xchatPinInput.trim();
+    if (!pin || unlockingXChat) return;
+    setUnlockingXChat(true);
+    try {
+      const res = await api.unlockXDmXChat(pin, true);
+      setXchatStatus(res.status);
+      setXchatPinInput('');
+      setShowXChatPanel(false);
+      playSfx('success');
+      onNotify('XChat E2EE berhasil dibuka! Memuat ulang pesan terenkripsi…');
+      if (selectedXId) {
+        void loadXConversation(selectedXId, false);
+      }
+      void loadXInbox(true);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Gagal membuka kunci XChat.', true);
+    } finally {
+      setUnlockingXChat(false);
+    }
+  };
+
+  const handleLockXChat = async () => {
+    try {
+      const res = await api.lockXDmXChat(true);
+      setXchatStatus(res.status);
+      setThreadXChatUnlocked(false);
+      playSfx('pop');
+      onNotify('XChat dikunci & PIN tersimpan dihapus.');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Gagal mengunci XChat.', true);
+    }
+  };
+
+  const patchBridge = async (patch: Partial<XDmBridgeConfig>, toast?: string) => {
+    setSavingBridge(true);
+    try {
+      const res = await api.updateXDmBridge(patch);
+      setBridgeData({ config: res.config, stats: res.stats });
+      playSfx('pop');
+      if (toast) onNotify(toast);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Gagal menyimpan pengaturan Bridge.', true);
+    } finally {
+      setSavingBridge(false);
+    }
+  };
+
+  const handleTestBridge = async () => {
+    if (testingBridge) return;
+    setTestingBridge(true);
+    try {
+      const res = await api.testXDmBridge();
+      playSfx('success');
+      onNotify(`Kartu tes Bridge terkirim ke ${res.delivered} nomor Owner WA!`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Gagal mengirim tes Bridge WA.', true);
+    } finally {
+      setTestingBridge(false);
+    }
+  };
+
+  const handleAddMutedHandle = () => {
+    const clean = muteHandleInput.trim().replace(/^@+/, '').toLowerCase();
+    if (!clean || !bridgeData) return;
+    const next = [...new Set([...bridgeData.config.mutedHandles, clean])];
+    setMuteHandleInput('');
+    void patchBridge({ mutedHandles: next }, `@${clean} di-mute dari Bridge WA.`);
+  };
+
+  const handleRemoveMutedHandle = (handle: string) => {
+    if (!bridgeData) return;
+    const next = bridgeData.config.mutedHandles.filter((h) => h !== handle);
+    void patchBridge({ mutedHandles: next }, `@${handle} di-unmute.`);
+  };
+
   const waConnected = waStatus?.status === 'CONNECTED';
   const springPill = { type: 'spring' as const, stiffness: 460, damping: 34 };
 
@@ -661,6 +776,66 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
             })}
           </div>
 
+          {channel === 'x' && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  playSfx('pop');
+                  setShowXChatPanel((v) => !v);
+                  setShowBridgePanel(false);
+                }}
+                style={
+                  xchatStatus?.unlocked
+                    ? {
+                        color: 'var(--signal-live)',
+                        backgroundColor: 'var(--signal-live-bg)',
+                        borderColor: 'var(--signal-live-border)',
+                      }
+                    : xchatStatus?.selfHasXChatKeys
+                      ? {
+                          color: 'var(--signal-warn)',
+                          backgroundColor: 'var(--signal-warn-bg)',
+                          borderColor: 'var(--signal-warn-border)',
+                        }
+                      : undefined
+                }
+                className="btn-secondary !min-h-[34px] !px-2.5 !py-1.5 !text-xs"
+                title="Buka atau kunci enkripsi XChat E2EE dengan PIN 4 digit X"
+              >
+                {xchatStatus?.unlocked ? (
+                  <LockOpen className="h-3.5 w-3.5" />
+                ) : (
+                  <Lock className="h-3.5 w-3.5" />
+                )}
+                <span>{xchatStatus?.unlocked ? 'XChat Aktif' : 'Unlock XChat'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  playSfx('pop');
+                  setShowBridgePanel((v) => !v);
+                  setShowXChatPanel(false);
+                }}
+                style={
+                  bridgeData?.config.enabled
+                    ? {
+                        color: 'var(--signal-live)',
+                        backgroundColor: 'var(--signal-live-bg)',
+                        borderColor: 'var(--signal-live-border)',
+                      }
+                    : undefined
+                }
+                className="btn-secondary !min-h-[34px] !px-2.5 !py-1.5 !text-xs"
+                title="Pengaturan Real-Time DM X → WhatsApp Bridge"
+              >
+                <Zap className="h-3.5 w-3.5" />
+                <span>Bridge WA {bridgeData?.config.enabled ? '· ON' : '· OFF'}</span>
+              </button>
+            </>
+          )}
+
           <button
             type="button"
             onClick={() => {
@@ -703,6 +878,288 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
           )}
         </div>
       </div>
+
+      {/* Collapsible XChat E2EE PIN Unlock Panel */}
+      <AnimatePresence initial={false}>
+        {channel === 'x' && showXChatPanel && (
+          <motion.div
+            initial={prefersReducedMotion ? false : { opacity: 0, y: -6, scale: 0.99 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -6, scale: 0.99 }}
+            transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
+            style={{
+              borderColor: xchatStatus?.unlocked ? 'var(--signal-live-border)' : 'var(--signal-warn-border)',
+            }}
+            className="rounded-xl border bg-[var(--bg-surface)] p-3.5 shadow-sm"
+          >
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                {xchatStatus?.unlocked ? (
+                  <LockOpen className="h-4 w-4 text-[var(--signal-live)]" />
+                ) : (
+                  <Lock className="h-4 w-4 text-[var(--signal-warn)]" />
+                )}
+                <span className="text-xs font-semibold text-[var(--fg-primary)]">
+                  {xchatStatus?.unlocked
+                    ? 'XChat E2EE Terbuka — Siap Baca & Balas DM Terenkripsi'
+                    : 'Buka Kunci XChat E2EE (PIN 4 Digit X)'}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowXChatPanel(false)}
+                className="rounded-md p-1 text-[var(--fg-tertiary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--fg-primary)]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            {xchatStatus?.unlocked ? (
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="text-xs text-[var(--fg-secondary)]">
+                  Kunci E2EE akun <code className="font-mono text-[var(--fg-primary)]">@{xSelfHandle || xchatStatus.userId}</code> aktif di memori lokal dan auto-unlock tersimpan aman di SQLite lokal.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void handleLockXChat()}
+                  className="btn-secondary !min-h-[32px] !px-3 !text-xs hover:!border-[var(--signal-err-border)] hover:!text-[var(--signal-err)]"
+                >
+                  <Lock className="h-3.5 w-3.5" />
+                  Kunci &amp; Hapus PIN
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                <p className="text-xs text-[var(--fg-secondary)]">
+                  Akun X modern memakai <strong>XChat (E2EE)</strong> sehingga API DM lama ditolak X (code 349). Masukkan <strong>PIN XChat 4 digit</strong> yang kamu buat di aplikasi X agar RelayHub bisa mendekripsi &amp; membalas DM terenkripsi langsung (PIN hanya disimpan lokal di server kamu).
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    value={xchatPinInput}
+                    onChange={(e) => setXchatPinInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') void handleUnlockXChat();
+                    }}
+                    placeholder="Masukkan PIN XChat (misal 4 digit)…"
+                    className="input-field !max-w-[240px] !py-1.5 font-mono !text-xs"
+                  />
+                  <button
+                    type="button"
+                    disabled={unlockingXChat || !xchatPinInput.trim()}
+                    onClick={() => void handleUnlockXChat()}
+                    className="btn-primary !min-h-[34px] !px-3.5 !text-xs"
+                  >
+                    <LockOpen className="h-3.5 w-3.5" />
+                    {unlockingXChat ? 'Membuka…' : 'Buka Kunci XChat'}
+                  </button>
+                </div>
+                {xchatStatus?.lastError && (
+                  <p className="text-[11px] text-[var(--signal-err)]">{xchatStatus.lastError}</p>
+                )}
+              </div>
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Collapsible Feature #1 Advance: Real-Time X DM -> WhatsApp Bridge Drawer */}
+      <AnimatePresence initial={false}>
+        {channel === 'x' && showBridgePanel && bridgeData && (
+          <motion.div
+            initial={prefersReducedMotion ? false : { opacity: 0, y: -6, scale: 0.99 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -6, scale: 0.99 }}
+            transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
+            style={{ borderColor: bridgeData.config.enabled ? 'var(--signal-live-border)' : 'var(--border-strong)' }}
+            className="rounded-xl border bg-[var(--bg-surface)] p-4 shadow-sm"
+          >
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Zap className="h-4 w-4 text-[var(--signal-live)]" />
+                <div>
+                  <span className="text-xs font-semibold text-[var(--fg-primary)]">
+                    Bridge Real-Time DM X → WhatsApp Owner
+                  </span>
+                  <p className="text-[11px] text-[var(--fg-secondary)]">
+                    DM X baru otomatis masuk ke WA Owner · cukup <strong>Reply (Quote)</strong> kartunya untuk balas tanpa command!
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={testingBridge}
+                  onClick={() => void handleTestBridge()}
+                  className="btn-secondary !min-h-[30px] !px-2.5 !text-[11px]"
+                >
+                  <Bell className="h-3 w-3" />
+                  {testingBridge ? 'Mengirim…' : 'Tes Notif WA'}
+                </button>
+                <button
+                  type="button"
+                  disabled={savingBridge}
+                  onClick={() =>
+                    void patchBridge(
+                      { enabled: !bridgeData.config.enabled },
+                      !bridgeData.config.enabled ? 'Bridge DM X → WA diaktifkan!' : 'Bridge DM X → WA dimatikan.'
+                    )
+                  }
+                  className={
+                    bridgeData.config.enabled
+                      ? 'btn-primary !min-h-[30px] !px-3 !text-[11px]'
+                      : 'btn-secondary !min-h-[30px] !px-3 !text-[11px]'
+                  }
+                >
+                  {bridgeData.config.enabled ? 'Aktif (Matikan)' : 'Nonaktif (Aktifkan)'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowBridgePanel(false)}
+                  className="rounded-md p-1 text-[var(--fg-tertiary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--fg-primary)]"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="grid gap-3 md:grid-cols-3">
+              {/* Toggle Matrix */}
+              <div className="space-y-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)]/40 p-2.5">
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--fg-tertiary)]">
+                  Filter &amp; Format
+                </p>
+                {(
+                  [
+                    { key: 'includeRequests', label: 'Permintaan DM (Requests)' },
+                    { key: 'includeGroups', label: 'Grup DM X' },
+                    { key: 'forwardMedia', label: 'Teruskan Foto ke WA' },
+                    { key: 'interactiveButtons', label: 'Tombol Aksi Cepat di WA' },
+                    { key: 'autoMarkReadOnReply', label: 'Auto-Baca Saat Dibalas' },
+                  ] as const
+                ).map((item) => {
+                  const checked = bridgeData.config[item.key];
+                  return (
+                    <label
+                      key={item.key}
+                      className="flex cursor-pointer items-center justify-between gap-2 text-xs text-[var(--fg-primary)]"
+                    >
+                      <span>{item.label}</span>
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={savingBridge}
+                        onChange={(e) => void patchBridge({ [item.key]: e.target.checked })}
+                        className="h-3.5 w-3.5 accent-[var(--signal-live)]"
+                      />
+                    </label>
+                  );
+                })}
+              </div>
+
+              {/* Quiet Hours & Recipients */}
+              <div className="space-y-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)]/40 p-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--fg-tertiary)]">
+                    <Moon className="h-3 w-3" /> Jam Tenang (DND)
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={bridgeData.config.quietHoursEnabled}
+                    disabled={savingBridge}
+                    onChange={(e) => void patchBridge({ quietHoursEnabled: e.target.checked })}
+                    className="h-3.5 w-3.5 accent-[var(--signal-live)]"
+                  />
+                </div>
+                <div className="flex items-center gap-2 text-xs">
+                  <input
+                    type="number"
+                    min={0}
+                    max={23}
+                    value={bridgeData.config.quietStartHour}
+                    disabled={!bridgeData.config.quietHoursEnabled || savingBridge}
+                    onChange={(e) =>
+                      void patchBridge({ quietStartHour: Math.max(0, Math.min(23, Number(e.target.value) || 0)) })
+                    }
+                    className="input-field !w-16 !py-1 text-center font-mono !text-xs"
+                  />
+                  <span className="text-[var(--fg-tertiary)]">s/d</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={23}
+                    value={bridgeData.config.quietEndHour}
+                    disabled={!bridgeData.config.quietHoursEnabled || savingBridge}
+                    onChange={(e) =>
+                      void patchBridge({ quietEndHour: Math.max(0, Math.min(23, Number(e.target.value) || 0)) })
+                    }
+                    className="input-field !w-16 !py-1 text-center font-mono !text-xs"
+                  />
+                  <span className="text-[11px] text-[var(--fg-tertiary)]">WIB</span>
+                </div>
+                <div className="border-t border-[var(--border-hairline)] pt-2 text-[11px] text-[var(--fg-secondary)]">
+                  <div>
+                    Penerima WA:{' '}
+                    <span className="font-mono text-[var(--fg-primary)]">
+                      {bridgeData.stats.effectiveRecipients.length > 0
+                        ? bridgeData.stats.effectiveRecipients.map((p) => `+${p}`).join(', ')
+                        : 'Owner default'}
+                    </span>
+                  </div>
+                  <div className="mt-0.5 text-[10px] text-[var(--fg-tertiary)]">
+                    {bridgeData.stats.trackedConversations} chat dipantau · {bridgeData.stats.activeReplyBindings} kartu siap direct-reply
+                  </div>
+                </div>
+              </div>
+
+              {/* Muted Handles */}
+              <div className="space-y-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)]/40 p-2.5">
+                <p className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--fg-tertiary)]">
+                  <BellOff className="h-3 w-3" /> Mute @handle ({bridgeData.config.mutedHandles.length})
+                </p>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={muteHandleInput}
+                    onChange={(e) => setMuteHandleInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') handleAddMutedHandle();
+                    }}
+                    placeholder="@username…"
+                    className="input-field !py-1 !text-xs"
+                  />
+                  <button
+                    type="button"
+                    disabled={!muteHandleInput.trim() || savingBridge}
+                    onClick={handleAddMutedHandle}
+                    className="btn-secondary !min-h-[28px] !px-2.5 !text-[11px]"
+                  >
+                    Mute
+                  </button>
+                </div>
+                <div className="flex max-h-20 flex-wrap gap-1 overflow-y-auto">
+                  {bridgeData.config.mutedHandles.length === 0 ? (
+                    <span className="text-[11px] text-[var(--fg-tertiary)]">Belum ada akun yang di-mute.</span>
+                  ) : (
+                    bridgeData.config.mutedHandles.map((h) => (
+                      <button
+                        key={h}
+                        type="button"
+                        onClick={() => handleRemoveMutedHandle(h)}
+                        className="inline-flex items-center gap-1 rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2 py-0.5 font-mono text-[10px] text-[var(--fg-primary)] hover:border-[var(--signal-err-border)] hover:text-[var(--signal-err)]"
+                        title="Klik untuk unmute"
+                      >
+                        @{h}
+                        <X className="h-2.5 w-2.5" />
+                      </button>
+                    ))
+                  )}
+                </div>
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Collapsible New DM Composer Bar */}
       <AnimatePresence initial={false}>
@@ -1346,6 +1803,36 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
                   )}
                   <div ref={xBottomRef} />
                 </div>
+
+                {/* Inline XChat E2EE Status Banner */}
+                {threadXChatEncrypted && !threadXChatUnlocked && (
+                  <div
+                    style={{
+                      backgroundColor: 'var(--signal-warn-bg)',
+                      borderColor: 'var(--signal-warn-border)',
+                    }}
+                    className="flex flex-wrap items-center justify-between gap-2 border-t px-3.5 py-2 text-xs"
+                  >
+                    <div className="flex items-center gap-2 text-[var(--fg-primary)]">
+                      <Lock className="h-3.5 w-3.5 shrink-0 text-[var(--signal-warn)]" />
+                      <span>
+                        Obrolan ini memakai <strong>XChat E2EE</strong>. Masukkan PIN XChat 4 digit untuk membaca &amp; membalas pesan terenkripsi.
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playSfx('pop');
+                        setShowXChatPanel(true);
+                        setShowBridgePanel(false);
+                      }}
+                      className="btn-secondary !min-h-[28px] !px-2.5 !py-1 !text-[11px]"
+                    >
+                      <LockOpen className="h-3 w-3" />
+                      Buka PIN XChat
+                    </button>
+                  </div>
+                )}
 
                 {/* X Reply Composer */}
                 <div className="border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-3">

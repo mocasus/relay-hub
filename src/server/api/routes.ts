@@ -98,8 +98,14 @@ import { hasYtDlp } from '../engine/wa-bot/downloader.js';
 import {
   fetchXDmConversation,
   fetchXDmInbox,
+  getXDmBridgeConfig,
+  getXDmBridgeTrackedCount,
+  getXDmXChatStatus,
+  lockXDmXChat,
   markXDmConversationRead,
+  saveXDmBridgeConfig,
   sendXDmReply,
+  unlockXDmXChat,
 } from '../engine/x-dm.js';
 
 const ALLOWED_UPLOAD_MIME_EXT: Record<string, string> = {
@@ -3616,6 +3622,101 @@ export function createApiRouter(deps: {
     }
     await markXDmConversationRead(repo, conversationId, lastReadEventId, workspaceId);
     res.json({ ok: true });
+  });
+
+  // XChat E2EE unlock/lock/status endpoints (official @xdevplatform/chat-xdk)
+  router.get('/x-dm/xchat/status', async (req: Request, res: Response) => {
+    try {
+      const workspaceId = getWorkspaceId(req);
+      const status = await getXDmXChatStatus(repo, workspaceId);
+      res.json(status);
+    } catch (err) {
+      res.status(400).json({ error: errorMessage(err) });
+    }
+  });
+
+  router.post('/x-dm/xchat/unlock', async (req: Request, res: Response) => {
+    try {
+      const workspaceId = getWorkspaceId(req);
+      const pin = typeof req.body?.pin === 'string' ? req.body.pin.trim() : '';
+      const persist = req.body?.persist !== false;
+      if (!pin) {
+        res.status(400).json({ error: 'PIN XChat wajib diisi.' });
+        return;
+      }
+      const status = await unlockXDmXChat(repo, pin, workspaceId, persist);
+      res.json({ ok: true, status });
+    } catch (err) {
+      res.status(400).json({ error: errorMessage(err) });
+    }
+  });
+
+  router.post('/x-dm/xchat/lock', (req: Request, res: Response) => {
+    const clearPin = req.body?.clearPin !== false;
+    const status = lockXDmXChat(repo, clearPin);
+    res.json({ ok: true, status });
+  });
+
+  // Feature #1 Advance: Real-Time X DM -> WhatsApp Owner Bridge Config & Test
+  const xDmBridgePatchSchema = z.object({
+    enabled: z.boolean().optional(),
+    recipientPhones: z.array(z.string().max(30)).max(20).optional(),
+    includeRequests: z.boolean().optional(),
+    includeGroups: z.boolean().optional(),
+    forwardMedia: z.boolean().optional(),
+    interactiveButtons: z.boolean().optional(),
+    autoMarkReadOnReply: z.boolean().optional(),
+    mutedHandles: z.array(z.string().max(40)).max(100).optional(),
+    quietHoursEnabled: z.boolean().optional(),
+    quietStartHour: z.number().int().min(0).max(23).optional(),
+    quietEndHour: z.number().int().min(0).max(23).optional(),
+  });
+
+  router.get('/x-dm/bridge', (_req: Request, res: Response) => {
+    const config = getXDmBridgeConfig(repo);
+    const activeReplyBindings = waBot ? waBot.loadXDmReplyBindings().length : 0;
+    const effectiveRecipients = waBot ? waBot.getEffectiveXDmBridgeRecipients() : config.recipientPhones;
+    res.json({
+      config,
+      stats: {
+        activeReplyBindings,
+        trackedConversations: getXDmBridgeTrackedCount(repo),
+        effectiveRecipients,
+      },
+    });
+  });
+
+  router.put('/x-dm/bridge', (req: Request, res: Response) => {
+    try {
+      const parsed = xDmBridgePatchSchema.parse(req.body ?? {});
+      const updated = saveXDmBridgeConfig(repo, parsed);
+      const activeReplyBindings = waBot ? waBot.loadXDmReplyBindings().length : 0;
+      const effectiveRecipients = waBot ? waBot.getEffectiveXDmBridgeRecipients() : updated.recipientPhones;
+      res.json({
+        ok: true,
+        config: updated,
+        stats: {
+          activeReplyBindings,
+          trackedConversations: getXDmBridgeTrackedCount(repo),
+          effectiveRecipients,
+        },
+      });
+    } catch (err) {
+      res.status(400).json({ error: errorMessage(err) });
+    }
+  });
+
+  router.post('/x-dm/bridge/test', async (_req: Request, res: Response) => {
+    try {
+      if (!waBot) {
+        res.status(400).json({ error: 'WA Bot engine belum aktif.' });
+        return;
+      }
+      const result = await waBot.sendXDmBridgeTestNotification();
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      res.status(400).json({ error: errorMessage(err) });
+    }
   });
 
   return router;

@@ -25,10 +25,18 @@ import {
 import { hubEvents } from '../events.js';
 import { logger } from '../../logger.js';
 import {
+  downloadXDmMediaBuffer,
   fetchXDmConversation,
   fetchXDmInbox,
+  getXDmBridgeConfig,
+  getXDmXChatStatus,
+  isWithinQuietHours,
+  lockXDmXChat,
   markXDmConversationRead,
+  saveXDmBridgeConfig,
   sendXDmReply,
+  unlockXDmXChat,
+  type XDmNewInboundEvent,
 } from '../x-dm.js';
 import {
   detectChatType,
@@ -95,6 +103,18 @@ interface BotNoteEntry {
   text: string;
   createdAt: number;
 }
+
+export interface XDmBridgeReplyBinding {
+  waMessageId: string;
+  conversationId: string;
+  title: string;
+  handle: string | null;
+  lastMessageId: string | null;
+  expiresAt: number;
+}
+
+const X_DM_REPLY_BINDINGS_KEY = 'xDmBridgeReplyBindings';
+const X_DM_REPLY_BINDING_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 interface ReplyContextEntry {
   kind: 'delivery-preview';
@@ -276,6 +296,235 @@ export class WhatsAppCommandBot {
 
   private saveNotes(items: BotNoteEntry[]): void {
     this.deps.repo.setSettingRaw('waBotNotes', JSON.stringify(items.slice(0, 200)));
+  }
+
+  loadXDmReplyBindings(): XDmBridgeReplyBinding[] {
+    try {
+      const raw = this.deps.repo.getSettingRaw(X_DM_REPLY_BINDINGS_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      const now = Date.now();
+      return (parsed as XDmBridgeReplyBinding[]).filter(
+        (b) => b && typeof b.waMessageId === 'string' && typeof b.conversationId === 'string' && b.expiresAt > now
+      );
+    } catch {
+      return [];
+    }
+  }
+
+  saveXDmReplyBinding(binding: Omit<XDmBridgeReplyBinding, 'expiresAt'>): void {
+    const existing = this.loadXDmReplyBindings().filter((b) => b.waMessageId !== binding.waMessageId);
+    const next: XDmBridgeReplyBinding[] = [
+      { ...binding, expiresAt: Date.now() + X_DM_REPLY_BINDING_TTL_MS },
+      ...existing,
+    ].slice(0, 250);
+    this.deps.repo.setSettingRaw(X_DM_REPLY_BINDINGS_KEY, JSON.stringify(next));
+  }
+
+  findXDmReplyBinding(waMessageId: string | null | undefined): XDmBridgeReplyBinding | null {
+    if (!waMessageId) return null;
+    return this.loadXDmReplyBindings().find((b) => b.waMessageId === waMessageId) ?? null;
+  }
+
+  getEffectiveXDmBridgeRecipients(): string[] {
+    const bridge = getXDmBridgeConfig(this.deps.repo);
+    const waConfig = this.deps.repo.getWaBotConfig();
+    const rawList = bridge.recipientPhones.length > 0 ? bridge.recipientPhones : waConfig.ownerPhones;
+    return [...new Set(rawList.map((p) => normalizeBotPhone(p)).filter((p) => p.length >= 8))];
+  }
+
+  async handleNewXDmNotification(event: XDmNewInboundEvent): Promise<{ delivered: number; skippedReason?: string }> {
+    const bridge = getXDmBridgeConfig(this.deps.repo);
+    if (!bridge.enabled) return { delivered: 0, skippedReason: 'disabled' };
+    if (event.isRequest && !bridge.includeRequests) return { delivered: 0, skippedReason: 'requests_filtered' };
+    if (event.conversation.type === 'GROUP_DM' && !bridge.includeGroups) {
+      return { delivered: 0, skippedReason: 'groups_filtered' };
+    }
+    const handleLower = (event.conversation.handle || event.message.senderHandle || '').trim().replace(/^@+/, '').toLowerCase();
+    if (handleLower && bridge.mutedHandles.includes(handleLower)) {
+      return { delivered: 0, skippedReason: 'muted' };
+    }
+    if (isWithinQuietHours(bridge, new Date())) {
+      return { delivered: 0, skippedReason: 'quiet_hours' };
+    }
+
+    const waConfig = this.deps.repo.getWaBotConfig();
+    const accountId = waConfig.accountId || 'primary';
+    if (localBaileys.getStatus(accountId).status !== 'CONNECTED') {
+      return { delivered: 0, skippedReason: 'wa_disconnected' };
+    }
+
+    const recipients = this.getEffectiveXDmBridgeRecipients();
+    if (recipients.length === 0) {
+      return { delivered: 0, skippedReason: 'no_recipients' };
+    }
+
+    const p = waConfig.prefix || '.';
+    const isGroup = event.conversation.type === 'GROUP_DM';
+    const badge = event.isRequest
+      ? '📩 *PERMINTAAN DM X BARU*'
+      : isGroup
+        ? '👥 *GRUP DM X BARU*'
+        : '✉️ *DM X BARU*';
+    const peer = event.conversation.participants.find((pt) => pt.screenName.toLowerCase() === handleLower);
+    const verifiedBadge = peer?.verified ? ' ✓' : '';
+    const senderLine = event.conversation.handle
+      ? `*${event.conversation.title}* (\`@${event.conversation.handle}\`)${verifiedBadge}`
+      : `*${event.conversation.title}*`;
+    const timeLabel = new Date(event.message.createdAt).toLocaleTimeString('id-ID', {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    const bodyPreview = event.message.text.trim().slice(0, 1400);
+    const cardLines = [
+      `${badge} · \`${timeLabel}\``,
+      `Dari: ${senderLine}`,
+      '',
+      bodyPreview,
+      '',
+      `↩️ _Reply pesan ini langsung untuk balas ke ${event.conversation.handle ? `@${event.conversation.handle}` : event.conversation.title} di X (tanpa command)!_`,
+    ];
+    const cardText = cardLines.join('\n');
+
+    // Optional media photo download with X session cookie
+    let mediaPhotoBuffer: Buffer | null = null;
+    if (bridge.forwardMedia && event.message.mediaType === 'photo' && event.message.mediaUrl) {
+      const downloaded = await downloadXDmMediaBuffer(this.deps.repo, event.message.mediaUrl, 'default');
+      if (downloaded && downloaded.contentType.startsWith('image/')) {
+        mediaPhotoBuffer = downloaded.buffer;
+      }
+    }
+
+    const quickButtons: BaileysInteractiveButton[] = [
+      {
+        name: 'quick_reply',
+        buttonParamsJson: JSON.stringify({
+          display_text: '📖 Baca Thread',
+          id: `${p}dm ${event.conversation.conversationId}`,
+        }),
+      },
+      {
+        name: 'quick_reply',
+        buttonParamsJson: JSON.stringify({
+          display_text: '✅ Tandai Baca',
+          id: `${p}xbridge read ${event.conversation.conversationId}`,
+        }),
+      },
+      ...(handleLower
+        ? [
+            {
+              name: 'quick_reply' as const,
+              buttonParamsJson: JSON.stringify({
+                display_text: `🔕 Mute @${handleLower.slice(0, 14)}`,
+                id: `${p}xbridge mute ${handleLower}`,
+              }),
+            },
+          ]
+        : []),
+    ];
+
+    let delivered = 0;
+    for (const phone of recipients) {
+      const targetJid = `${phone}@s.whatsapp.net`;
+      try {
+        let sent: WAMessage | undefined;
+        if (mediaPhotoBuffer) {
+          sent = await localBaileys.sendBotMessage(
+            targetJid,
+            { image: mediaPhotoBuffer, caption: cardText },
+            undefined,
+            accountId
+          );
+        } else if (bridge.interactiveButtons && waConfig.interactiveButtons) {
+          sent = await localBaileys.sendInteractiveButtons(
+            targetJid,
+            {
+              title: event.isRequest ? '📩 Permintaan DM X' : '✉️ DM X Masuk',
+              body: [
+                `Dari: ${senderLine} · \`${timeLabel}\``,
+                '',
+                bodyPreview,
+              ].join('\n'),
+              footer: `↩️ Reply pesan ini langsung untuk balas di X · RelayHub Bridge`,
+              buttons: quickButtons,
+            },
+            undefined,
+            accountId
+          );
+        } else {
+          sent = await localBaileys.sendBotMessage(targetJid, { text: cardText }, undefined, accountId);
+        }
+
+        const sentId = sent?.key?.id;
+        if (sentId) {
+          this.saveXDmReplyBinding({
+            waMessageId: sentId,
+            conversationId: event.conversation.conversationId,
+            title: event.conversation.title,
+            handle: event.conversation.handle,
+            lastMessageId: event.message.id,
+          });
+        }
+        delivered++;
+      } catch (err) {
+        logger.warn({ err, phone, conversationId: event.conversation.conversationId }, 'Failed sending X DM bridge alert');
+      }
+    }
+
+    return { delivered };
+  }
+
+  async sendXDmBridgeTestNotification(targetChatJid?: string): Promise<{ delivered: number; recipients: string[] }> {
+    const waConfig = this.deps.repo.getWaBotConfig();
+    const accountId = waConfig.accountId || 'primary';
+    if (localBaileys.getStatus(accountId).status !== 'CONNECTED') {
+      throw new Error('WhatsApp belum terhubung. Hubungkan sesi WhatsApp dulu di Settings.');
+    }
+
+    const recipients = targetChatJid
+      ? [targetChatJid]
+      : this.getEffectiveXDmBridgeRecipients().map((p) => `${p}@s.whatsapp.net`);
+    if (recipients.length === 0) {
+      throw new Error('Belum ada nomor Owner penerima notifikasi Bridge.');
+    }
+
+    const p = waConfig.prefix || '.';
+    const xchat = await getXDmXChatStatus(this.deps.repo, 'default').catch(() => null);
+    const bridge = getXDmBridgeConfig(this.deps.repo);
+
+    let delivered = 0;
+    for (const jid of recipients) {
+      await localBaileys.sendInteractiveButtons(
+        jid,
+        {
+          title: '⚡ Tes Bridge DM X → WA',
+          body: [
+            `Bridge Real-Time DM X *${bridge.enabled ? 'AKTIF ✅' : 'NONAKTIF 🔴'}*`,
+            `• XChat E2EE : ${xchat?.unlocked ? 'Terbuka 🔓' : xchat?.selfHasXChatKeys ? 'Terkunci 🔐 (butuh PIN)' : 'Standar'}`,
+            `• Permintaan DM : ${bridge.includeRequests ? 'Ya' : 'Tidak'} · Media: ${bridge.forwardMedia ? 'Ya' : 'Tidak'}`,
+            `• Jam Tenang : ${bridge.quietHoursEnabled ? `${String(bridge.quietStartHour).padStart(2, '0')}:00–${String(bridge.quietEndHour).padStart(2, '0')}:00` : 'Off'}`,
+            '',
+            `Saat DM X baru masuk, cukup *Reply (Quote)* kartu notifikasinya dengan teks biasa — balasan otomatis terkirim ke X tanpa command!`,
+          ].join('\n'),
+          footer: 'RelayHub X DM Bridge · Advance Edition',
+          buttons: [
+            {
+              name: 'quick_reply',
+              buttonParamsJson: JSON.stringify({ display_text: '✉️ Buka Inbox DM X', id: `${p}dm` }),
+            },
+            {
+              name: 'quick_reply',
+              buttonParamsJson: JSON.stringify({ display_text: '⚙️ Status Bridge', id: `${p}xbridge` }),
+            },
+          ],
+        },
+        undefined,
+        accountId
+      );
+      delivered++;
+    }
+    return { delivered, recipients };
   }
 
   private async flushDueReminders(): Promise<void> {
@@ -560,6 +809,66 @@ export class WhatsAppCommandBot {
     }
 
     const config = this.deps.repo.getWaBotConfig();
+
+    // Feature #1 Advance: Zero-Command Direct Quote-Reply to an X DM Bridge Notification!
+    // When Owner simply replies (quotes) any X DM Bridge card with plain text (no command prefix),
+    // route the reply straight back to that exact X DM conversation!
+    if (rawText && !rawText.startsWith(config.prefix)) {
+      const quoted = extractQuotedContext(msg);
+      const binding = this.findXDmReplyBinding(quoted.stanzaId);
+      if (binding) {
+        const ownerCheck = evaluateWaBotAccess({
+          config,
+          chatJid,
+          senderPhone,
+          fromMe: Boolean(msg.key?.fromMe),
+          ownPhone: own.phone,
+          ownLid: own.lid,
+          commandName: 'balas',
+          commandArgs: rawText,
+        });
+        if (ownerCheck.allowed && ownerCheck.role === 'owner') {
+          const workspaceId = this.resolveWorkspaceId(accountId);
+          if (config.sendReactions) {
+            await localBaileys.sendReaction(chatJid, msg.key, '⏳', accountId);
+          }
+          try {
+            const sent = await sendXDmReply(this.deps.repo, {
+              conversationId: binding.conversationId,
+              text: rawText,
+              workspaceId,
+            });
+            const bridge = getXDmBridgeConfig(this.deps.repo);
+            if (bridge.autoMarkReadOnReply && binding.lastMessageId) {
+              void markXDmConversationRead(this.deps.repo, binding.conversationId, binding.lastMessageId, workspaceId);
+            }
+            if (config.sendReactions) {
+              await localBaileys.sendReaction(chatJid, msg.key, '✅', accountId);
+            }
+            const label = binding.handle ? `*${binding.title}* (\`@${binding.handle}\`)` : `*${binding.title}*`;
+            await localBaileys.sendBotMessage(
+              chatJid,
+              { text: `✅ *Terkirim ke DM X* ${label}:\n_${sent.message.text.slice(0, 400)}_` },
+              msg,
+              accountId
+            );
+          } catch (err) {
+            if (config.sendReactions) {
+              await localBaileys.sendReaction(chatJid, msg.key, '❌', accountId);
+            }
+            const errMsg = err instanceof Error ? err.message : String(err);
+            await localBaileys.sendBotMessage(
+              chatJid,
+              { text: `❌ *Gagal membalas DM X:* ${errMsg}` },
+              msg,
+              accountId
+            );
+          }
+          return;
+        }
+      }
+    }
+
     const invocation = parseBotInvocation(rawText, config.prefix, config.autoDownloadLinks && config.modules.downloader);
     if (invocation.kind === 'none') return;
 
@@ -706,6 +1015,8 @@ export class WhatsAppCommandBot {
       'balas',
       'wadm',
       'wabalas',
+      'xbridge',
+      'xchat',
     ]);
     if (ownerOnlyCommands.has(cmdAlias) && !isOwner) {
       await reply('🔒 Perintah ini khusus untuk *Owner* RelayHub.');
@@ -1930,35 +2241,60 @@ export class WhatsAppCommandBot {
 
         case 'dm': {
           const argTrim = args.trim();
-          // `.dm 1` -> inspect last 6 messages of X DM conversation #1
-          if (/^\d{1,2}$/.test(argTrim)) {
-            const idx = Number(argTrim) - 1;
-            const cached = this.xDmInboxCache.get(workspaceId);
-            let list = cached && cached.expiresAt > Date.now() ? cached.items : null;
-            if (!list) {
-              const inbox = await fetchXDmInbox(this.deps.repo, workspaceId);
-              if (!inbox.configured) {
-                throw new Error(inbox.error || 'Cookie X belum diatur di Settings → Koneksi X.');
+          const isNumericIdx = /^\d{1,2}$/.test(argTrim);
+          const isDirectConvId = /^\d{5,25}[-:]\d{5,25}$/.test(argTrim) || /^g[A-Za-z0-9_-]{6,}$/.test(argTrim);
+          if (isNumericIdx || isDirectConvId) {
+            let chosen: { conversationId: string; title: string; handle: string | null } | undefined;
+            let idxDisplay = '';
+            if (isNumericIdx) {
+              const idx = Number(argTrim) - 1;
+              idxDisplay = String(idx + 1);
+              const cached = this.xDmInboxCache.get(workspaceId);
+              let list = cached && cached.expiresAt > Date.now() ? cached.items : null;
+              if (!list) {
+                const inbox = await fetchXDmInbox(this.deps.repo, workspaceId);
+                if (!inbox.configured) {
+                  throw new Error(inbox.error || 'Cookie X belum diatur di Settings → Koneksi X.');
+                }
+                list = inbox.conversations.slice(0, 12).map((c) => ({
+                  conversationId: c.conversationId,
+                  title: c.title,
+                  handle: c.handle,
+                }));
+                this.xDmInboxCache.set(workspaceId, { expiresAt: Date.now() + 30 * 60_000, items: list });
               }
-              list = inbox.conversations.slice(0, 12).map((c) => ({
-                conversationId: c.conversationId,
-                title: c.title,
-                handle: c.handle,
-              }));
-              this.xDmInboxCache.set(workspaceId, { expiresAt: Date.now() + 30 * 60_000, items: list });
-            }
-            const chosen = list[idx];
-            if (!chosen) {
-              throw new Error(`DM X #${idx + 1} tidak ditemukan. Ketik \`${config.prefix}dm\` untuk daftar terbaru.`);
+              chosen = list[idx];
+              if (!chosen) {
+                throw new Error(`DM X #${idx + 1} tidak ditemukan. Ketik \`${config.prefix}dm\` untuk daftar terbaru.`);
+              }
+            } else {
+              const convId = argTrim.replace(':', '-');
+              const cached = this.xDmInboxCache.get(workspaceId)?.items ?? [];
+              const found = cached.find((c) => c.conversationId === convId);
+              chosen = found ?? { conversationId: convId, title: convId, handle: null };
             }
             const thread = await fetchXDmConversation(this.deps.repo, chosen.conversationId, workspaceId);
             if (thread.lastMessageId) {
               void markXDmConversationRead(this.deps.repo, chosen.conversationId, thread.lastMessageId, workspaceId);
             }
+            if (!chosen.handle && thread.participants.length > 0) {
+              const peer = thread.participants.find((pt) => pt.id !== thread.selfUserId) ?? thread.participants[0];
+              if (peer) {
+                chosen = { conversationId: chosen.conversationId, title: peer.name, handle: peer.screenName };
+              }
+            }
             const recent = thread.messages.slice(-7);
-            const heading = `*✉️ DM X — ${chosen.title}${chosen.handle ? ` (@${chosen.handle})` : ''}*`;
+            const xchatBadge = thread.xchatEncrypted
+              ? thread.xchatUnlocked
+                ? ' · 🔓 XChat'
+                : ' · 🔐 XChat Terkunci'
+              : '';
+            const heading = `*✉️ DM X — ${chosen.title}${chosen.handle ? ` (@${chosen.handle})` : ''}*${xchatBadge}`;
             if (recent.length === 0) {
-              await reply(`${heading}\n\n_Belum ada pesan teks di percakapan ini._`);
+              const hint = thread.xchatEncrypted && !thread.xchatUnlocked
+                ? `\n\n🔐 _Chat ini terenkripsi XChat. Buka dengan \`${config.prefix}xchat pin <PIN>\` di chat pribadi/Saved Messages._`
+                : '';
+              await reply(`${heading}\n\n_Belum ada pesan teks di percakapan ini._${hint}`);
               break;
             }
             const lines = [heading, ''];
@@ -1968,9 +2304,24 @@ export class WhatsAppCommandBot {
               lines.push(`${m.isMine ? '↩️' : '💬'} *${who}* (\`${t}\`):`);
               lines.push(`   ${m.text.slice(0, 320)}`);
             }
+            if (thread.xchatEncrypted && !thread.xchatUnlocked) {
+              lines.push('');
+              lines.push(`🔐 _Pesan XChat terbaru terenkripsi — ketik \`${config.prefix}xchat pin <PIN>\` di DM bot untuk membuka._`);
+            }
             lines.push('');
-            lines.push(`_Balas langsung: \`${config.prefix}balas ${idx + 1} <pesan>\`_`);
-            await reply(lines.join('\n'));
+            lines.push(
+              `↩️ _Reply pesan ini langsung untuk membalas, atau ketik \`${config.prefix}balas ${idxDisplay || (chosen.handle ? `@${chosen.handle}` : '1')} <pesan>\`_`
+            );
+            const sentThread = await reply(lines.join('\n'));
+            if (sentThread?.key?.id) {
+              this.saveXDmReplyBinding({
+                waMessageId: sentThread.key.id,
+                conversationId: chosen.conversationId,
+                title: chosen.title,
+                handle: chosen.handle,
+                lastMessageId: thread.lastMessageId,
+              });
+            }
             break;
           }
 
@@ -2144,6 +2495,229 @@ export class WhatsAppCommandBot {
           hubEvents.publish('wa_inbox.updated', { accountId: targetAccountId, chatJid: targetJid, direction: 'out' });
           await reply(`✅ Balasan WA terkirim ke *${targetName}*:\n_${messageBody}_`);
           break;
+        }
+
+        case 'xbridge': {
+          const rawSub = args.trim();
+          const parts = rawSub ? rawSub.split(/\s+/) : [];
+          const sub = (parts[0] || '').toLowerCase();
+          const rest = parts.slice(1).join(' ').trim();
+          const p = config.prefix;
+          const current = getXDmBridgeConfig(this.deps.repo);
+
+          if (!sub || sub === 'status') {
+            const xchat = await getXDmXChatStatus(this.deps.repo, workspaceId).catch(() => null);
+            const recipients = this.getEffectiveXDmBridgeRecipients();
+            const bindingsCount = this.loadXDmReplyBindings().length;
+            const body = [
+              `• *Status* : ${current.enabled ? '🟢 Aktif (Real-time)' : '🔴 Nonaktif'}`,
+              `• *XChat E2EE* : ${xchat?.unlocked ? '🔓 Terbuka' : xchat?.selfHasXChatKeys ? '🔐 Terkunci (butuh PIN)' : 'Standar'}`,
+              `• *Penerima WA* : ${recipients.length > 0 ? recipients.map((r) => `\`+${r}\``).join(', ') : '(belum ada)'}`,
+              `• *Permintaan DM* : ${current.includeRequests ? 'Ya' : 'Tidak'} · *Grup X* : ${current.includeGroups ? 'Ya' : 'Tidak'}`,
+              `• *Teruskan Foto* : ${current.forwardMedia ? 'Ya' : 'Tidak'} · *Auto-Read* : ${current.autoMarkReadOnReply ? 'Ya' : 'Tidak'}`,
+              `• *Jam Tenang (DND)* : ${current.quietHoursEnabled ? `🌙 ${String(current.quietStartHour).padStart(2, '0')}:00–${String(current.quietEndHour).padStart(2, '0')}:00` : 'Off'}`,
+              `• *Di-mute* : ${current.mutedHandles.length > 0 ? current.mutedHandles.map((h) => `\`@${h}\``).join(', ') : 'Tidak ada'}`,
+              `• *Thread Reply Aktif* : ${bindingsCount} notif siap direct-reply`,
+              '',
+              `_Perintah: \`${p}xbridge on|off\`, \`${p}xbridge mute @user\`, \`${p}xbridge dnd 23-07\`, \`${p}xbridge test\`, \`${p}xchat pin <PIN>\`_`,
+            ].join('\n');
+
+            if (config.interactiveButtons) {
+              await localBaileys.sendInteractiveButtons(
+                chatJid,
+                {
+                  title: '⚡ X DM → WhatsApp Bridge',
+                  body,
+                  footer: 'RelayHub Bridge · Reply langsung kartu notif untuk membalas DM X',
+                  buttons: [
+                    {
+                      name: 'quick_reply',
+                      buttonParamsJson: JSON.stringify({
+                        display_text: current.enabled ? '🔴 Matikan Bridge' : '🟢 Aktifkan Bridge',
+                        id: `${p}xbridge ${current.enabled ? 'off' : 'on'}`,
+                      }),
+                    },
+                    {
+                      name: 'quick_reply',
+                      buttonParamsJson: JSON.stringify({
+                        display_text: '🧪 Tes Notif',
+                        id: `${p}xbridge test`,
+                      }),
+                    },
+                    {
+                      name: 'quick_reply',
+                      buttonParamsJson: JSON.stringify({
+                        display_text: current.includeRequests ? '📩 Hide Requests' : '📩 Show Requests',
+                        id: `${p}xbridge requests ${current.includeRequests ? 'off' : 'on'}`,
+                      }),
+                    },
+                  ],
+                },
+                ctx.fromPoll ? undefined : msg,
+                accountId
+              );
+            } else {
+              await reply(`*⚡ X DM → WhatsApp Bridge*\n\n${body}`);
+            }
+            break;
+          }
+
+          if (sub === 'on' || sub === 'aktif' || sub === 'enable') {
+            saveXDmBridgeConfig(this.deps.repo, { enabled: true });
+            await reply(`🟢 *X DM → WA Bridge AKTIF!*\nSetiap DM X masuk akan otomatis diteruskan ke WA Owner & bisa langsung dibalas dengan *Reply*.`);
+            break;
+          }
+          if (sub === 'off' || sub === 'mati' || sub === 'disable') {
+            saveXDmBridgeConfig(this.deps.repo, { enabled: false });
+            await reply(`🔴 *X DM → WA Bridge DIMATIKAN.*`);
+            break;
+          }
+          if (sub === 'requests' || sub === 'req' || sub === 'permintaan') {
+            const val = /^(on|1|ya|true|aktif)$/i.test(rest)
+              ? true
+              : /^(off|0|tidak|false|mati)$/i.test(rest)
+                ? false
+                : !current.includeRequests;
+            saveXDmBridgeConfig(this.deps.repo, { includeRequests: val });
+            await reply(`📩 Notifikasi *Permintaan DM (Message Requests)* sekarang *${val ? 'AKTIF' : 'NONAKTIF'}*.`);
+            break;
+          }
+          if (sub === 'groups' || sub === 'grup') {
+            const val = /^(on|1|ya|true|aktif)$/i.test(rest)
+              ? true
+              : /^(off|0|tidak|false|mati)$/i.test(rest)
+                ? false
+                : !current.includeGroups;
+            saveXDmBridgeConfig(this.deps.repo, { includeGroups: val });
+            await reply(`👥 Notifikasi *Grup DM X* sekarang *${val ? 'AKTIF' : 'NONAKTIF'}*.`);
+            break;
+          }
+          if (sub === 'media' || sub === 'foto') {
+            const val = /^(on|1|ya|true|aktif)$/i.test(rest)
+              ? true
+              : /^(off|0|tidak|false|mati)$/i.test(rest)
+                ? false
+                : !current.forwardMedia;
+            saveXDmBridgeConfig(this.deps.repo, { forwardMedia: val });
+            await reply(`🖼️ Teruskan foto DM X ke WA sekarang *${val ? 'AKTIF' : 'NONAKTIF'}*.`);
+            break;
+          }
+          if (sub === 'mute') {
+            const handle = rest.replace(/^@+/, '').toLowerCase();
+            if (!handle) throw new Error(`Contoh: \`${p}xbridge mute @username\``);
+            const next = [...new Set([...current.mutedHandles, handle])];
+            saveXDmBridgeConfig(this.deps.repo, { mutedHandles: next });
+            await reply(`🔕 \`@${handle}\` berhasil di-mute dari notifikasi Bridge DM X.\nUnmute: \`${p}xbridge unmute @${handle}\``);
+            break;
+          }
+          if (sub === 'unmute') {
+            const handle = rest.replace(/^@+/, '').toLowerCase();
+            if (!handle) throw new Error(`Contoh: \`${p}xbridge unmute @username\``);
+            const next = current.mutedHandles.filter((h) => h !== handle);
+            saveXDmBridgeConfig(this.deps.repo, { mutedHandles: next });
+            await reply(`🔔 \`@${handle}\` sudah di-unmute dan notifikasi aktif kembali.`);
+            break;
+          }
+          if (sub === 'muted') {
+            if (current.mutedHandles.length === 0) {
+              await reply(`🔔 Tidak ada akun X yang di-mute di Bridge.`);
+            } else {
+              await reply(
+                `*🔕 Daftar Akun X Di-Mute (${current.mutedHandles.length})*\n` +
+                  current.mutedHandles.map((h, i) => `${i + 1}. \`@${h}\``).join('\n')
+              );
+            }
+            break;
+          }
+          if (sub === 'dnd' || sub === 'quiet' || sub === 'tidur') {
+            if (!rest || /^(off|mati|disable|0)$/i.test(rest)) {
+              saveXDmBridgeConfig(this.deps.repo, { quietHoursEnabled: false });
+              await reply(`🌙 *Jam Tenang (DND)* Bridge dimatikan.`);
+              break;
+            }
+            const m = rest.match(/^(\d{1,2})\s*[-–:]\s*(\d{1,2})$/);
+            if (!m) {
+              throw new Error(`Format DND: \`${p}xbridge dnd 23-07\` atau \`${p}xbridge dnd off\`.`);
+            }
+            const start = Math.max(0, Math.min(23, Number(m[1])));
+            const end = Math.max(0, Math.min(23, Number(m[2])));
+            saveXDmBridgeConfig(this.deps.repo, {
+              quietHoursEnabled: true,
+              quietStartHour: start,
+              quietEndHour: end,
+            });
+            await reply(
+              `🌙 *Jam Tenang (DND) aktif:* \`${String(start).padStart(2, '0')}:00 – ${String(end).padStart(2, '0')}:00\`\nNotifikasi Bridge akan dijeda di jam tersebut.`
+            );
+            break;
+          }
+          if (sub === 'read' && rest) {
+            const convId = rest.replace(':', '-');
+            const detail = await fetchXDmConversation(this.deps.repo, convId, workspaceId);
+            if (detail.lastMessageId) {
+              await markXDmConversationRead(this.deps.repo, convId, detail.lastMessageId, workspaceId);
+            }
+            await reply(`✅ Percakapan DM X ditandai sudah dibaca.`);
+            break;
+          }
+          if (sub === 'test' || sub === 'tes') {
+            await this.sendXDmBridgeTestNotification(chatJid);
+            break;
+          }
+          throw new Error(
+            `Sub-perintah tidak dikenal. Ketik \`${p}xbridge\` untuk status atau gunakan: \`on|off|requests|groups|media|mute @user|unmute @user|dnd 23-07|test\`.`
+          );
+        }
+
+        case 'xchat': {
+          const rawSub = args.trim();
+          const parts = rawSub ? rawSub.split(/\s+/) : [];
+          const sub = (parts[0] || '').toLowerCase();
+          const rest = parts.slice(1).join(' ').trim();
+          const p = config.prefix;
+
+          if (!sub || sub === 'status') {
+            const st = await getXDmXChatStatus(this.deps.repo, workspaceId);
+            await reply(
+              [
+                `*🔐 Status XChat E2EE*`,
+                `• Status Kunci : ${st.unlocked ? '🔓 *Terbuka (Siap Baca & Balas)*' : '🔒 *Terkunci*'}`,
+                `• PIN Tersimpan : ${st.pinSaved ? 'Ya (auto-unlock aktif)' : 'Belum'}`,
+                `• Akun Pakai XChat : ${st.selfHasXChatKeys ? 'Ya (E2EE aktif di X)' : 'Tidak / belum dicek'}`,
+                ...(st.lastError ? [`• Catatan : ${st.lastError}`] : []),
+                '',
+                st.unlocked
+                  ? `_Kunci lagi: \`${p}xchat lock\`_`
+                  : `_Buka kunci (khusus di DM/Saved Messages, JANGAN di grup): \`${p}xchat pin <PIN_4_DIGIT>\`_`,
+              ].join('\n')
+            );
+            break;
+          }
+
+          if (sub === 'pin' || sub === 'unlock') {
+            if (ctx.chatType === 'group') {
+              throw new Error(
+                'Demi keamanan, JANGAN kirim PIN XChat di grup! Kirim `.xchat pin <PIN>` lewat DM bot / Pesan Tersimpan atau pakai tombol Unlock XChat di Web Dashboard.'
+              );
+            }
+            const pinValue = rest;
+            if (!pinValue) {
+              throw new Error(`Format: \`${p}xchat pin <PIN_XCHAT_KAMU>\` (4 digit PIN DM terenkripsi dari aplikasi X).`);
+            }
+            const status = await unlockXDmXChat(this.deps.repo, pinValue, workspaceId, true);
+            await reply(
+              `🔓 *XChat E2EE BERHASIL DIBUKA!*\nUser ID: \`${status.userId ?? '-'}\`\nSekarang kamu bisa baca & balas semua DM X terenkripsi langsung dari WhatsApp & Web Dashboard!`
+            );
+            break;
+          }
+
+          if (sub === 'lock' || sub === 'kunci' || sub === 'clear') {
+            lockXDmXChat(this.deps.repo, true);
+            await reply(`🔒 *XChat E2EE dikunci* dan PIN tersimpan sudah dihapus.`);
+            break;
+          }
+
+          throw new Error(`Gunakan \`${p}xchat\`, \`${p}xchat pin <PIN>\`, atau \`${p}xchat lock\`.`);
         }
 
         case 'calc': {
@@ -2814,6 +3388,13 @@ function normalizeCommandAlias(raw: string): string | null {
       return 'wadm';
     case 'wabalas':
       return 'wabalas';
+    case 'xbridge':
+    case 'bridge':
+    case 'dmbridge':
+      return 'xbridge';
+    case 'xchat':
+    case 'xpin':
+      return 'xchat';
     case 'calc':
     case 'hitung':
     case 'math':

@@ -37,7 +37,9 @@ export function createApp(opts?: {
   const worker = new DeliveryWorker(repo, dataDir);
   const scheduler = new BroadcastScheduler(repo, dataDir);
   const waBot = new WhatsAppCommandBot({ repo, poller, scheduler, dataDir });
-  const xDmPoller = new XDmLivePoller(repo, 15_000);
+  const xDmPoller = new XDmLivePoller(repo, 12_000, async (event) => {
+    await waBot.handleNewXDmNotification(event);
+  });
 
   const app = express();
   app.use(express.json({ limit: '2mb' }));

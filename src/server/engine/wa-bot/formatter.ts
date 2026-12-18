@@ -116,8 +116,10 @@ export function formatMainMenu(params: {
   }
 
   if (isOwner) {
-    lines.push(`*👑 Admin, DM X & Grup*`);
+    lines.push(`*👑 Admin, DM X & Bridge*`);
     lines.push(`• \`${p}dm\` · \`${p}dm 1\` · \`${p}balas 1/@user <pesan>\` — Baca & balas DM X`);
+    lines.push(`• \`${p}xbridge\` · \`${p}xbridge on|off|mute|dnd|test\` — Bridge DM X → WA`);
+    lines.push(`• \`${p}xchat pin <PIN>\` — Buka kunci DM XChat E2EE`);
     lines.push(`• \`${p}owner\` · \`${p}user\` · \`${p}group\` · \`${p}hidetag\``);
     lines.push(`• \`${p}bot on|off\` · \`${p}ping\``);
     lines.push('');

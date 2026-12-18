@@ -25,11 +25,18 @@ import {
 import { formatCategoryGuide } from '../src/server/engine/wa-bot/formatter.js';
 import {
   buildCanonicalOneToOneConversationId,
+  DEFAULT_X_DM_BRIDGE_CONFIG,
+  detectNewInboundXDms,
+  isWithinQuietHours,
   parseXConversationTimeline,
   parseXInboxInitialState,
 } from '../src/server/engine/x-dm.js';
+import {
+  toLegacyConversationId,
+  toXChatConversationId,
+} from '../src/server/engine/x-chat.js';
 import { extractInteractiveButtonId } from '../src/server/engine/wa-bot/index.js';
-import type { WaBotConfig } from '../src/shared/types.js';
+import type { WaBotConfig, XDmBridgeConfig, XDmConversation } from '../src/shared/types.js';
 
 const BASE_CONFIG: WaBotConfig = {
   enabled: true,
@@ -472,5 +479,112 @@ describe('WhatsApp Command Bot HTTP API & SQLite Config', () => {
     const xDmData = (await xDmRes.json()) as { configured: boolean; conversations: unknown[] };
     expect(xDmData.configured).toBe(false);
     expect(xDmData.conversations).toEqual([]);
+
+    // XChat status endpoint returns locked state cleanly
+    const xchatRes = await fetch(`${baseUrl}/api/x-dm/xchat/status`);
+    expect(xchatRes.status).toBe(200);
+    const xchatData = (await xchatRes.json()) as { unlocked: boolean; pinSaved: boolean };
+    expect(xchatData.unlocked).toBe(false);
+    expect(xchatData.pinSaved).toBe(false);
+
+    // X DM -> WA Bridge config GET & PUT round-trip
+    const bridgeGet = await fetch(`${baseUrl}/api/x-dm/bridge`);
+    expect(bridgeGet.status).toBe(200);
+    const bridgeInit = (await bridgeGet.json()) as {
+      config: XDmBridgeConfig;
+      stats: { activeReplyBindings: number; effectiveRecipients: string[] };
+    };
+    expect(bridgeInit.config.enabled).toBe(true);
+    expect(bridgeInit.stats.effectiveRecipients).toEqual(['6285701530561', '6281389841713']);
+
+    const bridgePut = await fetch(`${baseUrl}/api/x-dm/bridge`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        includeRequests: false,
+        mutedHandles: ['@SpamBot', 'Tioiox7'],
+        quietHoursEnabled: true,
+        quietStartHour: 23,
+        quietEndHour: 7,
+      }),
+    });
+    expect(bridgePut.status).toBe(200);
+    const bridgeSaved = (await bridgePut.json()) as { ok: boolean; config: XDmBridgeConfig };
+    expect(bridgeSaved.ok).toBe(true);
+    expect(bridgeSaved.config.includeRequests).toBe(false);
+    expect(bridgeSaved.config.mutedHandles).toEqual(['spambot', 'tioiox7']);
+    expect(bridgeSaved.config.quietHoursEnabled).toBe(true);
+    expect(bridgeSaved.config.quietStartHour).toBe(23);
+    expect(bridgeSaved.config.quietEndHour).toBe(7);
+  });
+});
+
+describe('XChat ID normalization & X DM Bridge diff/quiet-hours logic', () => {
+  it('converts between legacy dash and XChat colon conversation IDs', () => {
+    expect(toXChatConversationId('1862804339175399424-2116006736276692992')).toBe(
+      '1862804339175399424:2116006736276692992'
+    );
+    expect(toLegacyConversationId('1862804339175399424:2116006736276692992')).toBe(
+      '1862804339175399424-2116006736276692992'
+    );
+    expect(toXChatConversationId('gGroup12345')).toBe('gGroup12345');
+  });
+
+  it('detects only genuinely new inbound X DMs and skips outbound or already-seen messages', () => {
+    const baseConv = (partial: Partial<XDmConversation>): XDmConversation => ({
+      conversationId: '100-200',
+      type: 'ONE_TO_ONE',
+      title: 'Alice',
+      handle: 'alice',
+      avatarUrl: null,
+      participants: [],
+      lastMessage: 'Halo',
+      lastMessageId: '1000',
+      lastSenderId: '200',
+      lastDirection: 'in',
+      lastAt: '2026-12-18T12:00:00.000Z',
+      unread: true,
+      trusted: true,
+      ...partial,
+    });
+
+    const convs: XDmConversation[] = [
+      baseConv({ conversationId: '100-200', lastMessageId: '1005', lastDirection: 'in' }), // newer -> DETECT
+      baseConv({ conversationId: '100-300', lastMessageId: '2000', lastDirection: 'in' }), // same -> SKIP
+      baseConv({ conversationId: '100-400', lastMessageId: '3005', lastDirection: 'out' }), // outbound -> SKIP
+      baseConv({ conversationId: '100-500', lastMessageId: '4001', lastDirection: 'in' }), // brand new -> DETECT
+    ];
+
+    const seenMap = {
+      '100-200': '1000',
+      '100-300': '2000',
+      '100-400': '3000',
+    };
+
+    const fresh = detectNewInboundXDms(convs, seenMap);
+    expect(fresh.map((c) => c.conversationId)).toEqual(['100-200', '100-500']);
+  });
+
+  it('evaluates overnight and daytime quiet hours accurately', () => {
+    const overnight: XDmBridgeConfig = {
+      ...DEFAULT_X_DM_BRIDGE_CONFIG,
+      quietHoursEnabled: true,
+      quietStartHour: 23,
+      quietEndHour: 7,
+    };
+    expect(isWithinQuietHours(overnight, new Date(2026, 11, 18, 23, 30))).toBe(true);
+    expect(isWithinQuietHours(overnight, new Date(2026, 11, 18, 3, 0))).toBe(true);
+    expect(isWithinQuietHours(overnight, new Date(2026, 11, 18, 7, 0))).toBe(false);
+    expect(isWithinQuietHours(overnight, new Date(2026, 11, 18, 15, 0))).toBe(false);
+
+    const daytime: XDmBridgeConfig = {
+      ...DEFAULT_X_DM_BRIDGE_CONFIG,
+      quietHoursEnabled: true,
+      quietStartHour: 12,
+      quietEndHour: 14,
+    };
+    expect(isWithinQuietHours(daytime, new Date(2026, 11, 18, 12, 15))).toBe(true);
+    expect(isWithinQuietHours(daytime, new Date(2026, 11, 18, 14, 0))).toBe(false);
+    expect(isWithinQuietHours({ ...daytime, quietHoursEnabled: false }, new Date(2026, 11, 18, 12, 15))).toBe(false);
   });
 });

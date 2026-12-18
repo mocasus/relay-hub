@@ -28,6 +28,9 @@ import type {
   WaBotLogRecord,
   WaInboxChatSummary,
   WaInboxMessageRecord,
+  XChatStatus,
+  XDmBridgeConfig,
+  XDmBridgeStatusResponse,
   XDmInboxResponse,
   XDmMessage,
   XDmParticipant,
@@ -885,6 +888,8 @@ export const api = {
       messages: XDmMessage[];
       participants: XDmParticipant[];
       lastMessageId: string | null;
+      xchatEncrypted?: boolean;
+      xchatUnlocked?: boolean;
     }>(`/api/x-dm/conversation/${encodeURIComponent(conversationId)}`),
   sendXDmReply: (payload: {
     conversationId?: string;
@@ -899,6 +904,27 @@ export const api = {
     }>('/api/x-dm/send', {
       method: 'POST',
       body: JSON.stringify(payload),
+    }),
+  getXDmXChatStatus: () => apiRequest<XChatStatus>('/api/x-dm/xchat/status'),
+  unlockXDmXChat: (pin: string, persist = true) =>
+    apiRequest<{ ok: boolean; status: XChatStatus }>('/api/x-dm/xchat/unlock', {
+      method: 'POST',
+      body: JSON.stringify({ pin, persist }),
+    }),
+  lockXDmXChat: (clearPin = true) =>
+    apiRequest<{ ok: boolean; status: XChatStatus }>('/api/x-dm/xchat/lock', {
+      method: 'POST',
+      body: JSON.stringify({ clearPin }),
+    }),
+  getXDmBridge: () => apiRequest<XDmBridgeStatusResponse>('/api/x-dm/bridge'),
+  updateXDmBridge: (patch: Partial<XDmBridgeConfig>) =>
+    apiRequest<{ ok: boolean } & XDmBridgeStatusResponse>('/api/x-dm/bridge', {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    }),
+  testXDmBridge: () =>
+    apiRequest<{ ok: boolean; delivered: number; recipients: string[] }>('/api/x-dm/bridge/test', {
+      method: 'POST',
     }),
 };
 

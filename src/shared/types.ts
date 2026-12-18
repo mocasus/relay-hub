@@ -976,6 +976,15 @@ export interface XDmConversation {
   lastAt: string;
   unread: boolean;
   trusted: boolean;
+  isXChat?: boolean;
+}
+
+export interface XChatStatus {
+  unlocked: boolean;
+  pinSaved: boolean;
+  selfHasXChatKeys: boolean;
+  userId: string | null;
+  lastError: string | null;
 }
 
 export interface XDmInboxResponse {
@@ -986,5 +995,29 @@ export interface XDmInboxResponse {
   conversations: XDmConversation[];
   unreadCount: number;
   fetchedAt: string;
+  xchat?: XChatStatus;
   error?: string;
+}
+
+export interface XDmBridgeConfig {
+  enabled: boolean;
+  recipientPhones: string[];
+  includeRequests: boolean;
+  includeGroups: boolean;
+  forwardMedia: boolean;
+  interactiveButtons: boolean;
+  autoMarkReadOnReply: boolean;
+  mutedHandles: string[];
+  quietHoursEnabled: boolean;
+  quietStartHour: number;
+  quietEndHour: number;
+}
+
+export interface XDmBridgeStatusResponse {
+  config: XDmBridgeConfig;
+  stats: {
+    activeReplyBindings: number;
+    trackedConversations: number;
+    effectiveRecipients: string[];
+  };
 }

@@ -1,5 +1,7 @@
 import crypto from 'node:crypto';
 import type {
+  XChatStatus,
+  XDmBridgeConfig,
   XDmConversation,
   XDmInboxResponse,
   XDmMessage,
@@ -17,6 +19,17 @@ import {
   isXSafetyFuseActive,
   withXSessionHealing,
 } from './x-session.js';
+import {
+  checkSelfXChatEnabled,
+  ensureXChatSession,
+  fetchXChatConversationPage,
+  fetchXChatPublicKeys,
+  getSavedXChatPin,
+  getXChatStatus,
+  lockXChatSession,
+  sendXChatMessage,
+  unlockXChatSession,
+} from './x-chat.js';
 import { hubEvents } from './events.js';
 import { logger } from '../logger.js';
 
@@ -521,19 +534,68 @@ export async function fetchXDmInbox(
 
       const json = (await res.json()) as Record<string, unknown>;
       const parsed = parseXInboxInitialState(json, selfProfile.id);
+      const effectiveSelfId = parsed.selfUserId ?? selfProfile.id;
+      if (effectiveSelfId) {
+        await checkSelfXChatEnabled(repo, creds, effectiveSelfId);
+      }
 
       return {
         configured: true,
-        selfUserId: parsed.selfUserId ?? selfProfile.id,
+        selfUserId: effectiveSelfId,
         selfHandle: parsed.selfHandle ?? selfProfile.handle,
         selfName: parsed.selfName ?? selfProfile.name,
         conversations: parsed.conversations,
         unreadCount: parsed.unreadCount,
         fetchedAt: new Date().toISOString(),
+        xchat: getXChatStatus(repo, effectiveSelfId),
       };
     },
     { context: 'x-dm:inbox' }
   );
+}
+
+export async function getXDmXChatStatus(
+  repo: RelayRepository,
+  workspaceId = 'default'
+): Promise<XChatStatus> {
+  const settings = repo.getSettings(workspaceId);
+  if (!settings.xAuthToken.trim() || !settings.xCt0.trim()) {
+    return getXChatStatus(repo, null);
+  }
+  const creds = getXAuthCreds(repo, workspaceId);
+  const selfProfile = await resolveSelfXProfile(repo, creds);
+  if (selfProfile.id) {
+    await checkSelfXChatEnabled(repo, creds, selfProfile.id);
+  }
+  return getXChatStatus(repo, selfProfile.id);
+}
+
+export async function unlockXDmXChat(
+  repo: RelayRepository,
+  pin: string,
+  workspaceId = 'default',
+  persistPin = true
+): Promise<XChatStatus> {
+  return withXSessionHealing(
+    repo,
+    async () => {
+      const creds = getXAuthCreds(repo, workspaceId);
+      const selfProfile = await resolveSelfXProfile(repo, creds);
+      if (!selfProfile.id) {
+        throw new Error('Tidak dapat mendeteksi User ID akun X kamu. Verifikasi cookie X dulu di Settings → Koneksi X.');
+      }
+      const status = await unlockXChatSession(repo, creds, selfProfile.id, pin, persistPin);
+      hubEvents.publish('x_dm.updated', { xchatUnlocked: true });
+      return status;
+    },
+    { context: 'x-chat:unlock' }
+  );
+}
+
+export function lockXDmXChat(repo: RelayRepository, clearSavedPin = false): XChatStatus {
+  const status = lockXChatSession(repo, clearSavedPin);
+  hubEvents.publish('x_dm.updated', { xchatUnlocked: false });
+  return status;
 }
 
 export async function fetchXDmConversation(
@@ -546,6 +608,8 @@ export async function fetchXDmConversation(
   messages: XDmMessage[];
   participants: XDmParticipant[];
   lastMessageId: string | null;
+  xchatEncrypted: boolean;
+  xchatUnlocked: boolean;
 }> {
   const cleanId = conversationId.trim();
   if (!cleanId) {
@@ -574,12 +638,44 @@ export async function fetchXDmConversation(
 
       const json = (await res.json()) as Record<string, unknown>;
       const parsed = parseXConversationTimeline(json, cleanId, selfProfile.id);
+
+      // Merge any newer XChat E2EE messages if this conversation uses XChat
+      let mergedMessages = [...parsed.messages];
+      let xchatEncrypted = false;
+      let xchatUnlocked = false;
+      if (selfProfile.id) {
+        try {
+          const participantsMap = new Map(parsed.participants.map((p) => [p.id, p]));
+          const xchatPage = await fetchXChatConversationPage(
+            repo,
+            creds,
+            selfProfile.id,
+            cleanId,
+            participantsMap
+          );
+          xchatEncrypted = xchatPage.hasEncryptedEvents;
+          xchatUnlocked = xchatPage.decrypted;
+          if (xchatPage.messages.length > 0) {
+            const byId = new Map<string, XDmMessage>();
+            for (const m of mergedMessages) byId.set(m.id, m);
+            for (const m of xchatPage.messages) byId.set(m.id, m);
+            mergedMessages = [...byId.values()].sort(
+              (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+            );
+          }
+        } catch (err) {
+          logger.debug({ err, cleanId }, 'XChat page fetch skipped');
+        }
+      }
+
       return {
         conversationId: cleanId,
         selfUserId: selfProfile.id,
-        messages: parsed.messages,
+        messages: mergedMessages,
         participants: parsed.participants,
-        lastMessageId: parsed.lastMessageId,
+        lastMessageId: mergedMessages.length > 0 ? mergedMessages[mergedMessages.length - 1].id : parsed.lastMessageId,
+        xchatEncrypted,
+        xchatUnlocked,
       };
     },
     { context: 'x-dm:conversation' }
@@ -685,6 +781,50 @@ export async function sendXDmReply(
         throw new Error('Isi conversationId atau @username tujuan DM X.');
       }
 
+      // Fast-path: If XChat session is unlocked (or saved PIN exists) and recipient is on XChat, send via E2EE XChat first!
+      const isSelfConversation = Boolean(selfProfile.id && targetUserId && targetUserId === selfProfile.id);
+      if (selfProfile.id && !isSelfConversation && (getXChatStatus(repo, selfProfile.id).unlocked || getSavedXChatPin(repo))) {
+        try {
+          const idsToCheck = targetUserId ? [selfProfile.id, targetUserId] : [selfProfile.id];
+          const keyInfos = await fetchXChatPublicKeys(repo, creds, idsToCheck, false);
+          const selfXChat = keyInfos.get(selfProfile.id);
+          const targetXChat = targetUserId ? keyInfos.get(targetUserId) : null;
+          const shouldUseXChat =
+            Boolean(selfXChat?.hasXChatKeys) &&
+            (!targetUserId || Boolean(targetXChat?.hasXChatKeys && targetXChat?.canDmOnXChat !== false));
+          if (shouldUseXChat) {
+            const session = await ensureXChatSession(repo, creds, selfProfile.id);
+            if (session) {
+              const xchatMsg = await sendXChatMessage(repo, creds, {
+                selfUserId: selfProfile.id,
+                selfName: selfProfile.name,
+                selfHandle: selfProfile.handle,
+                conversationId,
+                targetUserId,
+                text,
+              });
+              hubEvents.publish('x_dm.updated', {
+                conversationId,
+                direction: 'out',
+                via: 'xchat',
+              });
+              return {
+                conversationId,
+                recipientLabel,
+                message: xchatMsg,
+              };
+            }
+          }
+        } catch (xchatErr) {
+          logger.warn({ err: xchatErr, conversationId }, 'XChat primary send failed, falling back to legacy check');
+          // If XChat failed with an explicit server/policy message, bubble it if legacy also fails
+          const xchatMsg = xchatErr instanceof Error ? xchatErr.message : String(xchatErr);
+          if (/Batas harian|anti-spam|Penerima belum menerima/i.test(xchatMsg)) {
+            throw xchatErr;
+          }
+        }
+      }
+
       const doFetch = createXSessionFetch(repo, 'x-dm:send', fetch);
       const dmEndpoint = 'https://x.com/i/api/1.1/dm/new2.json';
 
@@ -780,8 +920,30 @@ export async function sendXDmReply(
         }
 
         if (xCode === 349 || /cannot send messages to this user/i.test(xMsg || bodyText)) {
+          // Diagnose exact root cause: XChat E2EE migration vs genuine recipient privacy/block
+          if (selfProfile.id && targetUserId && targetUserId !== selfProfile.id) {
+            try {
+              const keyInfos = await fetchXChatPublicKeys(repo, creds, [selfProfile.id, targetUserId], false);
+              const selfInfo = keyInfos.get(selfProfile.id);
+              const targetInfo = keyInfos.get(targetUserId);
+              if (selfInfo?.hasXChatKeys && targetInfo?.hasXChatKeys && targetInfo?.canDmOnXChat !== false) {
+                throw new Error(
+                  'Obrolan ini sudah memakai XChat E2EE (enkripsi end-to-end), sehingga API DM lama diblokir X (code 349). Buka kunci dengan PIN XChat 4 digit lewat tombol "🔐 Unlock XChat" di Inbox atau ketik `.xchat pin <PIN>` di WA Bot untuk langsung bisa baca & balas!'
+                );
+              }
+              if (targetInfo?.canDm === false && targetInfo?.canDmOnXChat === false) {
+                throw new Error(
+                  'Akun tujuan benar-benar menutup DM dari non-follower atau memblokir pesan masuk (can_dm: false · X code 349).'
+                );
+              }
+            } catch (diagErr) {
+              if (diagErr instanceof Error && /XChat E2EE|can_dm: false/i.test(diagErr.message)) {
+                throw diagErr;
+              }
+            }
+          }
           throw new Error(
-            'Akun tujuan membatasi DM (X code 349: hanya menerima DM dari akun yang mereka follow / terverifikasi).'
+            'Akun tujuan membatasi DM atau chat memakai XChat terenkripsi (X code 349). Jika akun kamu memakai XChat, buka kunci dengan PIN XChat (`.xchat pin <PIN>` atau tombol Unlock XChat di Inbox).'
           );
         }
         if (xCode === 226 || /automated/i.test(xMsg)) {
@@ -866,19 +1028,202 @@ export async function markXDmConversationRead(
   }
 }
 
+export async function downloadXDmMediaBuffer(
+  repo: RelayRepository,
+  mediaUrl: string,
+  workspaceId = 'default'
+): Promise<{ buffer: Buffer; contentType: string } | null> {
+  if (!mediaUrl || !/^https?:\/\//i.test(mediaUrl)) return null;
+  try {
+    const creds = getXAuthCreds(repo, workspaceId);
+    const doFetch = createXSessionFetch(repo, 'x-dm:media', fetch);
+    const res = await doFetch(mediaUrl, {
+      headers: buildXHeaders(creds.authToken, creds.ct0, creds.twid),
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const contentType = res.headers.get('content-type') || 'image/jpeg';
+    const arr = await res.arrayBuffer();
+    if (!arr.byteLength || arr.byteLength > 12 * 1024 * 1024) return null;
+    return { buffer: Buffer.from(arr), contentType };
+  } catch {
+    return null;
+  }
+}
+
+// ── Feature #1 Advance: Real-Time X DM -> WhatsApp Owner Bridge ────────────
+
+const X_DM_BRIDGE_CONFIG_KEY = 'xDmBridgeConfig';
+const X_DM_BRIDGE_SEEN_KEY = 'xDmBridgeSeenState';
+
+export const DEFAULT_X_DM_BRIDGE_CONFIG: XDmBridgeConfig = {
+  enabled: true,
+  recipientPhones: [],
+  includeRequests: true,
+  includeGroups: true,
+  forwardMedia: true,
+  interactiveButtons: true,
+  autoMarkReadOnReply: true,
+  mutedHandles: [],
+  quietHoursEnabled: false,
+  quietStartHour: 23,
+  quietEndHour: 7,
+};
+
+function sanitizeHandle(raw: string): string {
+  return raw.trim().replace(/^@+/, '').toLowerCase();
+}
+
+export function sanitizeXDmBridgeConfig(
+  raw: Partial<XDmBridgeConfig> | null | undefined
+): XDmBridgeConfig {
+  const src = raw ?? {};
+  const clampHour = (n: unknown, fallback: number): number => {
+    const v = Number(n);
+    if (!Number.isFinite(v)) return fallback;
+    return Math.max(0, Math.min(23, Math.floor(v)));
+  };
+  const recipientPhones = Array.isArray(src.recipientPhones)
+    ? [...new Set(src.recipientPhones.map((p) => String(p).replace(/\D/g, '')).filter((p) => p.length >= 8))]
+    : [];
+  const mutedHandles = Array.isArray(src.mutedHandles)
+    ? [...new Set(src.mutedHandles.map((h) => sanitizeHandle(String(h))).filter(Boolean))]
+    : [];
+  return {
+    enabled: typeof src.enabled === 'boolean' ? src.enabled : DEFAULT_X_DM_BRIDGE_CONFIG.enabled,
+    recipientPhones,
+    includeRequests:
+      typeof src.includeRequests === 'boolean' ? src.includeRequests : DEFAULT_X_DM_BRIDGE_CONFIG.includeRequests,
+    includeGroups:
+      typeof src.includeGroups === 'boolean' ? src.includeGroups : DEFAULT_X_DM_BRIDGE_CONFIG.includeGroups,
+    forwardMedia:
+      typeof src.forwardMedia === 'boolean' ? src.forwardMedia : DEFAULT_X_DM_BRIDGE_CONFIG.forwardMedia,
+    interactiveButtons:
+      typeof src.interactiveButtons === 'boolean'
+        ? src.interactiveButtons
+        : DEFAULT_X_DM_BRIDGE_CONFIG.interactiveButtons,
+    autoMarkReadOnReply:
+      typeof src.autoMarkReadOnReply === 'boolean'
+        ? src.autoMarkReadOnReply
+        : DEFAULT_X_DM_BRIDGE_CONFIG.autoMarkReadOnReply,
+    mutedHandles,
+    quietHoursEnabled:
+      typeof src.quietHoursEnabled === 'boolean'
+        ? src.quietHoursEnabled
+        : DEFAULT_X_DM_BRIDGE_CONFIG.quietHoursEnabled,
+    quietStartHour: clampHour(src.quietStartHour, DEFAULT_X_DM_BRIDGE_CONFIG.quietStartHour),
+    quietEndHour: clampHour(src.quietEndHour, DEFAULT_X_DM_BRIDGE_CONFIG.quietEndHour),
+  };
+}
+
+export function getXDmBridgeConfig(repo: RelayRepository): XDmBridgeConfig {
+  try {
+    const raw = repo.getSettingRaw(X_DM_BRIDGE_CONFIG_KEY);
+    if (!raw) return { ...DEFAULT_X_DM_BRIDGE_CONFIG };
+    return sanitizeXDmBridgeConfig(JSON.parse(raw) as Partial<XDmBridgeConfig>);
+  } catch {
+    return { ...DEFAULT_X_DM_BRIDGE_CONFIG };
+  }
+}
+
+export function saveXDmBridgeConfig(
+  repo: RelayRepository,
+  patch: Partial<XDmBridgeConfig>
+): XDmBridgeConfig {
+  const merged = sanitizeXDmBridgeConfig({
+    ...getXDmBridgeConfig(repo),
+    ...patch,
+  });
+  repo.setSettingRaw(X_DM_BRIDGE_CONFIG_KEY, JSON.stringify(merged));
+  hubEvents.publish('x_dm.updated', { bridgeUpdated: true, enabled: merged.enabled });
+  return merged;
+}
+
+export function isWithinQuietHours(config: XDmBridgeConfig, now: Date = new Date()): boolean {
+  if (!config.quietHoursEnabled) return false;
+  const hour = now.getHours();
+  const start = config.quietStartHour;
+  const end = config.quietEndHour;
+  if (start === end) return false;
+  if (start < end) {
+    return hour >= start && hour < end;
+  }
+  // Overnight window (e.g., 23:00 -> 07:00)
+  return hour >= start || hour < end;
+}
+
+export interface XDmNewInboundEvent {
+  conversation: XDmConversation;
+  message: XDmMessage;
+  isRequest: boolean;
+}
+
+export function detectNewInboundXDms(
+  conversations: XDmConversation[],
+  seenMap: Record<string, string>
+): XDmConversation[] {
+  const fresh: XDmConversation[] = [];
+  for (const conv of conversations) {
+    if (conv.lastDirection !== 'in') continue;
+    const latestId = conv.lastMessageId || conv.lastAt;
+    if (!latestId) continue;
+    const prevId = seenMap[conv.conversationId];
+    if (!prevId) {
+      // Brand new conversation that appeared after initial seed
+      fresh.push(conv);
+      continue;
+    }
+    if (latestId !== prevId && isBiggerNumericId(latestId, prevId)) {
+      fresh.push(conv);
+    }
+  }
+  return fresh;
+}
+
+function loadBridgeSeenMap(repo: RelayRepository): { seeded: boolean; map: Record<string, string> } {
+  try {
+    const raw = repo.getSettingRaw(X_DM_BRIDGE_SEEN_KEY);
+    if (!raw) return { seeded: false, map: {} };
+    const parsed = JSON.parse(raw) as Record<string, string>;
+    if (!parsed || typeof parsed !== 'object') return { seeded: false, map: {} };
+    return { seeded: true, map: parsed };
+  } catch {
+    return { seeded: false, map: {} };
+  }
+}
+
+function saveBridgeSeenMap(repo: RelayRepository, map: Record<string, string>): void {
+  // Keep latest 150 conversations so settings JSON stays compact
+  const entries = Object.entries(map).slice(-150);
+  repo.setSettingRaw(X_DM_BRIDGE_SEEN_KEY, JSON.stringify(Object.fromEntries(entries)));
+}
+
+export function getXDmBridgeTrackedCount(repo: RelayRepository): number {
+  return Object.keys(loadBridgeSeenMap(repo).map).length;
+}
+
 /**
- * Lightweight background poller that watches X DM inbox for new messages
- * and emits real-time `x_dm.updated` SSE events so the Web Inbox updates automatically.
+ * Real-time background poller that watches X DM inbox for new messages,
+ * emits `x_dm.updated` SSE events for the Web Dashboard, and triggers the
+ * WhatsApp Owner Bridge on genuinely new inbound X DMs (zero duplicate spam across restarts).
  */
 export class XDmLivePoller {
   private timer: ReturnType<typeof setInterval> | null = null;
   private running = false;
   private lastSignature = '';
+  private onNewInboundDm: ((event: XDmNewInboundEvent) => Promise<void> | void) | null = null;
 
   constructor(
     private readonly repo: RelayRepository,
-    private readonly intervalMs = 15_000
-  ) {}
+    private readonly intervalMs = 12_000,
+    onNewInboundDm?: (event: XDmNewInboundEvent) => Promise<void> | void
+  ) {
+    this.onNewInboundDm = onNewInboundDm ?? null;
+  }
+
+  setOnNewInboundDm(handler: (event: XDmNewInboundEvent) => Promise<void> | void): void {
+    this.onNewInboundDm = handler;
+  }
 
   start(): void {
     if (this.timer) return;
@@ -900,7 +1245,7 @@ export class XDmLivePoller {
     }
   }
 
-  private async tick(): Promise<void> {
+  async tick(): Promise<void> {
     if (this.running) return;
     const settings = this.repo.getSettings();
     if (!settings.xAuthToken.trim() || !settings.xCt0.trim()) return;
@@ -911,7 +1256,8 @@ export class XDmLivePoller {
     try {
       const inbox = await fetchXDmInbox(this.repo, 'default');
       if (!inbox.configured) return;
-      const top = inbox.conversations.slice(0, 8);
+
+      const top = inbox.conversations.slice(0, 12);
       const signature = `${inbox.unreadCount}|${top
         .map((c) => `${c.conversationId}:${c.lastMessageId ?? c.lastAt}:${c.unread ? 1 : 0}`)
         .join(',')}`;
@@ -924,6 +1270,69 @@ export class XDmLivePoller {
         });
       }
       this.lastSignature = signature;
+
+      // Persistent seen-cursor tracking for Real-Time X DM -> WhatsApp Owner Bridge
+      const seenState = loadBridgeSeenMap(this.repo);
+      const nextMap: Record<string, string> = { ...seenState.map };
+
+      if (!seenState.seeded) {
+        // First ever run: record all current conversations silently so we NEVER spam old DMs!
+        for (const conv of inbox.conversations) {
+          const marker = conv.lastMessageId || conv.lastAt;
+          if (marker) nextMap[conv.conversationId] = marker;
+        }
+        saveBridgeSeenMap(this.repo, nextMap);
+        return;
+      }
+
+      const newlyArrived = detectNewInboundXDms(inbox.conversations, seenState.map);
+      let seenDirty = false;
+      for (const conv of inbox.conversations) {
+        const marker = conv.lastMessageId || conv.lastAt;
+        if (marker && nextMap[conv.conversationId] !== marker) {
+          nextMap[conv.conversationId] = marker;
+          seenDirty = true;
+        }
+      }
+      if (seenDirty) {
+        saveBridgeSeenMap(this.repo, nextMap);
+      }
+
+      if (newlyArrived.length > 0 && this.onNewInboundDm) {
+        for (const conv of newlyArrived.slice(0, 4)) {
+          try {
+            // Fetch conversation details so we get exact attachment URL + decrypted XChat text if unlocked
+            let message: XDmMessage = {
+              id: conv.lastMessageId || `dm-${Date.now()}`,
+              conversationId: conv.conversationId,
+              senderId: conv.lastSenderId || conv.participants[0]?.id || '',
+              senderName: conv.title,
+              senderHandle: conv.handle || conv.title,
+              isMine: false,
+              text: conv.lastMessage,
+              mediaType: null,
+              mediaUrl: null,
+              createdAt: conv.lastAt,
+            };
+            try {
+              const detail = await fetchXDmConversation(this.repo, conv.conversationId, 'default');
+              const lastIn = [...detail.messages].reverse().find((m) => !m.isMine);
+              if (lastIn) {
+                message = lastIn;
+              }
+            } catch {
+              // fallback to inbox preview message
+            }
+            await this.onNewInboundDm({
+              conversation: conv,
+              message,
+              isRequest: !conv.trusted,
+            });
+          } catch (err) {
+            logger.warn({ err, conversationId: conv.conversationId }, 'X DM bridge dispatch failed');
+          }
+        }
+      }
     } catch {
       // silent background poll — never spam logs on transient network blips
     } finally {
