@@ -8,9 +8,20 @@ import {
   parseBotInvocation,
 } from '../src/server/engine/wa-bot/access.js';
 import {
+  enhancePhotoHd,
+  generateQrPngBuffer,
   injectWhatsAppStickerExif,
   renderBratSticker,
+  renderQuoteChatSticker,
+  renderStickerMeme,
 } from '../src/server/engine/wa-bot/media-tools.js';
+import {
+  evaluateSafeMath,
+  formatDurationId,
+  parseReminderDuration,
+  parseTranslateInput,
+} from '../src/server/engine/wa-bot/utilities.js';
+import { formatCategoryGuide } from '../src/server/engine/wa-bot/formatter.js';
 import { extractInteractiveButtonId } from '../src/server/engine/wa-bot/index.js';
 import type { WaBotConfig } from '../src/shared/types.js';
 
@@ -222,6 +233,51 @@ describe('WhatsApp Command Bot Access, Parser & Sticker Engine', () => {
     const reinjected = injectWhatsAppStickerExif(webp, 'NewPack', 'Owner');
     expect(reinjected.includes(Buffer.from('NewPack'))).toBe(true);
     expect(reinjected.includes(Buffer.from('RelayHubPack'))).toBe(false);
+  });
+
+  it('renders Quote Chat (.qc), Sticker Meme (.smeme), Auto-HD (.hd), and QR PNG (.qr)', async () => {
+    const qc = await renderQuoteChatSticker({
+      senderName: 'Andika',
+      text: 'Mantap banget bot RelayHub sekarang!',
+      packName: 'RelayHub',
+      author: 'mocasus',
+    });
+    expect(qc.subarray(0, 4).toString('ascii')).toBe('RIFF');
+    expect(qc.subarray(8, 12).toString('ascii')).toBe('WEBP');
+    expect(qc.includes(Buffer.from('EXIF'))).toBe(true);
+
+    const qrPng = await generateQrPngBuffer('https://github.com/mocasus/relay-hub');
+    expect(qrPng.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47]))).toBe(true);
+
+    const meme = await renderStickerMeme(qrPng, 'KETIKA BOT', 'LANGSUNG JALAN', 'MemePack', 'mocasus');
+    expect(meme.subarray(0, 4).toString('ascii')).toBe('RIFF');
+    expect(meme.includes(Buffer.from('MemePack'))).toBe(true);
+
+    const hd = await enhancePhotoHd(qrPng);
+    expect(hd.buffer.length).toBeGreaterThan(1000);
+    expect(hd.after.width).toBeGreaterThan(hd.before.width);
+  });
+
+  it('evaluates safe math (.calc), reminder durations (.ingat), translate parsing (.tr), and util guide', () => {
+    expect(evaluateSafeMath('(250000 * 1.11) / 3').value).toBe(92500);
+    expect(evaluateSafeMath('15% of 400000').value).toBe(60000);
+    expect(evaluateSafeMath('sqrt(144) + 2^3').value).toBe(20);
+    expect(() => evaluateSafeMath('process.exit(1)')).toThrow();
+    expect(() => evaluateSafeMath('10 / 0')).toThrow();
+
+    expect(parseReminderDuration('15m')).toBe(15 * 60_000);
+    expect(parseReminderDuration('1h30m')).toBe(90 * 60_000);
+    expect(parseReminderDuration('2j')).toBe(2 * 3_600_000);
+    expect(parseReminderDuration('5s')).toBeNull(); // below 10s min
+    expect(formatDurationId(90 * 60_000)).toBe('1 jam 30 menit');
+
+    expect(parseTranslateInput('en Halo dunia')).toEqual({ targetLang: 'en', text: 'Halo dunia' });
+    expect(parseTranslateInput('', 'Good morning')).toEqual({ targetLang: 'id', text: 'Good morning' });
+
+    const utilGuide = formatCategoryGuide('util', '.', true);
+    expect(utilGuide).toContain('.tr');
+    expect(utilGuide).toContain('.gempa');
+    expect(utilGuide).toContain('.ingat');
   });
 });
 

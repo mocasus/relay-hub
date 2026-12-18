@@ -41,15 +41,52 @@ import {
   modeLabel,
 } from './formatter.js';
 import {
+  audioToVoiceNoteOgg,
+  compressImageBuffer,
+  compressVideoBuffer,
+  enhancePhotoHd,
   extractMp3FromBuffer,
+  generateQrPngBuffer,
   getActiveMediaJobCount,
   imageToStickerWebp,
+  injectWhatsAppStickerExif,
   renderBratSticker,
+  renderQuoteChatSticker,
+  renderStickerMeme,
   stickerToPngBuffer,
   videoToAnimatedStickerWebp,
   withMediaJobSlot,
 } from './media-tools.js';
+import {
+  convertCurrency,
+  evaluateSafeMath,
+  fetchBmkgLatestQuake,
+  fetchWeather,
+  fetchWikipediaSummary,
+  formatDurationId,
+  parseReminderDuration,
+  parseTranslateInput,
+  shortenUrl,
+  translateText,
+} from './utilities.js';
 import { downloadSocialAudioMp3, downloadSocialMedia, hasYtDlp } from './downloader.js';
+
+interface BotReminderEntry {
+  id: string;
+  accountId: string;
+  chatJid: string;
+  senderPhone: string;
+  text: string;
+  dueAt: number;
+  createdAt: number;
+}
+
+interface BotNoteEntry {
+  id: string;
+  senderPhone: string;
+  text: string;
+  createdAt: number;
+}
 
 interface ReplyContextEntry {
   kind: 'delivery-preview';
@@ -71,6 +108,9 @@ function unwrapMessageContent(
   if (message.ephemeralMessage?.message) return unwrapMessageContent(message.ephemeralMessage.message);
   if (message.viewOnceMessage?.message) return unwrapMessageContent(message.viewOnceMessage.message);
   if (message.viewOnceMessageV2?.message) return unwrapMessageContent(message.viewOnceMessageV2.message);
+  if (message.viewOnceMessageV2Extension?.message) {
+    return unwrapMessageContent(message.viewOnceMessageV2Extension.message);
+  }
   if (message.documentWithCaptionMessage?.message) {
     return unwrapMessageContent(message.documentWithCaptionMessage.message);
   }
@@ -149,6 +189,8 @@ function buildQuotedWAMessage(msg: WAMessage, quotedMessage: proto.IMessage, sta
 export class WhatsAppCommandBot {
   private detachListener: (() => void) | null = null;
   private attachedAccountId: string | null = null;
+  private reminderTimer: ReturnType<typeof setInterval> | null = null;
+  private checkingReminders = false;
   private readonly replyContext = new Map<string, ReplyContextEntry>();
   private readonly pollBindings = new Map<string, PollBindingEntry>();
   private readonly startedAt = Date.now();
@@ -165,6 +207,12 @@ export class WhatsAppCommandBot {
   start(): void {
     const config = this.deps.repo.getWaBotConfig();
     this.attachToAccount(config.accountId || 'primary');
+    if (!this.reminderTimer) {
+      this.reminderTimer = setInterval(() => {
+        void this.flushDueReminders();
+      }, 10_000);
+      this.reminderTimer.unref?.();
+    }
   }
 
   rebind(): void {
@@ -177,6 +225,71 @@ export class WhatsAppCommandBot {
       this.detachListener();
       this.detachListener = null;
       this.attachedAccountId = null;
+    }
+    if (this.reminderTimer) {
+      clearInterval(this.reminderTimer);
+      this.reminderTimer = null;
+    }
+  }
+
+  private loadReminders(): BotReminderEntry[] {
+    try {
+      const raw = this.deps.repo.getSettingRaw('waBotReminders');
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? (parsed as BotReminderEntry[]) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private saveReminders(items: BotReminderEntry[]): void {
+    this.deps.repo.setSettingRaw('waBotReminders', JSON.stringify(items.slice(0, 100)));
+  }
+
+  private loadNotes(): BotNoteEntry[] {
+    try {
+      const raw = this.deps.repo.getSettingRaw('waBotNotes');
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? (parsed as BotNoteEntry[]) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private saveNotes(items: BotNoteEntry[]): void {
+    this.deps.repo.setSettingRaw('waBotNotes', JSON.stringify(items.slice(0, 200)));
+  }
+
+  private async flushDueReminders(): Promise<void> {
+    if (this.checkingReminders) return;
+    this.checkingReminders = true;
+    try {
+      const all = this.loadReminders();
+      if (all.length === 0) return;
+      const now = Date.now();
+      const due = all.filter((r) => r.dueAt <= now);
+      if (due.length === 0) return;
+      const remaining = all.filter((r) => r.dueAt > now);
+      this.saveReminders(remaining);
+      for (const item of due) {
+        try {
+          if (localBaileys.getStatus(item.accountId).status !== 'CONNECTED') continue;
+          await localBaileys.sendBotMessage(
+            item.chatJid,
+            {
+              text: `⏰ *PENGINGAT RELAYHUB*\n\n${item.text}`,
+            },
+            undefined,
+            item.accountId
+          );
+        } catch (err) {
+          logger.warn({ err, reminderId: item.id }, 'Failed to deliver WA bot reminder');
+        }
+      }
+    } finally {
+      this.checkingReminders = false;
     }
   }
 
@@ -568,10 +681,16 @@ export class WhatsAppCommandBot {
               utilRows.push({
                 header: '',
                 title: '🎨 Stiker & Media Studio',
-                description: `${p}s (foto/video), ${p}brat, ${p}toimg, ${p}wm`,
+                description: `${p}s, ${p}brat, ${p}qc, ${p}smeme, ${p}hd, ${p}tovn, ${p}kompres, ${p}rvo`,
                 id: `${p}menu stiker`,
               });
             }
+            utilRows.push({
+              header: '',
+              title: '🧰 Utilitas, Info & Pengingat',
+              description: `${p}tr, ${p}cuaca, ${p}gempa, ${p}kurs, ${p}wiki, ${p}calc, ${p}qr, ${p}ingat, ${p}note`,
+              id: `${p}menu util`,
+            });
             if (config.modules.phoneLookup) {
               utilRows.push({
                 header: '',
@@ -1320,6 +1439,471 @@ export class WhatsAppCommandBot {
           break;
         }
 
+        case 'qc': {
+          if (!config.modules.stickers) throw new Error('Modul Stiker sedang nonaktif.');
+          const quoted = extractQuotedContext(msg);
+          const quotedText =
+            quoted.quotedMessage?.conversation ||
+            quoted.quotedMessage?.extendedTextMessage?.text ||
+            quoted.quotedMessage?.imageMessage?.caption ||
+            quoted.quotedMessage?.videoMessage?.caption ||
+            '';
+          const textToRender = args.trim() || quotedText.trim();
+          if (!textToRender) {
+            throw new Error(`Ketik \`${config.prefix}qc <teks>\` atau *reply* pesan teks dengan \`${config.prefix}qc\`.`);
+          }
+          const senderLabel =
+            quoted.quotedParticipant
+              ? localBaileys.getCachedContact(quoted.quotedParticipant, accountId, this.deps.dataDir)?.name ||
+                localBaileys.getCachedContact(quoted.quotedParticipant, accountId, this.deps.dataDir)?.notify ||
+                quoted.quotedParticipant.split('@')[0]
+              : msg.pushName || ctx.chatName || 'User';
+          const stickerBuf = await withMediaJobSlot(() =>
+            renderQuoteChatSticker({
+              senderName: senderLabel,
+              text: textToRender,
+              packName: config.stickerPackName,
+              author: config.stickerAuthor,
+            })
+          );
+          await localBaileys.sendBotMessage(
+            chatJid,
+            { sticker: stickerBuf },
+            ctx.fromPoll ? undefined : msg,
+            accountId
+          );
+          break;
+        }
+
+        case 'smeme': {
+          if (!config.modules.stickers) throw new Error('Modul Stiker sedang nonaktif.');
+          const ownMsg = unwrapMessageContent(msg.message);
+          const quoted = extractQuotedContext(msg);
+          let targetMsg: WAMessage | null = null;
+          if (ownMsg?.imageMessage) {
+            targetMsg = msg;
+          } else if (quoted.quotedMessage && quoted.stanzaId && (quoted.quotedMessage.imageMessage || quoted.quotedMessage.stickerMessage)) {
+            targetMsg = buildQuotedWAMessage(msg, quoted.quotedMessage, quoted.stanzaId);
+          }
+          if (!targetMsg) {
+            throw new Error(`Kirim atau *reply* foto/stiker dengan \`${config.prefix}smeme ATAS | BAWAH\`.`);
+          }
+          const [topRaw, bottomRaw] = args.includes('|') ? args.split('|') : ['', args];
+          const stickerBuf = await withMediaJobSlot(async () => {
+            const rawBuf = await localBaileys.downloadMediaBuffer(targetMsg!, 15 * 1024 * 1024, accountId);
+            return renderStickerMeme(rawBuf, topRaw ?? '', bottomRaw ?? '', config.stickerPackName, config.stickerAuthor);
+          });
+          await localBaileys.sendBotMessage(
+            chatJid,
+            { sticker: stickerBuf },
+            ctx.fromPoll ? undefined : msg,
+            accountId
+          );
+          break;
+        }
+
+        case 'swm': {
+          if (!config.modules.stickers) throw new Error('Modul Stiker sedang nonaktif.');
+          const quoted = extractQuotedContext(msg);
+          if (!quoted.quotedMessage?.stickerMessage || !quoted.stanzaId) {
+            throw new Error(`*Reply* sebuah stiker dengan \`${config.prefix}swm NamaPack | NamaAuthor\`.`);
+          }
+          const [packRaw, authorRaw] = args.split('|').map((s) => s.trim());
+          const packName = packRaw || config.stickerPackName;
+          const authorName = authorRaw || config.stickerAuthor;
+          const targetMsg = buildQuotedWAMessage(msg, quoted.quotedMessage, quoted.stanzaId);
+          const stamped = await withMediaJobSlot(async () => {
+            const rawBuf = await localBaileys.downloadMediaBuffer(targetMsg, 5 * 1024 * 1024, accountId);
+            return injectWhatsAppStickerExif(rawBuf, packName, authorName);
+          });
+          await localBaileys.sendBotMessage(
+            chatJid,
+            { sticker: stamped },
+            ctx.fromPoll ? undefined : msg,
+            accountId
+          );
+          break;
+        }
+
+        case 'hd': {
+          if (!config.modules.stickers) throw new Error('Modul Media sedang nonaktif.');
+          const mediaSource = this.findAttachedOrQuotedMedia(msg);
+          if (!mediaSource || mediaSource.kind !== 'image') {
+            throw new Error(`Kirim atau *reply* foto dengan \`${config.prefix}hd\` untuk memperjelas gambar.`);
+          }
+          const enhanced = await withMediaJobSlot(async () => {
+            const rawBuf = await localBaileys.downloadMediaBuffer(mediaSource.targetMsg, 15 * 1024 * 1024, accountId);
+            return enhancePhotoHd(rawBuf);
+          });
+          await localBaileys.sendBotMessage(
+            chatJid,
+            {
+              image: enhanced.buffer,
+              caption: `✨ *Auto-HD Selesai*\nResolusi: \`${enhanced.before.width}×${enhanced.before.height}\` → \`${enhanced.after.width}×${enhanced.after.height}\``,
+            },
+            ctx.fromPoll ? undefined : msg,
+            accountId
+          );
+          break;
+        }
+
+        case 'kompres': {
+          if (!config.modules.stickers) throw new Error('Modul Media sedang nonaktif.');
+          const mediaSource = this.findAttachedOrQuotedMedia(msg);
+          if (!mediaSource) {
+            throw new Error(`Kirim atau *reply* foto/video dengan \`${config.prefix}kompres\`.`);
+          }
+          const result = await withMediaJobSlot(async () => {
+            const rawBuf = await localBaileys.downloadMediaBuffer(mediaSource.targetMsg, 25 * 1024 * 1024, accountId);
+            return mediaSource.kind === 'video' ? compressVideoBuffer(rawBuf) : compressImageBuffer(rawBuf);
+          });
+          const beforeKb = Math.max(1, Math.round(result.beforeBytes / 1024));
+          const afterKb = Math.max(1, Math.round(result.afterBytes / 1024));
+          const savedPct = Math.max(0, Math.round(((result.beforeBytes - result.afterBytes) / Math.max(1, result.beforeBytes)) * 100));
+          const cap = `🗜️ *Kompres Selesai*\nUkuran: \`${beforeKb} KB\` → \`${afterKb} KB\` (*-${savedPct}%*)`;
+          if (mediaSource.kind === 'video') {
+            await localBaileys.sendBotMessage(
+              chatJid,
+              { video: result.buffer, mimetype: 'video/mp4', caption: cap },
+              ctx.fromPoll ? undefined : msg,
+              accountId
+            );
+          } else {
+            await localBaileys.sendBotMessage(
+              chatJid,
+              { image: result.buffer, caption: cap },
+              ctx.fromPoll ? undefined : msg,
+              accountId
+            );
+          }
+          break;
+        }
+
+        case 'tovn': {
+          if (!config.modules.stickers) throw new Error('Modul Media sedang nonaktif.');
+          const ownMsg = unwrapMessageContent(msg.message);
+          const quoted = extractQuotedContext(msg);
+          let targetMsg: WAMessage | null = null;
+          if (ownMsg?.audioMessage || ownMsg?.videoMessage) {
+            targetMsg = msg;
+          } else if (quoted.quotedMessage && quoted.stanzaId && (quoted.quotedMessage.audioMessage || quoted.quotedMessage.videoMessage)) {
+            targetMsg = buildQuotedWAMessage(msg, quoted.quotedMessage, quoted.stanzaId);
+          }
+          if (!targetMsg) {
+            throw new Error(`*Reply* pesan audio atau video dengan \`${config.prefix}tovn\` untuk dijadikan Voice Note.`);
+          }
+          const oggBuf = await withMediaJobSlot(async () => {
+            const rawBuf = await localBaileys.downloadMediaBuffer(targetMsg!, 20 * 1024 * 1024, accountId);
+            return audioToVoiceNoteOgg(rawBuf);
+          });
+          await localBaileys.sendBotMessage(
+            chatJid,
+            { audio: oggBuf, mimetype: 'audio/ogg; codecs=opus', ptt: true },
+            ctx.fromPoll ? undefined : msg,
+            accountId
+          );
+          break;
+        }
+
+        case 'rvo': {
+          const quoted = extractQuotedContext(msg);
+          if (!quoted.quotedMessage || !quoted.stanzaId) {
+            throw new Error(`*Reply* pesan foto/video/audio sekali-lihat (view-once) dengan \`${config.prefix}rvo\`.`);
+          }
+          const qm = quoted.quotedMessage;
+          const targetMsg = buildQuotedWAMessage(msg, qm, quoted.stanzaId);
+          if (qm.imageMessage) {
+            const buf = await localBaileys.downloadMediaBuffer(targetMsg, 20 * 1024 * 1024, accountId);
+            await localBaileys.sendBotMessage(
+              chatJid,
+              { image: buf, caption: qm.imageMessage.caption || '👁️ Media view-once berhasil dibuka.' },
+              ctx.fromPoll ? undefined : msg,
+              accountId
+            );
+          } else if (qm.videoMessage) {
+            const buf = await localBaileys.downloadMediaBuffer(targetMsg, 25 * 1024 * 1024, accountId);
+            await localBaileys.sendBotMessage(
+              chatJid,
+              { video: buf, mimetype: 'video/mp4', caption: qm.videoMessage.caption || '👁️ Video view-once berhasil dibuka.' },
+              ctx.fromPoll ? undefined : msg,
+              accountId
+            );
+          } else if (qm.audioMessage) {
+            const buf = await localBaileys.downloadMediaBuffer(targetMsg, 15 * 1024 * 1024, accountId);
+            await localBaileys.sendBotMessage(
+              chatJid,
+              { audio: buf, mimetype: qm.audioMessage.mimetype || 'audio/ogg; codecs=opus', ptt: Boolean(qm.audioMessage.ptt) },
+              ctx.fromPoll ? undefined : msg,
+              accountId
+            );
+          } else {
+            throw new Error('Pesan yang di-reply tidak berisi foto, video, atau audio.');
+          }
+          break;
+        }
+
+        case 'tr': {
+          const quoted = extractQuotedContext(msg);
+          const quotedText =
+            quoted.quotedMessage?.conversation ||
+            quoted.quotedMessage?.extendedTextMessage?.text ||
+            quoted.quotedMessage?.imageMessage?.caption ||
+            quoted.quotedMessage?.videoMessage?.caption ||
+            '';
+          const parsed = parseTranslateInput(args, quotedText);
+          const tr = await translateText(parsed.text, parsed.targetLang);
+          await reply(
+            [
+              `*🌐 Terjemahan* (\`${tr.sourceLang.toUpperCase()} → ${tr.targetLang.toUpperCase()}\`)`,
+              '',
+              tr.translated,
+            ].join('\n')
+          );
+          break;
+        }
+
+        case 'cuaca': {
+          const report = await fetchWeather(args);
+          const fcLines = report.forecast.map(
+            (d) => `• \`${d.date}\` · ${d.condition} · ${d.minC}°–${d.maxC}°C`
+          );
+          await reply(
+            [
+              `*🌤️ Cuaca — ${report.city}${report.country ? `, ${report.country}` : ''}*`,
+              '',
+              `• Kondisi : *${report.condition}*`,
+              `• Suhu : *${report.tempC}°C* (terasa ${report.feelsLikeC}°C)`,
+              `• Kelembapan : *${report.humidity}%* · Angin : *${report.windKmh} km/j*`,
+              ...(fcLines.length > 0 ? ['', `*Prakiraan 3 Hari*`, ...fcLines] : []),
+            ].join('\n')
+          );
+          break;
+        }
+
+        case 'gempa': {
+          const g = await fetchBmkgLatestQuake();
+          const caption = [
+            `*🌋 Info Gempa Terkini (BMKG)*`,
+            '',
+            `• Waktu : *${g.tanggal}* · \`${g.jam}\``,
+            `• Magnitudo : *M ${g.magnitude}* · Kedalaman : *${g.kedalaman}*`,
+            `• Lokasi : ${g.wilayah}`,
+            `• Koordinat : \`${g.coordinates}\``,
+            `• Potensi : *${g.potensi}*`,
+            ...(g.dirasakan && g.dirasakan !== '-' ? [`• Dirasakan : ${g.dirasakan}`] : []),
+          ].join('\n');
+          if (g.shakemapUrl) {
+            try {
+              const res = await fetch(g.shakemapUrl, { signal: AbortSignal.timeout(8_000) });
+              if (res.ok) {
+                const imgBuf = Buffer.from(await res.arrayBuffer());
+                await localBaileys.sendBotMessage(
+                  chatJid,
+                  { image: imgBuf, caption },
+                  ctx.fromPoll ? undefined : msg,
+                  accountId
+                );
+                break;
+              }
+            } catch {
+              // fallback to text only
+            }
+          }
+          await reply(caption);
+          break;
+        }
+
+        case 'kurs': {
+          const parts = args.trim().split(/\s+/).filter(Boolean);
+          if (parts.length < 2) {
+            throw new Error(`Format: \`${config.prefix}kurs <jumlah> <DARI> <KE>\`\nContoh: \`${config.prefix}kurs 100 USD IDR\` atau \`${config.prefix}kurs USD IDR\``);
+          }
+          let amount = 1;
+          let from = '';
+          let to = 'IDR';
+          if (parts.length === 2) {
+            if (/^\d/.test(parts[0])) {
+              amount = Number(parts[0].replace(/,/g, '.'));
+              from = parts[1];
+              to = 'IDR';
+            } else {
+              amount = 1;
+              from = parts[0];
+              to = parts[1];
+            }
+          } else {
+            amount = Number(parts[0].replace(/,/g, '.'));
+            from = parts[1];
+            to = parts[2];
+          }
+          const conv = await convertCurrency(amount, from, to);
+          const fmt = (n: number) => new Intl.NumberFormat('id-ID', { maximumFractionDigits: 2 }).format(n);
+          await reply(
+            [
+              `*💱 Konversi Mata Uang*`,
+              '',
+              `*${fmt(conv.amount)} ${conv.from}* = *${fmt(conv.converted)} ${conv.to}*`,
+              `_Kurs: 1 ${conv.from} = ${fmt(conv.rate)} ${conv.to}_`,
+            ].join('\n')
+          );
+          break;
+        }
+
+        case 'wiki': {
+          const w = await fetchWikipediaSummary(args);
+          await reply(
+            [
+              `*📚 ${w.title}* (${w.lang.toUpperCase()})`,
+              ...(w.description ? [`_${w.description}_`] : []),
+              '',
+              w.extract.slice(0, 1400),
+              '',
+              `🔗 ${w.url}`,
+            ].join('\n')
+          );
+          break;
+        }
+
+        case 'calc': {
+          const res = evaluateSafeMath(args);
+          await reply(
+            [
+              `*🧮 Kalkulator*`,
+              `\`${args.trim()}\``,
+              `= *${res.formatted}*`,
+            ].join('\n')
+          );
+          break;
+        }
+
+        case 'qr': {
+          const quoted = extractQuotedContext(msg);
+          const fallbackText =
+            quoted.quotedMessage?.conversation || quoted.quotedMessage?.extendedTextMessage?.text || '';
+          const payload = args.trim() || fallbackText.trim();
+          const qrBuf = await withMediaJobSlot(() => generateQrPngBuffer(payload));
+          await localBaileys.sendBotMessage(
+            chatJid,
+            {
+              image: qrBuf,
+              caption: `📱 *QR Code*\n\`${payload.slice(0, 120)}${payload.length > 120 ? '…' : ''}\``,
+            },
+            ctx.fromPoll ? undefined : msg,
+            accountId
+          );
+          break;
+        }
+
+        case 'short': {
+          const quoted = extractQuotedContext(msg);
+          const fallbackText =
+            quoted.quotedMessage?.conversation || quoted.quotedMessage?.extendedTextMessage?.text || '';
+          const urlMatch = (args.trim() || fallbackText).match(/https?:\/\/\S+/i);
+          const shortLink = await shortenUrl(urlMatch?.[0] ?? args);
+          await reply(`🔗 *Link Pendek*\n${shortLink}`);
+          break;
+        }
+
+        case 'ingat': {
+          const trimmed = args.trim();
+          const all = this.loadReminders();
+          const mine = all.filter((r) => r.chatJid === chatJid && r.dueAt > Date.now());
+          if (!trimmed || /^list$/i.test(trimmed)) {
+            if (mine.length === 0) {
+              await reply(
+                `⏰ Belum ada pengingat aktif di chat ini.\nContoh: \`${config.prefix}ingat 15m matiin kompor\` atau \`${config.prefix}ingat 2j meeting tim\``
+              );
+              break;
+            }
+            const rows = mine.map(
+              (r, idx) => `*${idx + 1}.* \`${formatDurationId(r.dueAt - Date.now())}\` lagi — ${r.text}`
+            );
+            await reply(
+              [`*⏰ Daftar Pengingat (${mine.length})*`, '', ...rows, '', `_Hapus: \`${config.prefix}ingat del <nomor>\`_`].join('\n')
+            );
+            break;
+          }
+          const delMatch = trimmed.match(/^(?:del|hapus|rm|cancel)\s+(\d+)$/i);
+          if (delMatch) {
+            const idx = Number(delMatch[1]) - 1;
+            const target = mine[idx];
+            if (!target) throw new Error(`Pengingat #${idx + 1} tidak ditemukan.`);
+            this.saveReminders(all.filter((r) => r.id !== target.id));
+            await reply(`🗑️ Pengingat *"${target.text}"* dibatalkan.`);
+            break;
+          }
+          const firstSpace = trimmed.indexOf(' ');
+          const durationToken = firstSpace > 0 ? trimmed.slice(0, firstSpace) : trimmed;
+          const messageText = firstSpace > 0 ? trimmed.slice(firstSpace + 1).trim() : '';
+          const ms = parseReminderDuration(durationToken);
+          if (!ms || !messageText) {
+            throw new Error(
+              `Format: \`${config.prefix}ingat <waktu> <pesan>\`\nContoh: \`${config.prefix}ingat 15m angkat jemuran\` atau \`${config.prefix}ingat 1h30m rapat\``
+            );
+          }
+          const entry: BotReminderEntry = {
+            id: `rem-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+            accountId,
+            chatJid,
+            senderPhone: ctx.senderPhone,
+            text: messageText.slice(0, 300),
+            dueAt: Date.now() + ms,
+            createdAt: Date.now(),
+          };
+          this.saveReminders([...all.filter((r) => r.dueAt > Date.now()), entry]);
+          const dueTime = new Date(entry.dueAt).toLocaleTimeString('id-ID', {
+            hour: '2-digit',
+            minute: '2-digit',
+          });
+          await reply(
+            `⏰ *Pengingat disetel!*\n• Dalam : *${formatDurationId(ms)}* (sekitar \`${dueTime}\`)\n• Pesan : ${entry.text}`
+          );
+          break;
+        }
+
+        case 'note': {
+          const trimmed = args.trim();
+          const all = this.loadNotes();
+          const mine = all.filter((n) => n.senderPhone === ctx.senderPhone);
+          const quoted = extractQuotedContext(msg);
+          const quotedText =
+            quoted.quotedMessage?.conversation || quoted.quotedMessage?.extendedTextMessage?.text || '';
+
+          if ((!trimmed && !quotedText) || /^list$/i.test(trimmed)) {
+            if (mine.length === 0) {
+              await reply(
+                `🗒️ Belum ada catatan tersimpan.\nSimpan cepat: \`${config.prefix}note beli kopi\` atau *reply* pesan dengan \`${config.prefix}note\`.`
+              );
+              break;
+            }
+            const rows = mine.map((n, idx) => `*${idx + 1}.* ${n.text}`);
+            await reply(
+              [`*🗒️ Catatan Kamu (${mine.length})*`, '', ...rows, '', `_Hapus: \`${config.prefix}note del <nomor>\`_`].join('\n')
+            );
+            break;
+          }
+          const delMatch = trimmed.match(/^(?:del|hapus|rm)\s+(\d+)$/i);
+          if (delMatch) {
+            const idx = Number(delMatch[1]) - 1;
+            const target = mine[idx];
+            if (!target) throw new Error(`Catatan #${idx + 1} tidak ditemukan.`);
+            this.saveNotes(all.filter((n) => n.id !== target.id));
+            await reply(`🗑️ Catatan #${idx + 1} dihapus.`);
+            break;
+          }
+          const bodyText = trimmed.replace(/^add\s+/i, '').trim() || quotedText.trim();
+          if (!bodyText) throw new Error('Masukkan isi catatan.');
+          const note: BotNoteEntry = {
+            id: `note-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+            senderPhone: ctx.senderPhone,
+            text: bodyText.slice(0, 500),
+            createdAt: Date.now(),
+          };
+          this.saveNotes([note, ...all]);
+          await reply(`🗒️ *Catatan disimpan* (total ${mine.length + 1}):\n_${note.text}_`);
+          break;
+        }
+
         case 'wm': {
           if (!config.modules.stickers) throw new Error('Modul Media sedang nonaktif.');
           const mediaSource = this.findAttachedOrQuotedMedia(msg);
@@ -1778,6 +2362,70 @@ function normalizeCommandAlias(raw: string): string | null {
       return 'toimg';
     case 'brat':
       return 'brat';
+    case 'qc':
+    case 'quote':
+    case 'quotely':
+      return 'qc';
+    case 'smeme':
+    case 'meme':
+      return 'smeme';
+    case 'swm':
+    case 'steal':
+    case 'take':
+      return 'swm';
+    case 'hd':
+    case 'remini':
+    case 'upscale':
+      return 'hd';
+    case 'kompres':
+    case 'compress':
+    case 'kecilkan':
+      return 'kompres';
+    case 'tovn':
+    case 'vn':
+    case 'ptt':
+      return 'tovn';
+    case 'rvo':
+    case 'readviewonce':
+    case 'buka':
+      return 'rvo';
+    case 'tr':
+    case 'translate':
+    case 'terjemah':
+      return 'tr';
+    case 'cuaca':
+    case 'weather':
+      return 'cuaca';
+    case 'gempa':
+    case 'bmkg':
+      return 'gempa';
+    case 'kurs':
+    case 'currency':
+    case 'rate':
+      return 'kurs';
+    case 'wiki':
+    case 'wikipedia':
+      return 'wiki';
+    case 'calc':
+    case 'hitung':
+    case 'math':
+      return 'calc';
+    case 'qr':
+    case 'qrcode':
+      return 'qr';
+    case 'short':
+    case 'shortlink':
+    case 'tinyurl':
+      return 'short';
+    case 'ingat':
+    case 'remind':
+    case 'reminder':
+    case 'alarm':
+      return 'ingat';
+    case 'note':
+    case 'notes':
+    case 'catatan':
+      return 'note';
     case 'wm':
     case 'watermark':
       return 'wm';

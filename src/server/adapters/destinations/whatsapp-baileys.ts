@@ -1374,6 +1374,10 @@ class LocalBaileysPool {
     return this.getSession(accountId).getCachedContactCount(dataDir);
   }
 
+  getCachedContact(digitsOrJid: string, accountId = 'primary', dataDir?: string): CachedWaContact | undefined {
+    return this.getSession(accountId).getCachedContact(digitsOrJid, dataDir);
+  }
+
   addBotListener(listener: BaileysBotListener, accountId = 'primary'): () => void {
     return this.getSession(accountId).addBotListener(listener);
   }

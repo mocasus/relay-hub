@@ -79,13 +79,22 @@ export function formatMainMenu(params: {
   }
 
   if (config.modules.stickers) {
-    lines.push(`*🎨 Stiker & Media*`);
+    lines.push(`*🎨 Stiker & Media Studio*`);
     lines.push(`• \`${p}s\` — Foto / video ≤8 dtk jadi Stiker`);
-    lines.push(`• \`${p}brat <teks>\` — Stiker teks estetik`);
-    lines.push(`• \`${p}toimg\` — Ubah stiker ke PNG`);
-    lines.push(`• \`${p}wm [teks]\` — Tempel watermark`);
+    lines.push(`• \`${p}brat <teks>\` · \`${p}qc <teks>\` — Stiker teks & quote chat`);
+    lines.push(`• \`${p}smeme atas | bawah\` — Stiker meme dari foto`);
+    lines.push(`• \`${p}hd\` · \`${p}kompres\` · \`${p}wm [teks]\` — Perjelas / kecilkan / WM`);
+    lines.push(`• \`${p}toimg\` · \`${p}tovn\` · \`${p}swm pack | author\` · \`${p}rvo\``);
     lines.push('');
   }
+
+  lines.push(`*🧰 Utilitas, Info & Pengingat*`);
+  lines.push(`• \`${p}tr [kode] <teks>\` — Terjemah cepat (bisa reply pesan)`);
+  lines.push(`• \`${p}cuaca <kota>\` · \`${p}gempa\` — Cuaca & info gempa BMKG`);
+  lines.push(`• \`${p}kurs 100 USD IDR\` · \`${p}calc <hitung>\` — Kurs & kalkulator`);
+  lines.push(`• \`${p}wiki <topik>\` · \`${p}qr <teks>\` · \`${p}short <url>\``);
+  lines.push(`• \`${p}ingat 15m <pesan>\` · \`${p}note <catatan>\` — Pengingat & catatan`);
+  lines.push('');
 
   if (config.modules.phoneLookup) {
     lines.push(`*🛡️ Cek Nomor*`);
@@ -113,7 +122,7 @@ export function formatMainMenu(params: {
     lines.push('');
   }
 
-  lines.push(`_Ketik \`${p}menu dl\`, \`${p}menu stiker\`, \`${p}menu cek\`, atau \`${p}menu relay\` untuk panduan._`);
+  lines.push(`_Ketik \`${p}menu dl\`, \`${p}menu stiker\`, \`${p}menu util\`, \`${p}menu cek\`, atau \`${p}menu relay\` untuk panduan._`);
   return lines.join('\n').trim();
 }
 
@@ -144,16 +153,45 @@ export function formatCategoryGuide(category: string, prefix: string, isOwner: b
       return [
         `*🎨 Stiker & Media Studio*`,
         '',
-        `*1. Buat Stiker Foto / Video*`,
-        `Kirim atau *reply* foto/video (≤ 8 detik) dengan \`${p}s\``,
-        `Custom pack: \`${p}s NamaPack | NamaAuthor\``,
+        `*1. Stiker Foto, Video & Teks*`,
+        `• Kirim/reply foto/video → \`${p}s [Pack | Author]\``,
+        `• Stiker teks brat → \`${p}brat santai dulu ngab\``,
+        `• Stiker quote chat → \`${p}qc <teks>\` (atau reply pesan orang)`,
+        `• Stiker meme → reply foto \`${p}smeme ATAS | BAWAH\``,
+        `• Ganti nama pack stiker → reply stiker \`${p}swm Pack | Author\``,
         '',
-        `*2. Stiker Teks Brat*`,
-        `Ketik \`${p}brat santai dulu ngab\``,
+        `*2. Pengolah Foto, Video & Audio*`,
+        `• Perjelas foto buram → reply foto \`${p}hd\``,
+        `• Kompres foto/video → reply media \`${p}kompres\``,
+        `• Ubah audio/video ke Voice Note → reply media \`${p}tovn\``,
+        `• Stiker ke PNG → reply stiker \`${p}toimg\``,
+        `• Tempel watermark → reply media \`${p}wm [teks]\``,
+        `• Buka media sekali-lihat → reply view-once \`${p}rvo\``,
+      ].join('\n');
+
+    case 'util':
+    case 'utils':
+    case 'tools':
+    case 'alat':
+    case 'info':
+      return [
+        `*🧰 Utilitas, Info & Pengingat*`,
         '',
-        `*3. Stiker ke Gambar & Watermark*`,
-        `• Reply stiker → \`${p}toimg\``,
-        `• Reply foto/video → \`${p}wm [teks opsional]\``,
+        `*1. Bahasa & Pengetahuan*`,
+        `• \`${p}tr [kode] <teks>\` — Terjemah (default ke ID, contoh \`${p}tr en Halo\` atau reply pesan)`,
+        `• \`${p}wiki <topik>\` — Ringkasan Wikipedia instan`,
+        '',
+        `*2. Cuaca, BMKG & Keuangan*`,
+        `• \`${p}cuaca <kota>\` — Cuaca live & prakiraan 3 hari`,
+        `• \`${p}gempa\` — Info gempa terkini resmi BMKG + peta`,
+        `• \`${p}kurs 100 USD IDR\` — Konversi mata uang realtime`,
+        `• \`${p}calc (250000 * 1.11) / 3\` — Kalkulator cepat & persen`,
+        '',
+        `*3. Link, QR, Pengingat & Catatan*`,
+        `• \`${p}qr <teks/link>\` — Buat gambar QR Code HD`,
+        `• \`${p}short <url>\` — Perpendek link panjang`,
+        `• \`${p}ingat 15m <pesan>\` / \`${p}ingat list\` / \`${p}ingat del 1\``,
+        `• \`${p}note <catatan>\` / \`${p}note list\` / \`${p}note del 1\``,
       ].join('\n');
 
     case 'lookup':
@@ -207,7 +245,7 @@ export function formatCategoryGuide(category: string, prefix: string, isOwner: b
       ].join('\n');
 
     default:
-      return `Kategori \`${category}\` tidak ditemukan.\nCoba: \`${p}menu dl\`, \`${p}menu stiker\`, \`${p}menu cek\`, \`${p}menu relay\`, atau \`${p}menu admin\`.`;
+      return `Kategori \`${category}\` tidak ditemukan.\nCoba: \`${p}menu dl\`, \`${p}menu stiker\`, \`${p}menu util\`, \`${p}menu cek\`, \`${p}menu relay\`, atau \`${p}menu admin\`.`;
   }
 }
 

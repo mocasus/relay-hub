@@ -273,3 +273,264 @@ export async function extractMp3FromBuffer(inputBuffer: Buffer): Promise<Buffer>
     await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
   }
 }
+
+export async function audioToVoiceNoteOgg(inputBuffer: Buffer): Promise<Buffer> {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'relayhub-vn-'));
+  const inPath = path.join(tmpDir, 'in.media');
+  const outPath = path.join(tmpDir, 'out.ogg');
+  try {
+    await fs.writeFile(inPath, inputBuffer);
+    await execFileAsync(
+      'ffmpeg',
+      [
+        '-y',
+        '-i',
+        inPath,
+        '-vn',
+        '-ac',
+        '1',
+        '-ar',
+        '48000',
+        '-c:a',
+        'libopus',
+        '-b:a',
+        '64k',
+        '-application',
+        'voip',
+        outPath,
+      ],
+      { timeout: 35_000, maxBuffer: 10 * 1024 * 1024 }
+    );
+    return await fs.readFile(outPath);
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+/**
+ * Generates a crisp WhatsApp-style Quote Chat bubble sticker (512x512 WebP with EXIF).
+ */
+export async function renderQuoteChatSticker(opts: {
+  senderName: string;
+  text: string;
+  packName?: string;
+  author?: string;
+}): Promise<Buffer> {
+  const cleanedText = opts.text.trim().slice(0, 220);
+  if (!cleanedText) {
+    throw new Error('Masukkan teks atau reply pesan untuk membuat stiker quote (.qc).');
+  }
+  const senderName = (opts.senderName || 'RelayHub User').trim().slice(0, 26);
+  const initials = senderName
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w[0]?.toUpperCase() || '')
+    .join('') || 'U';
+
+  const palette = ['#10B981', '#0EA5E9', '#8B5CF6', '#F59E0B', '#EC4899', '#14B8A6'];
+  const colorIdx = senderName.split('').reduce((acc, c) => acc + c.charCodeAt(0), 0) % palette.length;
+  const accent = palette[colorIdx];
+
+  const lines = wrapBratLines(cleanedText, 22).slice(0, 7);
+  const fontSize = lines.length <= 2 ? 32 : lines.length <= 4 ? 27 : 23;
+  const lineHeight = Math.round(fontSize * 1.32);
+  const bubblePaddingY = 26;
+  const nameHeight = 36;
+  const textBlockHeight = lines.length * lineHeight;
+  const bubbleHeight = Math.min(430, Math.max(150, bubblePaddingY * 2 + nameHeight + textBlockHeight + 22));
+  const bubbleY = Math.round((512 - bubbleHeight) / 2);
+  const bubbleX = 98;
+  const bubbleW = 394;
+
+  const now = new Date();
+  const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+
+  const tspans = lines
+    .map(
+      (line, idx) =>
+        `<tspan x="${bubbleX + 24}" y="${bubbleY + 68 + idx * lineHeight}">${escapeXml(line)}</tspan>`
+    )
+    .join('');
+
+  const svg = Buffer.from(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+      <defs>
+        <filter id="shadow" x="-10%" y="-10%" width="125%" height="125%">
+          <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#000000" flood-opacity="0.32"/>
+        </filter>
+      </defs>
+      <circle cx="52" cy="${bubbleY + 34}" r="34" fill="${accent}" filter="url(#shadow)"/>
+      <text x="52" y="${bubbleY + 44}" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="26" fill="#FFFFFF">${escapeXml(initials)}</text>
+      <path d="M ${bubbleX - 10} ${bubbleY + 14} L ${bubbleX + 8} ${bubbleY + 6} L ${bubbleX + 8} ${bubbleY + 32} Z" fill="#1F2C34"/>
+      <rect x="${bubbleX}" y="${bubbleY}" width="${bubbleW}" height="${bubbleHeight}" rx="24" fill="#1F2C34" stroke="#2D3D46" stroke-width="2" filter="url(#shadow)"/>
+      <text x="${bubbleX + 24}" y="${bubbleY + 38}" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="22" fill="${accent}">${escapeXml(senderName)}</text>
+      <text font-family="Arial, Helvetica, sans-serif" font-weight="500" font-size="${fontSize}" fill="#E9EDEF">
+        ${tspans}
+      </text>
+      <text x="${bubbleX + bubbleW - 22}" y="${bubbleY + bubbleHeight - 16}" text-anchor="end" font-family="Arial, Helvetica, sans-serif" font-size="16" fill="#8696A0">${timeStr}</text>
+    </svg>`,
+    'utf8'
+  );
+
+  const sharp = await loadSharp();
+  const webp = await sharp(svg)
+    .resize(512, 512)
+    .webp({ quality: 90, effort: 4 })
+    .toBuffer();
+  return injectWhatsAppStickerExif(webp, opts.packName ?? 'RelayHub', opts.author ?? 'mocasus');
+}
+
+/**
+ * Overlays classic bold white Impact-style meme text (top & bottom) onto an image
+ * and returns a 512x512 WhatsApp WebP sticker with EXIF.
+ */
+export async function renderStickerMeme(
+  inputBuffer: Buffer,
+  topText: string,
+  bottomText: string,
+  packName = 'RelayHub',
+  author = 'mocasus'
+): Promise<Buffer> {
+  const top = topText.trim().toUpperCase().slice(0, 70);
+  const bottom = bottomText.trim().toUpperCase().slice(0, 70);
+  if (!top && !bottom) {
+    throw new Error('Masukkan teks meme. Contoh: .smeme ATAS | BAWAH');
+  }
+
+  const sharp = await loadSharp();
+  const basePng = await sharp(inputBuffer)
+    .rotate()
+    .resize(512, 512, { fit: 'cover', position: 'centre' })
+    .png()
+    .toBuffer();
+
+  const buildLines = (str: string) => wrapBratLines(str, 15).slice(0, 2);
+  const topLines = top ? buildLines(top) : [];
+  const bottomLines = bottom ? buildLines(bottom) : [];
+  const fontSize = 46;
+  const lineH = 52;
+
+  const topSvg = topLines
+    .map(
+      (line, idx) =>
+        `<text x="256" y="${58 + idx * lineH}" text-anchor="middle" font-family="Impact, Arial Black, Arial, sans-serif" font-weight="900" font-size="${fontSize}" fill="#FFFFFF" stroke="#000000" stroke-width="8" paint-order="stroke" stroke-linejoin="round">${escapeXml(line)}</text>`
+    )
+    .join('');
+
+  const bottomStartY = 512 - 22 - (bottomLines.length - 1) * lineH;
+  const bottomSvg = bottomLines
+    .map(
+      (line, idx) =>
+        `<text x="256" y="${bottomStartY + idx * lineH}" text-anchor="middle" font-family="Impact, Arial Black, Arial, sans-serif" font-weight="900" font-size="${fontSize}" fill="#FFFFFF" stroke="#000000" stroke-width="8" paint-order="stroke" stroke-linejoin="round">${escapeXml(line)}</text>`
+    )
+    .join('');
+
+  const overlay = Buffer.from(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">${topSvg}${bottomSvg}</svg>`,
+    'utf8'
+  );
+
+  const webp = await sharp(basePng)
+    .composite([{ input: overlay, top: 0, left: 0 }])
+    .webp({ quality: 86, effort: 4 })
+    .toBuffer();
+  return injectWhatsAppStickerExif(webp, packName, author);
+}
+
+/**
+ * Local Auto-HD Photo Enhancer: Lanczos3 smart upscale (up to 2048px) + unsharp mask + contrast boost.
+ */
+export async function enhancePhotoHd(
+  inputBuffer: Buffer
+): Promise<{ buffer: Buffer; before: { width: number; height: number }; after: { width: number; height: number } }> {
+  const sharp = await loadSharp();
+  const meta = await sharp(inputBuffer).rotate().metadata();
+  const origW = meta.width ?? 640;
+  const origH = meta.height ?? 640;
+  const maxDim = Math.max(origW, origH);
+  const scale = maxDim < 1024 ? 2 : maxDim < 1600 ? 1.5 : 1.2;
+  const targetW = Math.min(2048, Math.round(origW * scale));
+  const targetH = Math.min(2048, Math.round(origH * scale));
+
+  const out = await sharp(inputBuffer)
+    .rotate()
+    .resize(targetW, targetH, { kernel: 'lanczos3', fit: 'inside', withoutEnlargement: false })
+    .modulate({ saturation: 1.08, brightness: 1.02 })
+    .sharpen({ sigma: 1.2, m1: 0.8, m2: 2.2 })
+    .jpeg({ quality: 92, mozjpeg: true })
+    .toBuffer();
+
+  const outMeta = await sharp(out).metadata();
+  return {
+    buffer: out,
+    before: { width: origW, height: origH },
+    after: { width: outMeta.width ?? targetW, height: outMeta.height ?? targetH },
+  };
+}
+
+export async function compressImageBuffer(
+  inputBuffer: Buffer
+): Promise<{ buffer: Buffer; beforeBytes: number; afterBytes: number }> {
+  const sharp = await loadSharp();
+  const out = await sharp(inputBuffer)
+    .rotate()
+    .resize(1280, 1280, { fit: 'inside', withoutEnlargement: true })
+    .jpeg({ quality: 68, mozjpeg: true })
+    .toBuffer();
+  return { buffer: out, beforeBytes: inputBuffer.length, afterBytes: out.length };
+}
+
+export async function compressVideoBuffer(
+  inputBuffer: Buffer
+): Promise<{ buffer: Buffer; beforeBytes: number; afterBytes: number }> {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'relayhub-cmp-'));
+  const inPath = path.join(tmpDir, 'in.mp4');
+  const outPath = path.join(tmpDir, 'out.mp4');
+  try {
+    await fs.writeFile(inPath, inputBuffer);
+    await execFileAsync(
+      'ffmpeg',
+      [
+        '-y',
+        '-i',
+        inPath,
+        '-vf',
+        "scale='min(720,iw)':-2",
+        '-c:v',
+        'libx264',
+        '-preset',
+        'veryfast',
+        '-crf',
+        '29',
+        '-movflags',
+        '+faststart',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '96k',
+        outPath,
+      ],
+      { timeout: 60_000, maxBuffer: 10 * 1024 * 1024 }
+    );
+    const out = await fs.readFile(outPath);
+    return { buffer: out, beforeBytes: inputBuffer.length, afterBytes: out.length };
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+export async function generateQrPngBuffer(content: string): Promise<Buffer> {
+  const cleaned = content.trim().slice(0, 1200);
+  if (!cleaned) {
+    throw new Error('Masukkan teks atau URL untuk dibuat QR Code. Contoh: .qr https://github.com/mocasus/relay-hub');
+  }
+  const QRCode = (await import('qrcode')).default;
+  return QRCode.toBuffer(cleaned, {
+    type: 'png',
+    width: 640,
+    margin: 2,
+    errorCorrectionLevel: 'M',
+    color: { dark: '#09090B', light: '#FFFFFF' },
+  });
+}
