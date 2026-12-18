@@ -201,6 +201,7 @@ export class WhatsAppCommandBot {
   private checkingReminders = false;
   private readonly replyContext = new Map<string, ReplyContextEntry>();
   private readonly pollBindings = new Map<string, PollBindingEntry>();
+  private readonly joinPromptCooldown = new Map<string, number>();
   private readonly xDmInboxCache = new Map<
     string,
     {
@@ -342,6 +343,11 @@ export class WhatsAppCommandBot {
     if (rawJid) {
       const p = localBaileys.resolveLidToPhone(rawJid, accountId, this.deps.dataDir);
       if (p) return p;
+      // Fallback for LID-only group participants so they can `.join` and use the bot seamlessly
+      if (rawJid.endsWith('@lid')) {
+        const lidDigits = rawJid.split('@')[0]?.split(':')[0]?.replace(/\D/g, '');
+        if (lidDigits && lidDigits.length >= 8) return lidDigits;
+      }
     }
     return null;
   }
@@ -568,7 +574,39 @@ export class WhatsAppCommandBot {
       commandArgs: invocation.args ?? invocation.url ?? '',
     });
 
-    if (!access.allowed || !access.role) return;
+    if (!access.allowed || !access.role) {
+      // Polite onboarding prompt for unregistered members inside allowlisted groups
+      if (
+        access.reason === 'needs_join' &&
+        invocation.kind === 'command' &&
+        invocation.command &&
+        normalizeCommandAlias(invocation.command)
+      ) {
+        const cooldownKey = `${chatJid}:${senderPhone || msg.key?.participant || 'anon'}`;
+        const now = Date.now();
+        const prevPrompt = this.joinPromptCooldown.get(cooldownKey) ?? 0;
+        if (now - prevPrompt >= 45_000) {
+          this.joinPromptCooldown.set(cooldownKey, now);
+          const who = msg.pushName?.trim() || 'kak';
+          const p = config.prefix;
+          await localBaileys
+            .sendBotMessage(
+              chatJid,
+              {
+                text: [
+                  `👋 Hai *${who}*! Kamu belum terdaftar di *RelayHub Bot*.`,
+                  '',
+                  `Ketik *\`${p}join\`* dulu di grup ini untuk mendaftar agar bisa pakai semua fitur bot (Stiker, Downloader, Cek Nomor, Cari Web, dll).`,
+                ].join('\n'),
+              },
+              msg,
+              accountId
+            )
+            .catch(() => {});
+        }
+      }
+      return;
+    }
 
     const chatName =
       access.groupEntry?.name ||
@@ -917,6 +955,40 @@ export class WhatsAppCommandBot {
             break;
           }
           await reply(formatCategoryGuide(target, config.prefix, isOwner));
+          break;
+        }
+
+        case 'join': {
+          if (ctx.chatType !== 'group' && !isOwner && role !== 'user') {
+            throw new Error(`Perintah \`${config.prefix}join\` hanya bisa digunakan di grup yang sudah diizinkan.`);
+          }
+          if (role === 'owner' || role === 'user') {
+            await reply(
+              `✅ Kamu sudah terdaftar sebagai *${role === 'owner' ? 'Owner' : 'User'}*!\nLangsung ketik \`${config.prefix}menu\` untuk mulai pakai bot.`
+            );
+            break;
+          }
+          const phoneToRegister = normalizeBotPhone(ctx.senderPhone);
+          if (!phoneToRegister || phoneToRegister.length < 8) {
+            throw new Error('Tidak dapat membaca ID WhatsApp kamu. Coba lagi atau minta Owner menambahkan nomor kamu.');
+          }
+          const label = msg.pushName?.trim() || `Anggota ${ctx.chatName}`.slice(0, 40);
+          const already = config.allowedUsers.some(
+            (u) => normalizeBotPhone(u.phone) === phoneToRegister
+          );
+          if (!already) {
+            this.deps.repo.saveWaBotConfig({
+              allowedUsers: [...config.allowedUsers, { phone: phoneToRegister, label }],
+            });
+          }
+          await reply(
+            [
+              `🎉 *Selamat bergabung, ${label}!*`,
+              `Akun kamu sekarang sudah terdaftar di *RelayHub Bot*.`,
+              '',
+              `Ketik *\`${config.prefix}menu\`* atau *\`${config.prefix}help\`* untuk mulai pakai Stiker, Downloader, Cek Nomor, Cari Web, & fitur lainnya!`,
+            ].join('\n')
+          );
           break;
         }
 
@@ -2612,6 +2684,10 @@ function normalizeCommandAlias(raw: string): string | null {
     case 'ping':
     case 'runtime':
       return 'ping';
+    case 'join':
+    case 'daftar':
+    case 'register':
+      return 'join';
     case 'status':
     case 'stat':
       return 'status';

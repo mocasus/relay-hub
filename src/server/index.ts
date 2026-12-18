@@ -10,6 +10,7 @@ import { SourcePoller } from './engine/poller.js';
 import { DeliveryWorker } from './engine/worker.js';
 import { BroadcastScheduler } from './engine/broadcast-scheduler.js';
 import { WhatsAppCommandBot } from './engine/wa-bot/index.js';
+import { XDmLivePoller } from './engine/x-dm.js';
 import { XTweetCleaner } from './engine/x-cleaner.js';
 import { attachSystemAlertListeners } from './engine/alerts.js';
 import { createApiRouter } from './api/routes.js';
@@ -36,6 +37,7 @@ export function createApp(opts?: {
   const worker = new DeliveryWorker(repo, dataDir);
   const scheduler = new BroadcastScheduler(repo, dataDir);
   const waBot = new WhatsAppCommandBot({ repo, poller, scheduler, dataDir });
+  const xDmPoller = new XDmLivePoller(repo, 15_000);
 
   const app = express();
   app.use(express.json({ limit: '2mb' }));
@@ -95,6 +97,7 @@ export function createApp(opts?: {
     worker.start();
     scheduler.start();
     waBot.start();
+    xDmPoller.start();
 
     // Auto-resume all local Baileys accounts that have saved credentials
     const settings = repo.getSettings();
@@ -110,7 +113,7 @@ export function createApp(opts?: {
     startRuntimeLoops();
   }
 
-  return { app, db, repo, poller, worker, scheduler, waBot, startRuntimeLoops };
+  return { app, db, repo, poller, worker, scheduler, waBot, xDmPoller, startRuntimeLoops };
 }
 
 const isEntryPoint =
@@ -119,7 +122,7 @@ const isEntryPoint =
 
 if (isEntryPoint) {
   const noGui = process.argv.includes('--no-gui') || process.env.RELAYHUB_NO_GUI === '1';
-  const { app, db, poller, worker, scheduler, waBot } = createApp({ serveGui: !noGui });
+  const { app, db, poller, worker, scheduler, waBot, xDmPoller } = createApp({ serveGui: !noGui });
   const server = app.listen(envConfig.port, () => {
     logger.info(
       { port: envConfig.port, dataDir: envConfig.dataDir, guiEnabled: !noGui },
@@ -133,6 +136,7 @@ if (isEntryPoint) {
     worker.stop();
     scheduler.stop();
     waBot.stop();
+    xDmPoller.stop();
     void localBaileys.disconnectAll(envConfig.dataDir);
     server.closeAllConnections?.();
     server.close(() => {

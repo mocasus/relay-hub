@@ -116,7 +116,18 @@ export function evaluateWaBotAccess(input: AccessEvaluationInput): AccessEvaluat
         groupEntry,
       };
     }
-    return { allowed: false, role: null, chatType, senderPhone: effectiveSender, groupEntry, reason: 'not_registered' };
+    // Allow unregistered members in allowlisted groups to self-register using `.join`
+    if (commandName && /^(join|daftar|register)$/i.test(commandName)) {
+      return {
+        allowed: true,
+        role: 'group_member',
+        chatType,
+        senderPhone: effectiveSender || 'member',
+        groupEntry,
+        reason: 'group_join_request',
+      };
+    }
+    return { allowed: false, role: null, chatType, senderPhone: effectiveSender, groupEntry, reason: 'needs_join' };
   }
 
   // DM or Saved Messages (self)

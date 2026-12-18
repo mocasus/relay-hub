@@ -13,9 +13,12 @@ import {
 import { resolveXAccountProfile } from './x-health.js';
 import {
   createXSessionFetch,
+  getXRateLimitCooldownMs,
+  isXSafetyFuseActive,
   withXSessionHealing,
 } from './x-session.js';
 import { hubEvents } from './events.js';
+import { logger } from '../logger.js';
 
 const X_WEB_BEARER =
   'AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA';
@@ -419,9 +422,12 @@ function buildXHeaders(authToken: string, ct0: string, twid?: string): Record<st
     authorization: `Bearer ${X_WEB_BEARER}`,
     cookie: cookieHeader,
     'x-csrf-token': ct0,
+    'x-client-uuid': crypto.randomUUID(),
     'x-twitter-auth-type': 'OAuth2Session',
     'x-twitter-active-user': 'yes',
     'x-twitter-client-language': 'id',
+    'sec-fetch-mode': 'cors',
+    'sec-fetch-site': 'same-origin',
     referer: 'https://x.com/messages',
     origin: 'https://x.com',
     'user-agent': X_WEB_UA,
@@ -657,6 +663,7 @@ export async function sendXDmReply(
       const creds = getXAuthCreds(repo, workspaceId);
       const selfProfile = await resolveSelfXProfile(repo, creds);
       let conversationId = opts.conversationId?.trim() || '';
+      let targetUserId: string | null = null;
       let recipientLabel = conversationId;
 
       if (!conversationId && opts.recipientHandle?.trim()) {
@@ -664,8 +671,14 @@ export async function sendXDmReply(
         if (!selfProfile.id) {
           throw new Error('Tidak dapat menentukan User ID akun X kamu. Verifikasi cookie X di Settings terlebih dahulu.');
         }
+        targetUserId = target.id;
         conversationId = buildCanonicalOneToOneConversationId(selfProfile.id, target.id);
         recipientLabel = `@${target.screenName}`;
+      } else if (conversationId && selfProfile.id && conversationId.includes('-')) {
+        const parts = conversationId.split('-').map((s) => s.trim()).filter(Boolean);
+        if (parts.length === 2) {
+          targetUserId = parts.find((p) => p !== selfProfile.id) ?? null;
+        }
       }
 
       if (!conversationId) {
@@ -673,33 +686,118 @@ export async function sendXDmReply(
       }
 
       const doFetch = createXSessionFetch(repo, 'x-dm:send', fetch);
-      const payload = {
-        conversation_id: conversationId,
-        recipient_ids: false,
-        request_id: crypto.randomUUID(),
-        text,
+      const dmEndpoint = 'https://x.com/i/api/1.1/dm/new2.json';
+
+      const postDm = async (bodyObj: Record<string, unknown>) =>
+        doFetch(dmEndpoint, {
+          method: 'POST',
+          headers: {
+            ...buildXHeaders(creds.authToken, creds.ct0, creds.twid),
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify(bodyObj),
+          signal: AbortSignal.timeout(15_000),
+        });
+
+      const basePayload = {
         cards_platform: 'Web-12',
+        dm_users: false,
         include_cards: 1,
         include_quote_count: true,
-        dm_users: true,
+        request_id: crypto.randomUUID(),
+        text,
       };
 
-      const res = await doFetch('https://x.com/i/api/1.1/dm/new2.json?ext=mediaColor,altText&include_ext_alt_text=true&include_ext_media_color=true&dm_users=true', {
-        method: 'POST',
-        headers: {
-          ...buildXHeaders(creds.authToken, creds.ct0, creds.twid),
-          'content-type': 'application/json',
-        },
-        body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(15_000),
+      let res = await postDm({
+        ...basePayload,
+        conversation_id: conversationId,
+        recipient_ids: false,
       });
 
-      if (!res.ok) {
-        const bodyText = await res.text().catch(() => '');
-        if (/cannot send messages|not permitted|not allowed|code["']?\s*[:=]\s*349/i.test(bodyText)) {
-          throw new Error('Akun tujuan menutup DM dari publik / tidak mengizinkan pesan masuk.');
+      let bodyText = res.ok ? '' : await res.text().catch(() => '');
+
+      // Recovery 1: If conversation is an unaccepted Message Request (trusted: false), accept it first then retry
+      if (!res.ok && (res.status === 403 || res.status === 400)) {
+        try {
+          const acceptRes = await doFetch(
+            `https://x.com/i/api/1.1/dm/conversation/${encodeURIComponent(conversationId)}/accept.json`,
+            {
+              method: 'POST',
+              headers: {
+                ...buildXHeaders(creds.authToken, creds.ct0, creds.twid),
+                'content-type': 'application/x-www-form-urlencoded',
+              },
+              body: '',
+              signal: AbortSignal.timeout(8_000),
+            }
+          );
+          if (acceptRes.ok || acceptRes.status === 204) {
+            res = await postDm({
+              ...basePayload,
+              request_id: crypto.randomUUID(),
+              conversation_id: conversationId,
+              recipient_ids: false,
+            });
+            bodyText = res.ok ? '' : await res.text().catch(() => '');
+          }
+        } catch {
+          // ignore accept errors and proceed to next recovery
         }
-        throw new Error(`Gagal mengirim DM X (HTTP ${res.status}): ${bodyText.slice(0, 180) || res.statusText}`);
+      }
+
+      // Recovery 2: For brand-new 1:1 conversations (code 279 / 404 / 400), retry using explicit recipient_ids
+      if (!res.ok && targetUserId && (res.status === 404 || res.status === 400 || /code["']?\s*[:=]\s*279/i.test(bodyText))) {
+        const retryRes = await postDm({
+          ...basePayload,
+          request_id: crypto.randomUUID(),
+          recipient_ids: targetUserId,
+        });
+        if (retryRes.ok) {
+          res = retryRes;
+          bodyText = '';
+        } else {
+          const retryBody = await retryRes.text().catch(() => '');
+          if (retryBody) {
+            res = retryRes;
+            bodyText = retryBody;
+          }
+        }
+      }
+
+      if (!res.ok) {
+        logger.warn(
+          { status: res.status, conversationId, targetUserId, body: bodyText.slice(0, 400) },
+          'X DM send failed'
+        );
+        let xCode: number | null = null;
+        let xMsg = '';
+        try {
+          const parsedErr = JSON.parse(bodyText) as { errors?: Array<{ code?: number; message?: string }> };
+          xCode = parsedErr.errors?.[0]?.code ?? null;
+          xMsg = parsedErr.errors?.[0]?.message ?? '';
+        } catch {
+          // raw non-JSON body
+        }
+
+        if (xCode === 349 || /cannot send messages to this user/i.test(xMsg || bodyText)) {
+          throw new Error(
+            'Akun tujuan membatasi DM (X code 349: hanya menerima DM dari akun yang mereka follow / terverifikasi).'
+          );
+        }
+        if (xCode === 226 || /automated/i.test(xMsg)) {
+          throw new Error(
+            `X menahan DM ini sementara (code 226: terdeteksi otomatis). Coba kirim pesan manual 1× di x.com lalu ulangi.`
+          );
+        }
+        if (xCode === 467 || /verified/i.test(xMsg)) {
+          throw new Error(
+            `Akun tujuan hanya menerima DM dari akun X terverifikasi (Blue/Verified) — ${xMsg || 'code 467'}.`
+          );
+        }
+        const detail = xMsg
+          ? `${xCode ? `code ${xCode}: ` : ''}${xMsg}`
+          : bodyText.slice(0, 180) || res.statusText;
+        throw new Error(`Gagal mengirim DM X (HTTP ${res.status} · ${detail})`);
       }
 
       const json = (await res.json()) as {
@@ -765,5 +863,71 @@ export async function markXDmConversationRead(
     );
   } catch {
     // best-effort read receipt
+  }
+}
+
+/**
+ * Lightweight background poller that watches X DM inbox for new messages
+ * and emits real-time `x_dm.updated` SSE events so the Web Inbox updates automatically.
+ */
+export class XDmLivePoller {
+  private timer: ReturnType<typeof setInterval> | null = null;
+  private running = false;
+  private lastSignature = '';
+
+  constructor(
+    private readonly repo: RelayRepository,
+    private readonly intervalMs = 15_000
+  ) {}
+
+  start(): void {
+    if (this.timer) return;
+    this.timer = setInterval(() => {
+      void this.tick();
+    }, this.intervalMs);
+    this.timer.unref?.();
+    // Prime initial signature quietly after 4s
+    const boot = setTimeout(() => {
+      void this.tick();
+    }, 4_000);
+    boot.unref?.();
+  }
+
+  stop(): void {
+    if (this.timer) {
+      clearInterval(this.timer);
+      this.timer = null;
+    }
+  }
+
+  private async tick(): Promise<void> {
+    if (this.running) return;
+    const settings = this.repo.getSettings();
+    if (!settings.xAuthToken.trim() || !settings.xCt0.trim()) return;
+    if (isXSafetyFuseActive(this.repo).active) return;
+    if (getXRateLimitCooldownMs(this.repo) > 0) return;
+
+    this.running = true;
+    try {
+      const inbox = await fetchXDmInbox(this.repo, 'default');
+      if (!inbox.configured) return;
+      const top = inbox.conversations.slice(0, 8);
+      const signature = `${inbox.unreadCount}|${top
+        .map((c) => `${c.conversationId}:${c.lastMessageId ?? c.lastAt}:${c.unread ? 1 : 0}`)
+        .join(',')}`;
+      if (this.lastSignature && signature !== this.lastSignature) {
+        const newest = top[0];
+        hubEvents.publish('x_dm.updated', {
+          unreadCount: inbox.unreadCount,
+          latestConversationId: newest?.conversationId ?? null,
+          latestAt: newest?.lastAt ?? inbox.fetchedAt,
+        });
+      }
+      this.lastSignature = signature;
+    } catch {
+      // silent background poll — never spam logs on transient network blips
+    } finally {
+      this.running = false;
+    }
   }
 }

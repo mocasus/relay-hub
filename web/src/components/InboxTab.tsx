@@ -334,6 +334,21 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
     void loadWaMessages(selectedWaJid, false);
   }, [channel, selectedWaJid, loadWaMessages]);
 
+  // Active-tab live polling (every 10s when tab is visible) so new X DMs / replies appear smoothly in real time
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (document.hidden) return;
+      if (channel === 'x') {
+        void loadXInbox(true);
+        if (selectedXId) void loadXConversation(selectedXId, true);
+      } else {
+        void loadWaChats(true);
+        if (selectedWaJid) void loadWaMessages(selectedWaJid, true);
+      }
+    }, 10_000);
+    return () => window.clearInterval(timer);
+  }, [channel, loadXInbox, loadXConversation, selectedXId, loadWaChats, loadWaMessages, selectedWaJid]);
+
   useEffect(() => {
     if (channel === 'x') {
       xBottomRef.current?.scrollIntoView({ behavior: prefersReducedMotion ? 'auto' : 'smooth', block: 'end' });
@@ -539,9 +554,9 @@ export function InboxTab({ inboxVersion, onUnreadChange, onOpenSettings, onNotif
               >
                 <span
                   style={{ backgroundColor: 'var(--signal-live)' }}
-                  className="h-1.5 w-1.5 rounded-full"
+                  className="h-1.5 w-1.5 animate-pulse rounded-full"
                 />
-                @{xSelfHandle}
+                @{xSelfHandle} · Live
               </span>
             )}
             {channel === 'wa' && (

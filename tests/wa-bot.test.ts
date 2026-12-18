@@ -169,7 +169,7 @@ describe('WhatsApp Command Bot Access, Parser & Sticker Engine', () => {
     expect(bootstrapGroup.allowed).toBe(true);
     expect(bootstrapGroup.role).toBe('owner');
 
-    // 8. Allowlisted group with allowAllMembers=false vs true
+    // 8. Allowlisted group with allowAllMembers=false vs true + `.join` onboarding
     const restrictedMember = evaluateWaBotAccess({
       config: BASE_CONFIG,
       chatJid: '12036300001@g.us',
@@ -181,6 +181,20 @@ describe('WhatsApp Command Bot Access, Parser & Sticker Engine', () => {
       commandArgs: '',
     });
     expect(restrictedMember.allowed).toBe(false);
+    expect(restrictedMember.reason).toBe('needs_join');
+
+    const groupJoinReq = evaluateWaBotAccess({
+      config: BASE_CONFIG,
+      chatJid: '12036300001@g.us',
+      senderPhone: '628777777777',
+      fromMe: false,
+      ownPhone: '6283191853153',
+      ownLid: null,
+      commandName: 'join',
+      commandArgs: '',
+    });
+    expect(groupJoinReq.allowed).toBe(true);
+    expect(groupJoinReq.reason).toBe('group_join_request');
 
     const openGroupMember = evaluateWaBotAccess({
       config: BASE_CONFIG,

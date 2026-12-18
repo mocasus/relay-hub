@@ -603,10 +603,14 @@ export function App() {
 
     evtSource.onmessage = (msg) => {
       let eventType = '*';
+      let eventPayload: Record<string, unknown> | null = null;
       try {
-        const parsed = JSON.parse(msg.data) as { type?: unknown };
+        const parsed = JSON.parse(msg.data) as { type?: unknown; payload?: Record<string, unknown> };
         if (typeof parsed?.type === 'string' && parsed.type) {
           eventType = parsed.type;
+        }
+        if (parsed?.payload && typeof parsed.payload === 'object') {
+          eventPayload = parsed.payload;
         }
       } catch {
         eventType = '*';
@@ -614,6 +618,9 @@ export function App() {
       sseQueuedEventsRef.current.add(eventType);
       if (eventType === 'x_dm.updated' || eventType === 'wa_inbox.updated') {
         setInboxVersion((v) => v + 1);
+        if (eventType === 'x_dm.updated' && typeof eventPayload?.unreadCount === 'number') {
+          setInboxUnread(eventPayload.unreadCount);
+        }
         playSfx('notify');
       }
       if (eventType === 'delivery.delivered' || eventType === 'delivery.queued') {
