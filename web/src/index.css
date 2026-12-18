@@ -726,6 +726,14 @@ html:not(.dark) .privacy-spoiler-veil {
   background-color: var(--signal-live);
 }
 
+.toggle-switch:active:not(:disabled) .toggle-switch-knob {
+  transform: scaleX(1.18);
+}
+
+.toggle-switch[data-checked="true"]:active:not(:disabled) .toggle-switch-knob {
+  transform: translateX(14px) scaleX(1.18);
+}
+
 /* Animated Pipeline Flow Track */
 .pipeline-beam {
   position: relative;
@@ -921,6 +929,7 @@ html:not(.dark) .liquid-nav-track {
 .liquid-pill-active {
   position: absolute;
   inset: 0;
+  overflow: hidden;
   border-radius: 0.75rem;
   border: 1px solid color-mix(in srgb, var(--signal-live) 34%, rgba(255, 255, 255, 0.18));
   background:
@@ -937,6 +946,33 @@ html:not(.dark) .liquid-nav-track {
     0 10px 24px -12px rgba(0, 0, 0, 0.7),
     0 2px 10px -2px color-mix(in srgb, var(--signal-live) 22%, transparent);
   pointer-events: none;
+}
+
+.liquid-pill-active::after,
+.sidebar-active-pill::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 55%;
+  background: linear-gradient(
+    105deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.18) 50%,
+    transparent 100%
+  );
+  transform: translateX(-130%) skewX(-18deg);
+  animation: liquid-sheen 440ms var(--ease-out) 40ms both;
+  pointer-events: none;
+}
+
+html:not(.dark) .liquid-pill-active::after,
+html:not(.dark) .sidebar-active-pill::after {
+  background: linear-gradient(
+    105deg,
+    transparent 0%,
+    color-mix(in srgb, var(--signal-live) 22%, rgba(255, 255, 255, 0.75)) 50%,
+    transparent 100%
+  );
 }
 
 html:not(.dark) .liquid-pill-active {
@@ -1032,6 +1068,7 @@ html:not(.dark) .liquid-icon-well[data-active="true"] {
 .sidebar-active-pill {
   position: absolute;
   inset: 0;
+  overflow: hidden;
   border-radius: 0.625rem;
   border: 1px solid color-mix(in srgb, var(--signal-live) 28%, rgba(255, 255, 255, 0.13));
   background:
@@ -1444,6 +1481,95 @@ html:not(.dark) .base-tooltip {
   }
 }
 
+@keyframes liquid-sheen {
+  0% {
+    transform: translateX(-130%) skewX(-18deg);
+    opacity: 0;
+  }
+  25% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(260%) skewX(-18deg);
+    opacity: 0;
+  }
+}
+
+@keyframes card-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes wave-lead {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes wave-mid {
+  from {
+    opacity: 0;
+    transform: translateY(7px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes wave-tail {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes bar-grow-x {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes title-down {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes title-up {
+  from {
+    opacity: 0;
+    transform: translateY(-5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 @keyframes beam-travel {
   0% {
     transform: translateX(-110%);
@@ -1558,6 +1684,49 @@ html:not(.dark) .base-tooltip {
 
 .animate-char-rise {
   animation: char-rise 280ms var(--ease-out) both;
+}
+
+.animate-card-reveal {
+  animation: card-reveal 240ms var(--ease-out) both;
+}
+
+.animate-title-down {
+  animation: title-down 170ms var(--ease-out) both;
+}
+
+.animate-title-up {
+  animation: title-up 170ms var(--ease-out) both;
+}
+
+.animate-bar-grow {
+  transform-origin: left center;
+  animation: bar-grow-x 420ms var(--ease-out) 60ms both;
+}
+
+/* Non-uniform organic wave entrance (shrinking gaps + decreasing travel, <280ms total) */
+.wave-1 {
+  animation: wave-lead 210ms var(--ease-out) 0ms both;
+}
+
+.wave-2 {
+  animation: wave-mid 200ms var(--ease-out) 42ms both;
+}
+
+.wave-3 {
+  animation: wave-mid 190ms var(--ease-out) 76ms both;
+}
+
+.wave-4 {
+  animation: wave-tail 180ms var(--ease-out) 104ms both;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .kpi-cell .kpi-icon {
+    transition: transform 180ms var(--ease-out);
+  }
+  .kpi-cell:hover .kpi-icon {
+    transform: scale(1.09) translateY(-1px);
+  }
 }
 
 .live-dot {
@@ -1727,10 +1896,23 @@ html:not(.dark) .tg-header-surface {
   .animate-panel-up,
   .animate-panel-right,
   .animate-panel-left,
-  .animate-char-rise {
+  .animate-char-rise,
+  .animate-card-reveal,
+  .animate-title-down,
+  .animate-title-up,
+  .wave-1,
+  .wave-2,
+  .wave-3,
+  .wave-4 {
     animation-name: rm-fade;
     animation-duration: 120ms;
     animation-delay: 0ms !important;
+  }
+
+  .liquid-pill-active::after,
+  .sidebar-active-pill::after,
+  .animate-bar-grow {
+    animation: none !important;
   }
 
   .btn-primary,

@@ -498,11 +498,11 @@ export const OverviewTab = memo(function OverviewTab({
           whileTap={prefersReducedMotion ? undefined : { scale: scale.choice }}
           transition={spring.press}
           onClick={() => onNavigate('queue')}
-          className="kpi-cell group relative px-5 py-5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+          className="kpi-cell wave-1 group relative px-5 py-5 text-left transition-colors hover:bg-[var(--bg-hover)]"
         >
           <span className="flex items-center justify-between text-xs text-[var(--fg-secondary)]">
             <span className="inline-flex items-center gap-2">
-              <span className="flex h-6 w-6 items-center justify-center rounded-md border border-[var(--signal-live-border)] bg-[var(--signal-live-bg)] text-[var(--signal-live)]">
+              <span className="kpi-icon flex h-6 w-6 items-center justify-center rounded-md border border-[var(--signal-live-border)] bg-[var(--signal-live-bg)] text-[var(--signal-live)]">
                 <Send className="h-3 w-3" />
               </span>
               <span className="font-medium">Terkirim 24j</span>
@@ -522,11 +522,11 @@ export const OverviewTab = memo(function OverviewTab({
           whileTap={prefersReducedMotion ? undefined : { scale: scale.choice }}
           transition={spring.press}
           onClick={() => onNavigate('sources')}
-          className="kpi-cell group relative border-l border-[var(--border-hairline)] px-5 py-5 text-left transition-colors hover:bg-[var(--bg-hover)] sm:border-l-0"
+          className="kpi-cell wave-2 group relative border-l border-[var(--border-hairline)] px-5 py-5 text-left transition-colors hover:bg-[var(--bg-hover)] sm:border-l-0"
         >
           <span className="flex items-center justify-between text-xs text-[var(--fg-secondary)]">
             <span className="inline-flex items-center gap-2">
-              <span className="flex h-6 w-6 items-center justify-center rounded-md border border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--fg-primary)]">
+              <span className="kpi-icon flex h-6 w-6 items-center justify-center rounded-md border border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--fg-primary)]">
                 <Radio className="h-3 w-3" />
               </span>
               <span className="font-medium">Sources aktif</span>
@@ -549,11 +549,11 @@ export const OverviewTab = memo(function OverviewTab({
           whileTap={prefersReducedMotion ? undefined : { scale: scale.choice }}
           transition={spring.press}
           onClick={() => onNavigate('routes')}
-          className="kpi-cell group relative border-t border-[var(--border-hairline)] px-5 py-5 text-left transition-colors hover:bg-[var(--bg-hover)] sm:border-t-0"
+          className="kpi-cell wave-3 group relative border-t border-[var(--border-hairline)] px-5 py-5 text-left transition-colors hover:bg-[var(--bg-hover)] sm:border-t-0"
         >
           <span className="flex items-center justify-between text-xs text-[var(--fg-secondary)]">
             <span className="inline-flex items-center gap-2">
-              <span className="flex h-6 w-6 items-center justify-center rounded-md border border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--fg-primary)]">
+              <span className="kpi-icon flex h-6 w-6 items-center justify-center rounded-md border border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--fg-primary)]">
                 <GitBranch className="h-3 w-3" />
               </span>
               <span className="font-medium">Routes aktif</span>
@@ -573,12 +573,12 @@ export const OverviewTab = memo(function OverviewTab({
           whileTap={prefersReducedMotion ? undefined : { scale: scale.choice }}
           transition={spring.press}
           onClick={() => onNavigate('queue')}
-          className="kpi-cell group relative border-t border-l border-[var(--border-hairline)] px-5 py-5 text-left transition-colors hover:bg-[var(--bg-hover)] sm:border-t-0 sm:border-l-0"
+          className="kpi-cell wave-4 group relative border-t border-l border-[var(--border-hairline)] px-5 py-5 text-left transition-colors hover:bg-[var(--bg-hover)] sm:border-t-0 sm:border-l-0"
         >
           <span className="flex items-center justify-between text-xs text-[var(--fg-secondary)]">
             <span className="inline-flex items-center gap-2">
               <span
-                className={`flex h-6 w-6 items-center justify-center rounded-md border ${
+                className={`kpi-icon flex h-6 w-6 items-center justify-center rounded-md border ${
                   overview.counts.failed > 0
                     ? 'border-[var(--signal-err-border)] bg-[var(--signal-err-bg)] text-[var(--signal-err)]'
                     : 'border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--fg-primary)]'

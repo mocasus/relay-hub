@@ -370,10 +370,10 @@ export const Sidebar = memo(function Sidebar({
                                   className="inline-flex shrink-0 items-center justify-center"
                                 >
                                   <Icon
-                                    className={`h-[15px] w-[15px] shrink-0 transition-colors ${
+                                    className={`h-[15px] w-[15px] shrink-0 transition-[transform,color] duration-150 ${
                                       active
                                         ? 'text-[var(--signal-live)]'
-                                        : 'text-[var(--fg-secondary)] group-hover:text-[var(--fg-primary)]'
+                                        : 'text-[var(--fg-secondary)] group-hover:translate-x-[1.5px] group-hover:text-[var(--fg-primary)]'
                                     }`}
                                     style={
                                       active

@@ -34,6 +34,7 @@ import type {
   WhatsAppAccountRecord,
 } from '../../../src/shared/types';
 import { api, formatRelativeTime } from '../api';
+import { AnimatedNumber } from './AnimatedNumber';
 
 interface PhoneLookupTabProps {
   waAccounts: WhatsAppAccountRecord[];
@@ -554,7 +555,10 @@ export function PhoneLookupTab({ waAccounts, onNotify }: PhoneLookupTabProps) {
           ) : (
             <>
               {/* Identity Hero Card */}
-              <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+              <div
+                key={result.e164}
+                className="animate-card-reveal rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5"
+              >
                 <div className="flex flex-wrap items-start justify-between gap-4">
                   <div className="flex items-center gap-4">
                     {result.whatsapp.profilePicUrl && !avatarFailed ? (
@@ -626,13 +630,31 @@ export function PhoneLookupTab({ waAccounts, onNotify }: PhoneLookupTabProps) {
 
                   {/* Trust Gauge */}
                   {riskMeta && (
-                    <div className={`flex items-center gap-2.5 rounded-xl border px-3.5 py-2 ${riskMeta.border}`}>
-                      <riskMeta.icon className={`h-5 w-5 ${riskMeta.color}`} />
-                      <div>
-                        <div className={`text-xs font-semibold ${riskMeta.color}`}>
-                          {riskMeta.label} · {result.risk.trustScore}/100
+                    <div className={`min-w-[168px] rounded-xl border px-3.5 py-2.5 ${riskMeta.border}`}>
+                      <div className="flex items-center gap-2.5">
+                        <riskMeta.icon className={`h-5 w-5 shrink-0 ${riskMeta.color}`} />
+                        <div className="min-w-0 flex-1">
+                          <div className={`text-xs font-semibold ${riskMeta.color}`}>
+                            {riskMeta.label} · <AnimatedNumber value={result.risk.trustScore} suffix="/100" />
+                          </div>
+                          <div className="text-[10px] text-[var(--fg-secondary)]">Skor Kepercayaan</div>
                         </div>
-                        <div className="text-[10px] text-[var(--fg-secondary)]">Skor Kepercayaan</div>
+                      </div>
+                      <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-elevated)]">
+                        <div
+                          className="animate-bar-grow h-full rounded-full"
+                          style={{
+                            width: `${Math.max(4, Math.min(100, result.risk.trustScore))}%`,
+                            backgroundColor:
+                              result.risk.level === 'safe'
+                                ? 'var(--signal-live)'
+                                : result.risk.level === 'danger'
+                                  ? 'var(--signal-err)'
+                                  : result.risk.level === 'caution'
+                                    ? 'var(--signal-warn)'
+                                    : 'var(--fg-secondary)',
+                          }}
+                        />
                       </div>
                     </div>
                   )}

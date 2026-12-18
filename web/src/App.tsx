@@ -849,6 +849,11 @@ export function App() {
     : tabDir < 0
       ? 'animate-panel-up'
       : 'animate-panel-down';
+  const titleAnimClass = prefersReducedMotion
+    ? ''
+    : tabDir < 0
+      ? 'animate-title-up'
+      : 'animate-title-down';
 
   return (
     <ReducedMotionConfig>
@@ -923,7 +928,10 @@ export function App() {
                 <RelayHubLogo size={20} mode={relayMode} />
               </span>
               <div className="hidden min-w-0 items-center gap-2.5 lg:flex">
-                <span className="truncate text-[14px] font-semibold tracking-[-0.015em] text-[var(--fg-primary)]">
+                <span
+                  key={tab}
+                  className={`truncate text-[14px] font-semibold tracking-[-0.015em] text-[var(--fg-primary)] ${titleAnimClass}`}
+                >
                   {activeNav.label}
                 </span>
                 <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-0.5 font-mono text-[10px] text-[var(--fg-secondary)]">
@@ -1065,7 +1073,7 @@ export function App() {
                 type="button"
                 data-sfx="none"
                 onClick={handleToggleSfx}
-                className={`inline-flex min-h-8 items-center justify-center rounded-lg px-2 text-xs transition-colors ${
+                className={`inline-flex min-h-8 items-center justify-center rounded-lg px-2 text-xs transition-[transform,color,background-color] duration-150 active:scale-95 ${
                   sfxEnabled
                     ? 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
                     : 'border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--fg-secondary)]/60 hover:text-[var(--fg-primary)]'
@@ -1074,14 +1082,16 @@ export function App() {
                 aria-label={sfxEnabled ? 'Matikan efek suara SFX' : 'Aktifkan efek suara SFX'}
                 title={sfxEnabled ? 'Efek Suara (SFX) Aktif — klik untuk bisukan' : 'Efek Suara (SFX) Bisu — klik untuk aktifkan'}
               >
-                {sfxEnabled ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
+                <span key={sfxEnabled ? 'sfx-on' : 'sfx-off'} className="animate-pop-in inline-flex">
+                  {sfxEnabled ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
+                </span>
               </button>
 
               <button
                 type="button"
                 data-sfx="none"
                 onClick={handleTogglePrivacy}
-                className={`inline-flex min-h-8 items-center justify-center rounded-lg px-2 text-xs transition-colors ${
+                className={`inline-flex min-h-8 items-center justify-center rounded-lg px-2 text-xs transition-[transform,color,background-color] duration-150 active:scale-95 ${
                   privacyHidden
                     ? 'border border-[var(--border-strong)] bg-[var(--bg-active)] text-[var(--fg-primary)]'
                     : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
@@ -1090,7 +1100,9 @@ export function App() {
                 aria-label={privacyHidden ? 'Tampilkan nomor & info sensitif' : 'Sembunyikan nomor & info sensitif'}
                 title={privacyHidden ? 'Mode Privasi Aktif (klik untuk tampilkan)' : 'Sembunyikan nomor WA & info sensitif'}
               >
-                {privacyHidden ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                <span key={privacyHidden ? 'priv-hide' : 'priv-show'} className="animate-pop-in inline-flex">
+                  {privacyHidden ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                </span>
               </button>
 
               <button
