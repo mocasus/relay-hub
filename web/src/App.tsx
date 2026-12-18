@@ -30,6 +30,8 @@ import {
   Send,
   Settings,
   ShieldCheck,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import type {
@@ -46,6 +48,15 @@ import type {
 } from '../../src/shared/types';
 import { api, getActiveWorkspaceId, setActiveWorkspaceId } from './api';
 import { applyModeFavicon } from './utils/modeFavicon';
+import {
+  getSfxEnabled,
+  getSfxVolume,
+  installGlobalSfxListener,
+  playSfx,
+  setSfxEnabled,
+  setSfxVolume,
+  type SfxVolume,
+} from './utils/sfx';
 import { RelayHubLogo } from './components/RelayHubLogo';
 import { Sidebar } from './components/Sidebar';
 import { ThemeIconSwap } from './components/ThemeIconSwap';
@@ -180,6 +191,7 @@ export function App() {
   const selectTab = useCallback((nextTab: TabKey) => {
     setTabState(([currTab]) => {
       if (currTab === nextTab) return [currTab, 0];
+      playSfx('water');
       const currIdx = NAV_ITEMS.findIndex((item) => item.key === currTab);
       const nextIdx = NAV_ITEMS.findIndex((item) => item.key === nextTab);
       return [nextTab, nextIdx >= currIdx ? 1 : -1];
@@ -207,6 +219,8 @@ export function App() {
     if (saved === 'blue' || saved === 'amber' || saved === 'violet' || saved === 'mono') return saved;
     return 'emerald';
   });
+  const [sfxEnabled, setSfxEnabledState] = useState<boolean>(() => getSfxEnabled());
+  const [sfxVolume, setSfxVolumeState] = useState<SfxVolume>(() => getSfxVolume());
   const [workspaces, setWorkspaces] = useState<WorkspaceRecord[]>([]);
   const [workspaceId, setWorkspaceId] = useState<string>(() => getActiveWorkspaceId());
   const [waAccounts, setWaAccounts] = useState<WhatsAppAccountRecord[]>([]);
@@ -296,6 +310,10 @@ export function App() {
   }, [accent]);
 
   useEffect(() => {
+    return installGlobalSfxListener();
+  }, []);
+
+  useEffect(() => {
     let active = true;
     void api
       .getAuthStatus()
@@ -365,6 +383,7 @@ export function App() {
   }, [modeMenuOpen]);
 
   const notify = useCallback((text: string, isError = false) => {
+    playSfx(isError ? 'error' : 'success');
     setNotice({ id: Date.now(), text, isError });
   }, []);
 
@@ -376,6 +395,7 @@ export function App() {
 
   const openQrFor = useCallback(
     (accountId?: string, label?: string) => {
+      playSfx('pop');
       const targetId = accountId || waAccounts[0]?.id || 'primary';
       const found = waAccounts.find((a) => a.id === targetId);
       setQrTarget({
@@ -586,6 +606,9 @@ export function App() {
         eventType = '*';
       }
       sseQueuedEventsRef.current.add(eventType);
+      if (eventType === 'delivery.delivered' || eventType === 'delivery.queued') {
+        playSfx('notify');
+      }
       if (document.hidden) {
         sseSkippedWhileHiddenRef.current = true;
         return;
@@ -644,7 +667,10 @@ export function App() {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setCmdInstant(true);
-        setCmdOpen((v) => !v);
+        setCmdOpen((v) => {
+          if (!v) playSfx('pop');
+          return !v;
+        });
         return;
       }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -740,14 +766,46 @@ export function App() {
     [overview]
   );
 
-  const handleToggleSidebar = useCallback(() => setSidebarCollapsed((v) => !v), []);
-  const handleTogglePrivacy = useCallback(() => setPrivacyHidden((v) => !v), []);
-  const handleToggleAutoPrivacy = useCallback(() => setAutoPrivacy((v) => !v), []);
+  const handleToggleSidebar = useCallback(() => {
+    setSidebarCollapsed((v) => {
+      playSfx(v ? 'toggleOn' : 'toggleOff');
+      return !v;
+    });
+  }, []);
+  const handleTogglePrivacy = useCallback(() => {
+    setPrivacyHidden((v) => {
+      playSfx(v ? 'toggleOff' : 'toggleOn');
+      return !v;
+    });
+  }, []);
+  const handleToggleAutoPrivacy = useCallback(() => {
+    setAutoPrivacy((v) => {
+      playSfx(v ? 'toggleOff' : 'toggleOn');
+      return !v;
+    });
+  }, []);
+  const handleToggleSfx = useCallback(() => {
+    setSfxEnabledState((prev) => {
+      const next = !prev;
+      setSfxEnabled(next);
+      if (next) playSfx('toggleOn', { force: true });
+      return next;
+    });
+  }, []);
+  const handleChangeSfxVolume = useCallback((next: SfxVolume) => {
+    setSfxVolume(next);
+    setSfxVolumeState(next);
+    playSfx('water', { force: true });
+  }, []);
   const handleOpenCommandPalette = useCallback(() => {
+    playSfx('pop');
     setCmdInstant(false);
     setCmdOpen(true);
   }, []);
-  const handleOpenTrakteer = useCallback(() => setTrakteerOpen(true), []);
+  const handleOpenTrakteer = useCallback(() => {
+    playSfx('pop');
+    setTrakteerOpen(true);
+  }, []);
   const handleReloadAll = useCallback(() => {
     void loadAll();
   }, [loadAll]);
@@ -803,6 +861,7 @@ export function App() {
       {({ resolved, toggleTheme }) => {
         const activeTheme: ThemeMode = resolved === 'light' ? 'light' : 'dark';
         const handleToggleTheme = () => {
+          playSfx(activeTheme === 'dark' ? 'toggleOn' : 'toggleOff');
           toggleTheme(activeTheme === 'dark' ? 'light' : 'dark');
         };
 
@@ -1004,7 +1063,24 @@ export function App() {
 
               <button
                 type="button"
-                onClick={() => setPrivacyHidden((v) => !v)}
+                data-sfx="none"
+                onClick={handleToggleSfx}
+                className={`inline-flex min-h-8 items-center justify-center rounded-lg px-2 text-xs transition-colors ${
+                  sfxEnabled
+                    ? 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
+                    : 'border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--fg-secondary)]/60 hover:text-[var(--fg-primary)]'
+                }`}
+                aria-pressed={sfxEnabled}
+                aria-label={sfxEnabled ? 'Matikan efek suara SFX' : 'Aktifkan efek suara SFX'}
+                title={sfxEnabled ? 'Efek Suara (SFX) Aktif — klik untuk bisukan' : 'Efek Suara (SFX) Bisu — klik untuk aktifkan'}
+              >
+                {sfxEnabled ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
+              </button>
+
+              <button
+                type="button"
+                data-sfx="none"
+                onClick={handleTogglePrivacy}
                 className={`inline-flex min-h-8 items-center justify-center rounded-lg px-2 text-xs transition-colors ${
                   privacyHidden
                     ? 'border border-[var(--border-strong)] bg-[var(--bg-active)] text-[var(--fg-primary)]'
@@ -1226,6 +1302,8 @@ export function App() {
                   autoPrivacy={autoPrivacy}
                   density={density}
                   accent={accent}
+                  sfxEnabled={sfxEnabled}
+                  sfxVolume={sfxVolume}
                   authEnabled={authStatus.enabled}
                   authSource={authStatus.source}
                   onAuthChanged={handleAuthChanged}
@@ -1233,6 +1311,8 @@ export function App() {
                   onToggleTheme={handleToggleTheme}
                   onTogglePrivacy={handleTogglePrivacy}
                   onToggleAutoPrivacy={handleToggleAutoPrivacy}
+                  onToggleSfx={handleToggleSfx}
+                  onChangeSfxVolume={handleChangeSfxVolume}
                   onChangeDensity={setDensity}
                   onChangeAccent={setAccent}
                   onOpenQr={openQrFor}
@@ -1309,6 +1389,7 @@ export function App() {
             density={density}
             accent={accent}
             privacyHidden={privacyHidden}
+            sfxEnabled={sfxEnabled}
             authEnabled={authStatus.enabled}
             workspaces={workspaces}
             activeWorkspaceId={workspaceId}
@@ -1322,8 +1403,9 @@ export function App() {
             onToggleTheme={handleToggleTheme}
             onChangeDensity={setDensity}
             onChangeAccent={setAccent}
-            onTogglePrivacy={() => setPrivacyHidden((v) => !v)}
-            onRefresh={() => void loadAll()}
+            onTogglePrivacy={handleTogglePrivacy}
+            onToggleSfx={handleToggleSfx}
+            onRefresh={handleReloadAll}
             onOpenQr={() => openQrFor()}
             onLockNow={() => void handleLogout()}
           />

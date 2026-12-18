@@ -25,6 +25,8 @@ import {
   Settings,
   ShieldCheck,
   Sun,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import type {
@@ -131,6 +133,7 @@ interface CommandPaletteProps {
   density: DensityMode;
   accent: AccentTheme;
   privacyHidden: boolean;
+  sfxEnabled: boolean;
   authEnabled: boolean;
   workspaces: WorkspaceRecord[];
   activeWorkspaceId: string;
@@ -145,6 +148,7 @@ interface CommandPaletteProps {
   onChangeDensity: (d: DensityMode) => void;
   onChangeAccent: (a: AccentTheme) => void;
   onTogglePrivacy: () => void;
+  onToggleSfx: () => void;
   onRefresh: () => void;
   onOpenQr: () => void;
   onLockNow: () => void;
@@ -159,6 +163,7 @@ export function CommandPalette({
   density,
   accent,
   privacyHidden,
+  sfxEnabled,
   authEnabled,
   workspaces,
   activeWorkspaceId,
@@ -173,6 +178,7 @@ export function CommandPalette({
   onChangeDensity,
   onChangeAccent,
   onTogglePrivacy,
+  onToggleSfx,
   onRefresh,
   onOpenQr,
   onLockNow,
@@ -228,6 +234,18 @@ export function CommandPalette({
         onSelect: onLockNow,
       });
     }
+
+    items.push({
+      id: 'act-sfx',
+      group: 'Aksi Cepat',
+      scope: 'actions',
+      label: sfxEnabled ? 'Matikan Efek Suara (SFX)' : 'Aktifkan Efek Suara (SFX)',
+      subtitle: sfxEnabled ? 'Bisukan suara klik, tab & notifikasi' : 'Nyalakan suara taktil antarmuka',
+      keywords: 'sfx suara sound audio mute unmute bisu bunyi',
+      icon: sfxEnabled ? VolumeX : Volume2,
+      active: sfxEnabled,
+      onSelect: onToggleSfx,
+    });
 
     for (const opt of ACCENT_OPTIONS) {
       items.push({
@@ -297,6 +315,7 @@ export function CommandPalette({
     density,
     accent,
     privacyHidden,
+    sfxEnabled,
     authEnabled,
     workspaces,
     activeWorkspaceId,
@@ -310,6 +329,7 @@ export function CommandPalette({
     onChangeDensity,
     onChangeAccent,
     onTogglePrivacy,
+    onToggleSfx,
     onRefresh,
     onOpenQr,
     onLockNow,

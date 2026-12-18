@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { api } from '../api';
 import type { ThemeMode } from '../App';
+import { playSfx } from '../utils/sfx';
 import { RelayHubLogo } from './RelayHubLogo';
 import { SpotlightCard } from './SpotlightCard';
 import { ThemeIconSwap } from './ThemeIconSwap';
@@ -45,6 +46,7 @@ export function LoginGate({ theme, onToggleTheme, onUnlocked }: LoginGateProps) 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (!password.trim()) {
+      playSfx('error');
       setError('Masukkan password atau PIN dashboard terlebih dahulu.');
       setShakeTick((t) => t + 1);
       inputRef.current?.focus();
@@ -54,12 +56,14 @@ export function LoginGate({ theme, onToggleTheme, onUnlocked }: LoginGateProps) 
     setError(null);
     try {
       await api.login(password);
+      playSfx('success');
       setUnlocked(true);
       setPassword('');
       window.setTimeout(() => {
         onUnlocked();
       }, 240);
     } catch (err) {
+      playSfx('error');
       setError(err instanceof Error ? err.message : 'Password atau PIN tidak cocok.');
       setShakeTick((t) => t + 1);
       window.requestAnimationFrame(() => {

@@ -16,6 +16,7 @@ import type {
   XCookieHealth,
 } from '../../../src/shared/types';
 import { api } from '../api';
+import { playSfx, type SfxVolume } from '../utils/sfx';
 import { PlatformIcon } from './PlatformIcon';
 import { TabSkeleton } from './TabSkeleton';
 import { SETTINGS_SECTIONS, type SettingsSectionId } from './settings/shared';
@@ -36,6 +37,8 @@ interface SettingsTabProps {
   autoPrivacy: boolean;
   density: 'comfortable' | 'compact';
   accent: 'emerald' | 'blue' | 'amber' | 'violet' | 'mono';
+  sfxEnabled: boolean;
+  sfxVolume: SfxVolume;
   authEnabled: boolean;
   authSource: 'env' | 'settings' | 'none';
   onAuthChanged: (next: { enabled: boolean; source: 'env' | 'settings' | 'none' }) => void;
@@ -43,6 +46,8 @@ interface SettingsTabProps {
   onToggleTheme: () => void;
   onTogglePrivacy: () => void;
   onToggleAutoPrivacy: () => void;
+  onToggleSfx: () => void;
+  onChangeSfxVolume: (v: SfxVolume) => void;
   onChangeDensity: (d: 'comfortable' | 'compact') => void;
   onChangeAccent: (a: 'emerald' | 'blue' | 'amber' | 'violet' | 'mono') => void;
   onOpenQr: (accountId?: string) => void;
@@ -58,6 +63,8 @@ export const SettingsTab = memo(function SettingsTab({
   autoPrivacy,
   density,
   accent,
+  sfxEnabled,
+  sfxVolume,
   authEnabled,
   authSource,
   onAuthChanged,
@@ -65,6 +72,8 @@ export const SettingsTab = memo(function SettingsTab({
   onToggleTheme,
   onTogglePrivacy,
   onToggleAutoPrivacy,
+  onToggleSfx,
+  onChangeSfxVolume,
   onChangeDensity,
   onChangeAccent,
   onOpenQr,
@@ -122,6 +131,7 @@ export const SettingsTab = memo(function SettingsTab({
   const selectSection = useCallback((nextId: SettingsSectionId) => {
     setSectionState(([currId]) => {
       if (currId === nextId) return [currId, 0];
+      playSfx('water');
       const currIdx = SETTINGS_SECTIONS.findIndex((s) => s.id === currId);
       const nextIdx = SETTINGS_SECTIONS.findIndex((s) => s.id === nextId);
       return [nextId, nextIdx >= currIdx ? 1 : -1];
@@ -341,6 +351,8 @@ export const SettingsTab = memo(function SettingsTab({
                 autoPrivacy={autoPrivacy}
                 density={density}
                 accent={accent}
+                sfxEnabled={sfxEnabled}
+                sfxVolume={sfxVolume}
                 authEnabled={authEnabled}
                 authSource={authSource}
                 onAuthChanged={onAuthChanged}
@@ -348,6 +360,8 @@ export const SettingsTab = memo(function SettingsTab({
                 onToggleTheme={onToggleTheme}
                 onTogglePrivacy={onTogglePrivacy}
                 onToggleAutoPrivacy={onToggleAutoPrivacy}
+                onToggleSfx={onToggleSfx}
+                onChangeSfxVolume={onChangeSfxVolume}
                 onChangeDensity={onChangeDensity}
                 onChangeAccent={onChangeAccent}
                 onNotify={onNotify}

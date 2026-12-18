@@ -18,8 +18,11 @@ import {
   Palette,
   Shield,
   Sun,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { api } from '../../api';
+import { playSfx, type SfxVolume } from '../../utils/sfx';
 import { ThemeIconSwap } from '../ThemeIconSwap';
 import { ACCENT_CHOICES, type AccentChoiceId } from './shared';
 
@@ -29,6 +32,8 @@ export interface SettingsAppearanceSectionProps {
   autoPrivacy: boolean;
   density: 'comfortable' | 'compact';
   accent: AccentChoiceId;
+  sfxEnabled: boolean;
+  sfxVolume: SfxVolume;
   authEnabled: boolean;
   authSource: 'env' | 'settings' | 'none';
   onAuthChanged: (next: { enabled: boolean; source: 'env' | 'settings' | 'none' }) => void;
@@ -36,6 +41,8 @@ export interface SettingsAppearanceSectionProps {
   onToggleTheme: () => void;
   onTogglePrivacy: () => void;
   onToggleAutoPrivacy: () => void;
+  onToggleSfx: () => void;
+  onChangeSfxVolume: (v: SfxVolume) => void;
   onChangeDensity: (d: 'comfortable' | 'compact') => void;
   onChangeAccent: (a: AccentChoiceId) => void;
   onNotify: (msg: string, isError?: boolean) => void;
@@ -47,6 +54,8 @@ export function SettingsAppearanceSection({
   autoPrivacy,
   density,
   accent,
+  sfxEnabled,
+  sfxVolume,
   authEnabled,
   authSource,
   onAuthChanged,
@@ -54,6 +63,8 @@ export function SettingsAppearanceSection({
   onToggleTheme,
   onTogglePrivacy,
   onToggleAutoPrivacy,
+  onToggleSfx,
+  onChangeSfxVolume,
   onChangeDensity,
   onChangeAccent,
   onNotify,
@@ -538,6 +549,112 @@ export function SettingsAppearanceSection({
                 );
               })}
             </div>
+          </div>
+
+          <div className="space-y-3 px-4 py-4">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex min-w-0 items-start gap-3">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--fg-primary)]">
+                  {sfxEnabled ? <Volume2 className="h-4 w-4 text-[var(--signal-live)]" /> : <VolumeX className="h-4 w-4" />}
+                </div>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-sm font-medium text-[var(--fg-primary)]">Efek Suara Interaksi (SFX)</p>
+                    <span
+                      style={
+                        sfxEnabled
+                          ? {
+                              color: 'var(--signal-live)',
+                              backgroundColor: 'var(--signal-live-bg)',
+                              borderColor: 'var(--signal-live-border)',
+                            }
+                          : undefined
+                      }
+                      className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2 py-0.5 font-mono text-[10px] text-[var(--fg-secondary)]"
+                    >
+                      {sfxEnabled ? 'Aktif' : 'Bisu'}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-xs text-[var(--fg-secondary)]">
+                    Suara taktil ringan (Web Audio sintetis 0 kB) untuk klik, perpindahan tab air, notifikasi, dan status.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                data-sfx="none"
+                aria-checked={sfxEnabled}
+                data-checked={sfxEnabled}
+                aria-label="Aktifkan efek suara SFX"
+                onClick={onToggleSfx}
+                className="toggle-switch"
+              >
+                <span className="toggle-switch-knob" />
+              </button>
+            </div>
+
+            {sfxEnabled && (
+              <div className="flex flex-col gap-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="mr-1 font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--fg-secondary)]">
+                    Tes SFX
+                  </span>
+                  {(
+                    [
+                      { id: 'water', label: 'Air / Tab' },
+                      { id: 'click', label: 'Klik' },
+                      { id: 'pop', label: 'Pop' },
+                      { id: 'success', label: 'Sukses' },
+                      { id: 'error', label: 'Error' },
+                    ] as const
+                  ).map((sample) => (
+                    <button
+                      key={sample.id}
+                      type="button"
+                      data-sfx="none"
+                      onClick={() => playSfx(sample.id, { force: true })}
+                      className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--fg-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]"
+                    >
+                      {sample.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="segmented-track shrink-0 self-start sm:self-auto">
+                  {(
+                    [
+                      { id: 'subtle', label: 'Halus' },
+                      { id: 'normal', label: 'Normal' },
+                      { id: 'crisp', label: 'Tegas' },
+                    ] as const
+                  ).map((vol) => {
+                    const active = sfxVolume === vol.id;
+                    return (
+                      <button
+                        key={vol.id}
+                        type="button"
+                        data-sfx="none"
+                        onClick={() => onChangeSfxVolume(vol.id)}
+                        className={`segmented-item relative !min-h-7 !px-2.5 !text-xs ${
+                          active ? 'text-[var(--fg-primary)]' : ''
+                        }`}
+                      >
+                        {active && (
+                          <motion.span
+                            layoutId="settings-sfx-vol-pill"
+                            transition={prefersReducedMotion ? transition.instant : spring.selection}
+                            aria-hidden="true"
+                            className="segmented-thumb-motion"
+                          />
+                        )}
+                        <span className="relative z-10">{vol.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </div>
