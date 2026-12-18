@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { memo, type ReactNode } from 'react';
 import { motion } from 'motion/react';
 import { Menu } from '@animate-ui/react/primitives/base-ui/menu';
 import { Tooltip } from '@animate-ui/react/primitives/base-ui/tooltip';
@@ -35,7 +35,6 @@ import type { TabKey, ThemeMode } from '../App';
 import { WorkspaceSwitcher } from './WorkspaceSwitcher';
 import { ThemeIconSwap } from './ThemeIconSwap';
 import { TrakteerMark } from './trakteer-shared';
-import { useFinePointer } from '../utils/useFinePointer';
 
 interface NavBadge {
   text: string;
@@ -45,6 +44,7 @@ interface NavBadge {
 interface SidebarProps {
   tab: TabKey;
   onSelectTab: (tab: TabKey) => void;
+  onPrefetchTab?: (tab: TabKey) => void;
   getCount: (key: TabKey) => NavBadge | null;
   collapsed: boolean;
   onToggleCollapse: () => void;
@@ -158,9 +158,10 @@ function RailTooltip({
   );
 }
 
-export function Sidebar({
+export const Sidebar = memo(function Sidebar({
   tab,
   onSelectTab,
+  onPrefetchTab,
   getCount,
   collapsed,
   onToggleCollapse,
@@ -182,9 +183,7 @@ export function Sidebar({
   onNotify,
 }: SidebarProps) {
   const prefersReducedMotion = useShouldReduceMotion();
-  const hasFinePointer = useFinePointer();
   const { spring, transition } = useMotionTokens();
-  const [hoveredTab, setHoveredTab] = useState<TabKey | null>(null);
   const activeModeMeta = ENGINE_MODES.find((m) => m.key === relayMode) ?? ENGINE_MODES[0];
 
   return (
@@ -275,7 +274,6 @@ export function Sidebar({
           {/* Airy Borderless Navigation List with Liquid Glass Glide & Water Ripple */}
           <nav
             aria-label="Navigasi utama"
-            onMouseLeave={() => setHoveredTab(null)}
             className={`no-scrollbar flex-1 overflow-y-auto pt-2 pb-4 ${
               collapsed ? 'px-2.5' : 'px-3'
             }`}
@@ -301,7 +299,6 @@ export function Sidebar({
                   <div className="space-y-0.5">
                     {group.items.map(({ key, label, shortcut, icon: Icon }) => {
                       const active = tab === key;
-                      const hovered = hasFinePointer && hoveredTab === key && !active;
                       const badge = getCount(key);
                       return (
                         <RailTooltip
@@ -312,19 +309,9 @@ export function Sidebar({
                         >
                           <div
                             className="relative w-full"
-                            onMouseEnter={hasFinePointer ? () => setHoveredTab(key) : undefined}
+                            onMouseEnter={onPrefetchTab ? () => onPrefetchTab(key) : undefined}
+                            onFocus={onPrefetchTab ? () => onPrefetchTab(key) : undefined}
                           >
-                            {hovered && (
-                              <motion.span
-                                layoutId="sidebar-hover-pill"
-                                transition={
-                                  prefersReducedMotion ? transition.instant : spring.highlight
-                                }
-                                aria-hidden="true"
-                                className="sidebar-hover-pill"
-                              />
-                            )}
-
                             {active && (
                               <>
                                 <motion.span
@@ -361,7 +348,7 @@ export function Sidebar({
                               } ${
                                 active
                                   ? 'font-medium text-[var(--fg-primary)]'
-                                  : 'font-normal text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
+                                  : 'font-normal text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
                               }`}
                             >
                               <RippleButtonRipples scale={9} className="liquid-ripple-wave" />
@@ -664,4 +651,4 @@ export function Sidebar({
       </Tooltip.Provider>
     </ReducedMotionConfig>
   );
-}
+});

@@ -45,11 +45,11 @@ function DrawerInner({ open, title, subtitle, wide = false, onClose, children }:
       {open && (
         <motion.div
           key="drawer-backdrop"
-          initial={{ backgroundColor: 'rgb(0 0 0 / 0)', backdropFilter: 'blur(0px)' }}
-          animate={{ backgroundColor: 'rgb(0 0 0 / 0.68)', backdropFilter: 'blur(4px)' }}
-          exit={{ backgroundColor: 'rgb(0 0 0 / 0)', backdropFilter: 'blur(0px)' }}
-          transition={{ duration: 0.22, ease: EASE_OUT }}
-          className="fixed inset-0 z-50 flex justify-end"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.18, ease: EASE_OUT }}
+          className="fixed inset-0 z-50 flex justify-end bg-black/68"
           role="dialog"
           aria-modal="true"
           aria-labelledby="drawer-heading"

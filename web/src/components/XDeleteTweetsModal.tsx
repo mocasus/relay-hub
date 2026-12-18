@@ -555,11 +555,11 @@ function XDeleteTweetsModalInner({ open, onClose, onNotify }: XDeleteTweetsModal
       {open && (
         <motion.div
           key="x-cleaner-overlay"
-          initial={{ backgroundColor: 'rgb(0 0 0 / 0)', backdropFilter: 'blur(0px)' }}
-          animate={{ backgroundColor: 'rgb(0 0 0 / 0.72)', backdropFilter: 'blur(6px)' }}
-          exit={{ backgroundColor: 'rgb(0 0 0 / 0)', backdropFilter: 'blur(0px)' }}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
           transition={BACKDROP_TRANSITION}
-          className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-5"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/74 p-2.5 sm:p-5"
           role="alertdialog"
           aria-modal="true"
           aria-labelledby="x-cleaner-modal-title"
@@ -905,14 +905,9 @@ function XDeleteTweetsModalInner({ open, onClose, onNotify }: XDeleteTweetsModal
                               {advancedOpen && (
                                 <motion.div
                                   key="advanced-filters-body"
-                                  initial={{ height: 0, opacity: 0, filter: blur.disclosure }}
-                                  animate={{
-                                    height: 'auto',
-                                    opacity: 1,
-                                    filter: 'blur(0px)',
-                                    transitionEnd: { filter: 'none' },
-                                  }}
-                                  exit={{ height: 0, opacity: 0, filter: blur.disclosure }}
+                                  initial={{ height: 0, opacity: 0 }}
+                                  animate={{ height: 'auto', opacity: 1 }}
+                                  exit={{ height: 0, opacity: 0 }}
                                   transition={disclosureTransition}
                                   style={{ overflow: 'hidden' }}
                                 >

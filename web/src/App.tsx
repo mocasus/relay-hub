@@ -5,9 +5,7 @@ import { ThemeToggler } from '@animate-ui/react/primitives/effects/theme-toggler
 import { RippleButton, RippleButtonRipples } from '@animate-ui/react/primitives/buttons/ripple';
 import {
   ReducedMotionConfig,
-  blur,
   scale,
-  shift,
   useMotionTokens,
   useShouldReduceMotion,
 } from '@animate-ui/react/utils/motion';
@@ -59,30 +57,31 @@ import { LoginGate } from './components/LoginGate';
 import { TabSkeleton } from './components/TabSkeleton';
 import { TrakteerMark } from './components/trakteer-shared';
 
-const ComposeTab = lazy(() =>
-  import('./components/ComposeTab').then((m) => ({ default: m.ComposeTab }))
-);
-const SourcesTab = lazy(() =>
-  import('./components/SourcesTab').then((m) => ({ default: m.SourcesTab }))
-);
-const DestinationsTab = lazy(() =>
-  import('./components/DestinationsTab').then((m) => ({ default: m.DestinationsTab }))
-);
-const RoutesTab = lazy(() =>
-  import('./components/RoutesTab').then((m) => ({ default: m.RoutesTab }))
-);
-const QueueTab = lazy(() =>
-  import('./components/QueueTab').then((m) => ({ default: m.QueueTab }))
-);
-const AnalyticsTab = lazy(() =>
-  import('./components/AnalyticsTab').then((m) => ({ default: m.AnalyticsTab }))
-);
-const PhoneLookupTab = lazy(() =>
-  import('./components/PhoneLookupTab').then((m) => ({ default: m.PhoneLookupTab }))
-);
-const SettingsTab = lazy(() =>
-  import('./components/SettingsTab').then((m) => ({ default: m.SettingsTab }))
-);
+const loadComposeTab = () =>
+  import('./components/ComposeTab').then((m) => ({ default: m.ComposeTab }));
+const loadSourcesTab = () =>
+  import('./components/SourcesTab').then((m) => ({ default: m.SourcesTab }));
+const loadDestinationsTab = () =>
+  import('./components/DestinationsTab').then((m) => ({ default: m.DestinationsTab }));
+const loadRoutesTab = () =>
+  import('./components/RoutesTab').then((m) => ({ default: m.RoutesTab }));
+const loadQueueTab = () =>
+  import('./components/QueueTab').then((m) => ({ default: m.QueueTab }));
+const loadAnalyticsTab = () =>
+  import('./components/AnalyticsTab').then((m) => ({ default: m.AnalyticsTab }));
+const loadPhoneLookupTab = () =>
+  import('./components/PhoneLookupTab').then((m) => ({ default: m.PhoneLookupTab }));
+const loadSettingsTab = () =>
+  import('./components/SettingsTab').then((m) => ({ default: m.SettingsTab }));
+
+const ComposeTab = lazy(loadComposeTab);
+const SourcesTab = lazy(loadSourcesTab);
+const DestinationsTab = lazy(loadDestinationsTab);
+const RoutesTab = lazy(loadRoutesTab);
+const QueueTab = lazy(loadQueueTab);
+const AnalyticsTab = lazy(loadAnalyticsTab);
+const PhoneLookupTab = lazy(loadPhoneLookupTab);
+const SettingsTab = lazy(loadSettingsTab);
 const CommandPalette = lazy(() =>
   import('./components/CommandPalette').then((m) => ({ default: m.CommandPalette }))
 );
@@ -92,6 +91,27 @@ const QrModal = lazy(() =>
 const TrakteerModal = lazy(() =>
   import('./components/TrakteerModal').then((m) => ({ default: m.TrakteerModal }))
 );
+
+const TAB_PREFETCHERS: Partial<Record<TabKey, () => Promise<unknown>>> = {
+  compose: loadComposeTab,
+  sources: loadSourcesTab,
+  destinations: loadDestinationsTab,
+  routes: loadRoutesTab,
+  queue: loadQueueTab,
+  analytics: loadAnalyticsTab,
+  lookup: loadPhoneLookupTab,
+  settings: loadSettingsTab,
+};
+const prefetchedTabs = new Set<TabKey>();
+function prefetchTabChunk(key: TabKey): void {
+  if (prefetchedTabs.has(key)) return;
+  const loader = TAB_PREFETCHERS[key];
+  if (!loader) return;
+  prefetchedTabs.add(key);
+  void loader().catch(() => {
+    prefetchedTabs.delete(key);
+  });
+}
 
 export type TabKey =
   | 'overview'
@@ -197,7 +217,7 @@ export function App() {
   const [deliveries, setDeliveries] = useState<DeliveryRecord[]>([]);
   const [deliveryCounts, setDeliveryCounts] = useState<DeliveryStatusCounts | null>(null);
   const [queueFilter, setQueueFilter] = useState<DeliveryStatus | ''>('');
-  const [queueLimit, setQueueLimit] = useState<number>(100);
+  const [queueLimit, setQueueLimit] = useState<number>(50);
   const [loading, setLoading] = useState(false);
   const [switchingMode, setSwitchingMode] = useState(false);
   const [optimisticMode, setOptimisticMode] = useState<RelayMode | null>(null);
@@ -226,9 +246,15 @@ export function App() {
     source: 'env' | 'settings' | 'none';
   }>({ checked: false, enabled: false, authenticated: true, source: 'none' });
   const modeMenuRef = useRef<HTMLDivElement | null>(null);
+  const tabRef = useRef<TabKey>(tab);
+  tabRef.current = tab;
+  const queueFilterRef = useRef<DeliveryStatus | ''>(queueFilter);
+  queueFilterRef.current = queueFilter;
+  const queueLimitRef = useRef<number>(queueLimit);
+  queueLimitRef.current = queueLimit;
   const sseInFlightRef = useRef(false);
   const sseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const sseQueuedRef = useRef(false);
+  const sseQueuedEventsRef = useRef<Set<string>>(new Set());
   const sseSkippedWhileHiddenRef = useRef(false);
 
   useEffect(() => {
@@ -361,47 +387,146 @@ export function App() {
     [waAccounts]
   );
 
-  const loadAll = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [wsRes, waRes, ov, src, dst, rts, dlv] = await Promise.all([
-        api.listWorkspaces().catch(() => ({ workspaces: [] as WorkspaceRecord[] })),
-        api.listWaAccounts().catch(() => ({ accounts: [] as WhatsAppAccountRecord[] })),
-        api.getOverview(),
-        api.listSources(),
-        api.listDestinations(),
-        api.listRoutes(),
-        api.listDeliveries(queueFilter || undefined, queueLimit),
-      ]);
-      if (wsRes.workspaces.length > 0) setWorkspaces(wsRes.workspaces);
-      setWaAccounts(waRes.accounts);
-      setOverview(ov);
-      setOptimisticMode(null);
-      setSources(src.sources);
-      setDestinations(dst.destinations);
-      setRoutes(rts.routes);
-      setDeliveries(dlv.deliveries);
-      if (dlv.counts) setDeliveryCounts(dlv.counts);
-    } catch (err) {
-      notify(err instanceof Error ? err.message : String(err), true);
-    } finally {
-      setLoading(false);
-    }
-  }, [queueFilter, queueLimit, notify]);
+  const loadDeliveries = useCallback(
+    async (opts?: { silent?: boolean }) => {
+      const silent = opts?.silent ?? false;
+      if (!silent) setLoading(true);
+      try {
+        const dlv = await api.listDeliveries(queueFilterRef.current || undefined, queueLimitRef.current);
+        setDeliveries(dlv.deliveries);
+        if (dlv.counts) setDeliveryCounts(dlv.counts);
+      } catch (err) {
+        if (!silent) notify(err instanceof Error ? err.message : String(err), true);
+      } finally {
+        if (!silent) setLoading(false);
+      }
+    },
+    [notify]
+  );
+
+  const loadAll = useCallback(
+    async (opts?: { silent?: boolean; includeWorkspaces?: boolean }) => {
+      const silent = opts?.silent ?? false;
+      const includeWorkspaces = opts?.includeWorkspaces ?? true;
+      const needDeliveries = tabRef.current === 'queue';
+      if (!silent) setLoading(true);
+      try {
+        const [wsRes, waRes, ov, src, dst, rts, dlv] = await Promise.all([
+          includeWorkspaces
+            ? api.listWorkspaces().catch(() => ({ workspaces: [] as WorkspaceRecord[] }))
+            : Promise.resolve(null),
+          api.listWaAccounts().catch(() => ({ accounts: [] as WhatsAppAccountRecord[] })),
+          api.getOverview(),
+          api.listSources(),
+          api.listDestinations(),
+          api.listRoutes(),
+          needDeliveries
+            ? api.listDeliveries(queueFilterRef.current || undefined, queueLimitRef.current)
+            : Promise.resolve(null),
+        ]);
+        if (wsRes && wsRes.workspaces.length > 0) setWorkspaces(wsRes.workspaces);
+        setWaAccounts(waRes.accounts);
+        setOverview(ov);
+        setOptimisticMode(null);
+        setSources(src.sources);
+        setDestinations(dst.destinations);
+        setRoutes(rts.routes);
+        if (dlv) {
+          setDeliveries(dlv.deliveries);
+          if (dlv.counts) setDeliveryCounts(dlv.counts);
+        }
+      } catch (err) {
+        if (!silent) notify(err instanceof Error ? err.message : String(err), true);
+      } finally {
+        if (!silent) setLoading(false);
+      }
+    },
+    [notify]
+  );
+
+  const refreshForSseEvents = useCallback(
+    async (types: Set<string>) => {
+      const hasAll = types.size === 0 || types.has('*');
+      const wantDelivery =
+        hasAll || Array.from(types).some((t) => t.startsWith('delivery.') || t.startsWith('broadcast.'));
+      const wantWa = hasAll || Array.from(types).some((t) => t.startsWith('whatsapp.'));
+      const wantSource = hasAll || Array.from(types).some((t) => t.startsWith('source.'));
+      const wantDest = hasAll || Array.from(types).some((t) => t.startsWith('destination.'));
+      const wantRoute = hasAll || Array.from(types).some((t) => t.startsWith('route.'));
+      const wantWorkspace = Array.from(types).some((t) => t.startsWith('workspace.'));
+
+      const tasks: Array<Promise<unknown>> = [
+        api.getOverview().then((ov) => {
+          setOverview(ov);
+          setOptimisticMode(null);
+        }),
+      ];
+
+      if (wantWa) {
+        tasks.push(
+          api
+            .listWaAccounts()
+            .then((waRes) => setWaAccounts(waRes.accounts))
+            .catch(() => {})
+        );
+      }
+      if (wantSource) {
+        tasks.push(api.listSources().then((res) => setSources(res.sources)).catch(() => {}));
+      }
+      if (wantDest) {
+        tasks.push(
+          api.listDestinations().then((res) => setDestinations(res.destinations)).catch(() => {})
+        );
+      }
+      if (wantRoute) {
+        tasks.push(api.listRoutes().then((res) => setRoutes(res.routes)).catch(() => {}));
+      }
+      if (wantWorkspace) {
+        tasks.push(
+          api
+            .listWorkspaces()
+            .then((res) => {
+              if (res.workspaces.length > 0) setWorkspaces(res.workspaces);
+            })
+            .catch(() => {})
+        );
+      }
+      if (wantDelivery && tabRef.current === 'queue') {
+        tasks.push(
+          api
+            .listDeliveries(queueFilterRef.current || undefined, queueLimitRef.current)
+            .then((dlv) => {
+              setDeliveries(dlv.deliveries);
+              if (dlv.counts) setDeliveryCounts(dlv.counts);
+            })
+            .catch(() => {})
+        );
+      }
+
+      await Promise.all(tasks);
+    },
+    []
+  );
 
   const handleSelectWorkspace = useCallback(
     (nextId: string) => {
       setActiveWorkspaceId(nextId);
       setWorkspaceId(nextId);
-      void loadAll();
+      void loadAll({ includeWorkspaces: true });
     },
     [loadAll]
   );
 
   useEffect(() => {
     if (!authStatus.checked || !authStatus.authenticated) return;
-    void loadAll();
+    void loadAll({ includeWorkspaces: true });
   }, [loadAll, authStatus.checked, authStatus.authenticated]);
+
+  // Fetch deliveries lazily only when Queue tab is open or its filter/limit changes
+  useEffect(() => {
+    if (!authStatus.checked || !authStatus.authenticated || tab !== 'queue') return;
+    void loadDeliveries();
+  }, [authStatus.checked, authStatus.authenticated, tab, queueFilter, queueLimit, loadDeliveries]);
 
   useEffect(() => {
     if (!authStatus.checked || !authStatus.authenticated) return;
@@ -421,7 +546,7 @@ export function App() {
       sseTimerRef.current = setTimeout(() => {
         sseTimerRef.current = null;
         runLoad();
-      }, 500);
+      }, 1200);
     }
 
     function runLoad() {
@@ -431,26 +556,36 @@ export function App() {
         return;
       }
       if (sseInFlightRef.current) {
-        sseQueuedRef.current = true;
         return;
       }
+      const batch = new Set(sseQueuedEventsRef.current);
+      sseQueuedEventsRef.current.clear();
       sseInFlightRef.current = true;
-      void loadAll()
+      void refreshForSseEvents(batch)
         .catch(() => {})
         .finally(() => {
           sseInFlightRef.current = false;
           if (disposed) {
-            sseQueuedRef.current = false;
+            sseQueuedEventsRef.current.clear();
             return;
           }
-          if (sseQueuedRef.current) {
-            sseQueuedRef.current = false;
+          if (sseQueuedEventsRef.current.size > 0) {
             schedule();
           }
         });
     }
 
-    evtSource.onmessage = () => {
+    evtSource.onmessage = (msg) => {
+      let eventType = '*';
+      try {
+        const parsed = JSON.parse(msg.data) as { type?: unknown };
+        if (typeof parsed?.type === 'string' && parsed.type) {
+          eventType = parsed.type;
+        }
+      } catch {
+        eventType = '*';
+      }
+      sseQueuedEventsRef.current.add(eventType);
       if (document.hidden) {
         sseSkippedWhileHiddenRef.current = true;
         return;
@@ -469,10 +604,11 @@ export function App() {
     return () => {
       disposed = true;
       clearTimer();
+      sseQueuedEventsRef.current.clear();
       document.removeEventListener('visibilitychange', onVisibilityChange);
       evtSource.close();
     };
-  }, [loadAll, authStatus.checked, authStatus.authenticated]);
+  }, [refreshForSseEvents, authStatus.checked, authStatus.authenticated]);
 
   const handleSyncSourceFromCmd = useCallback(
     async (source: SourceRecord) => {
@@ -586,20 +722,61 @@ export function App() {
     [relayMode, switchingMode, notify, loadAll]
   );
 
-  function getCount(key: TabKey): { text: string; danger?: boolean } | null {
-    if (!overview) return null;
-    if (key === 'sources' && overview.counts.sources > 0) return { text: String(overview.counts.sources) };
-    if (key === 'destinations' && overview.counts.destinations > 0) {
-      return { text: String(overview.counts.destinations) };
-    }
-    if (key === 'routes' && overview.counts.routes > 0) return { text: String(overview.counts.routes) };
-    if (key === 'queue') {
-      if (overview.counts.failed > 0) return { text: String(overview.counts.failed), danger: true };
-      const pending = overview.counts.pending + overview.counts.drafts;
-      if (pending > 0) return { text: String(pending) };
-    }
-    return null;
-  }
+  const getCount = useCallback(
+    (key: TabKey): { text: string; danger?: boolean } | null => {
+      if (!overview) return null;
+      if (key === 'sources' && overview.counts.sources > 0) return { text: String(overview.counts.sources) };
+      if (key === 'destinations' && overview.counts.destinations > 0) {
+        return { text: String(overview.counts.destinations) };
+      }
+      if (key === 'routes' && overview.counts.routes > 0) return { text: String(overview.counts.routes) };
+      if (key === 'queue') {
+        if (overview.counts.failed > 0) return { text: String(overview.counts.failed), danger: true };
+        const pending = overview.counts.pending + overview.counts.drafts;
+        if (pending > 0) return { text: String(pending) };
+      }
+      return null;
+    },
+    [overview]
+  );
+
+  const handleToggleSidebar = useCallback(() => setSidebarCollapsed((v) => !v), []);
+  const handleTogglePrivacy = useCallback(() => setPrivacyHidden((v) => !v), []);
+  const handleToggleAutoPrivacy = useCallback(() => setAutoPrivacy((v) => !v), []);
+  const handleOpenCommandPalette = useCallback(() => {
+    setCmdInstant(false);
+    setCmdOpen(true);
+  }, []);
+  const handleOpenTrakteer = useCallback(() => setTrakteerOpen(true), []);
+  const handleReloadAll = useCallback(() => {
+    void loadAll();
+  }, [loadAll]);
+  const handleSelectMode = useCallback(
+    (mode: RelayMode) => {
+      void handleModeChange(mode);
+    },
+    [handleModeChange]
+  );
+  const handleLockNow = useCallback(() => {
+    void handleLogout();
+  }, [handleLogout]);
+  const handleOpenPrimaryQr = useCallback(() => openQrFor(), [openQrFor]);
+  const handleOpenSettingsTab = useCallback(() => selectTab('settings'), [selectTab]);
+  const handleNavigateRoutes = useCallback(() => selectTab('routes'), [selectTab]);
+  const handleLoadMoreQueue = useCallback(() => {
+    setQueueLimit((prev) => Math.min(200, prev + 50));
+  }, []);
+  const handleAuthChanged = useCallback(
+    (next: { enabled: boolean; source: 'env' | 'settings' | 'none' }) => {
+      setAuthStatus({
+        checked: true,
+        enabled: next.enabled,
+        source: next.source,
+        authenticated: true,
+      });
+    },
+    []
+  );
 
   if (!authStatus.checked) {
     return (
@@ -609,34 +786,11 @@ export function App() {
     );
   }
 
-  const workspaceTabVariants = {
-    initial: (dir: number) =>
-      prefersReducedMotion
-        ? { opacity: 0, filter: blur.disclosure }
-        : {
-            opacity: 0,
-            y: dir * shift.tabs,
-            scale: 0.994,
-            filter: blur.disclosure,
-          },
-    animate: {
-      opacity: 1,
-      y: 0,
-      scale: 1,
-      filter: 'blur(0px)',
-      transition: transition.panelIn,
-    },
-    exit: (dir: number) =>
-      prefersReducedMotion
-        ? { opacity: 0, filter: blur.disclosure, transition: transition.panelOut }
-        : {
-            opacity: 0,
-            y: dir * -Math.round(shift.tabs * 0.65),
-            scale: 0.996,
-            filter: blur.disclosure,
-            transition: transition.panelOut,
-          },
-  };
+  const tabAnimClass = prefersReducedMotion
+    ? ''
+    : tabDir < 0
+      ? 'animate-panel-up'
+      : 'animate-panel-down';
 
   return (
     <ReducedMotionConfig>
@@ -670,24 +824,22 @@ export function App() {
             <Sidebar
               tab={tab}
               onSelectTab={selectTab}
+              onPrefetchTab={prefetchTabChunk}
               getCount={getCount}
               collapsed={sidebarCollapsed}
-              onToggleCollapse={() => setSidebarCollapsed((v) => !v)}
+              onToggleCollapse={handleToggleSidebar}
               relayMode={relayMode}
               switchingMode={switchingMode}
-              onSelectMode={(mode) => void handleModeChange(mode)}
+              onSelectMode={handleSelectMode}
               workspaces={workspaces}
               workspaceId={workspaceId}
               onSelectWorkspace={handleSelectWorkspace}
-              onWorkspaceChanged={() => void loadAll()}
-              onOpenCommandPalette={() => {
-                setCmdInstant(false);
-                setCmdOpen(true);
-              }}
-              onOpenTrakteer={() => setTrakteerOpen(true)}
+              onWorkspaceChanged={handleReloadAll}
+              onOpenCommandPalette={handleOpenCommandPalette}
+              onOpenTrakteer={handleOpenTrakteer}
               githubStats={githubStats}
               authEnabled={authStatus.enabled}
-              onLockNow={() => void handleLogout()}
+              onLockNow={handleLockNow}
               theme={activeTheme}
               onToggleTheme={handleToggleTheme}
               isMac={isMac}
@@ -701,8 +853,8 @@ export function App() {
         }`}
       >
         <div className="main-stage flex min-h-dvh flex-1 flex-col bg-[var(--bg-canvas)] lg:min-h-[calc(100dvh-16px)] lg:rounded-2xl lg:border lg:border-[var(--border-hairline)] lg:shadow-[0_1px_3px_rgba(0,0,0,0.22)]">
-        {/* Frosted Architectural Top Bar */}
-        <header className="sticky top-0 z-30 border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)]/78 backdrop-blur-md lg:rounded-t-2xl">
+        {/* Crisp Architectural Top Bar (zero continuous scroll backdrop-blur overhead) */}
+        <header className="sticky top-0 z-30 border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)]/96 lg:rounded-t-2xl">
           <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-2 px-4 sm:gap-3 sm:px-8">
             <div className="flex min-w-0 items-center gap-3">
               <span className="shrink-0 sm:hidden">
@@ -961,15 +1113,7 @@ export function App() {
 
         <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-6 sm:px-8 sm:py-8">
           <div className="relative overflow-x-clip">
-            <AnimatePresence mode="wait" initial={false} custom={tabDir}>
-              <motion.div
-                key={tab}
-                custom={tabDir}
-                variants={workspaceTabVariants}
-                initial="initial"
-                animate="animate"
-                exit="exit"
-              >
+            <div key={tab} className={tabAnimClass}>
             {tab === 'overview' && (
               <OverviewTab
                 overview={overview}
@@ -979,10 +1123,10 @@ export function App() {
                 loading={loading}
                 relayMode={relayMode}
                 privacyHidden={privacyHidden}
-                onTogglePrivacy={() => setPrivacyHidden((v) => !v)}
+                onTogglePrivacy={handleTogglePrivacy}
                 onRefresh={loadAll}
-                onOpenQr={() => openQrFor()}
-                onNavigate={(target) => selectTab(target)}
+                onOpenQr={handleOpenPrimaryQr}
+                onNavigate={selectTab}
                 onNotify={notify}
               />
             )}
@@ -1004,7 +1148,7 @@ export function App() {
                 <ComposeTab
                   key={workspaceId}
                   destinations={destinations}
-                  onReloadAll={() => void loadAll()}
+                  onReloadAll={handleReloadAll}
                   onNotify={notify}
                 />
               )}
@@ -1015,8 +1159,8 @@ export function App() {
                   destinations={destinations}
                   xConfigured={xConfigured}
                   privacyHidden={privacyHidden}
-                  onOpenSettings={() => selectTab('settings')}
-                  onReload={() => void loadAll()}
+                  onOpenSettings={handleOpenSettingsTab}
+                  onReload={handleReloadAll}
                   onNotify={notify}
                 />
               )}
@@ -1029,9 +1173,9 @@ export function App() {
                   waAccounts={waAccounts}
                   whatsappStatus={wa ?? null}
                   privacyHidden={privacyHidden}
-                  onOpenQr={(accId) => openQrFor(accId)}
-                  onNavigateRoutes={() => selectTab('routes')}
-                  onReload={() => void loadAll()}
+                  onOpenQr={openQrFor}
+                  onNavigateRoutes={handleNavigateRoutes}
+                  onReload={handleReloadAll}
                   onNotify={notify}
                 />
               )}
@@ -1041,7 +1185,7 @@ export function App() {
                   routes={routes}
                   sources={sources}
                   destinations={destinations}
-                  onReload={() => void loadAll()}
+                  onReload={handleReloadAll}
                   onNotify={notify}
                 />
               )}
@@ -1056,7 +1200,7 @@ export function App() {
                   limit={queueLimit}
                   loading={loading}
                   onFilterChange={setQueueFilter}
-                  onLoadMore={() => setQueueLimit((prev) => Math.min(200, prev + 50))}
+                  onLoadMore={handleLoadMoreQueue}
                   onReload={loadAll}
                   onNotify={notify}
                 />
@@ -1084,28 +1228,20 @@ export function App() {
                   accent={accent}
                   authEnabled={authStatus.enabled}
                   authSource={authStatus.source}
-                  onAuthChanged={(next) =>
-                    setAuthStatus({
-                      checked: true,
-                      enabled: next.enabled,
-                      source: next.source,
-                      authenticated: true,
-                    })
-                  }
-                  onLockNow={() => void handleLogout()}
+                  onAuthChanged={handleAuthChanged}
+                  onLockNow={handleLockNow}
                   onToggleTheme={handleToggleTheme}
-                  onTogglePrivacy={() => setPrivacyHidden((v) => !v)}
-                  onToggleAutoPrivacy={() => setAutoPrivacy((v) => !v)}
+                  onTogglePrivacy={handleTogglePrivacy}
+                  onToggleAutoPrivacy={handleToggleAutoPrivacy}
                   onChangeDensity={setDensity}
                   onChangeAccent={setAccent}
-                  onOpenQr={(accId) => openQrFor(accId)}
-                  onSaved={() => void loadAll()}
+                  onOpenQr={openQrFor}
+                  onSaved={handleReloadAll}
                   onNotify={notify}
                 />
               )}
             </Suspense>
-              </motion.div>
-            </AnimatePresence>
+            </div>
           </div>
         </main>
         </div>
@@ -1127,7 +1263,7 @@ export function App() {
                 backgroundColor: 'var(--bg-surface)',
                 color: 'var(--fg-primary)',
               }}
-              className="toast-shell fixed right-4 bottom-4 left-4 z-50 overflow-hidden rounded-xl border px-4 py-3 text-sm shadow-2xl backdrop-blur-md sm:left-auto sm:w-full sm:max-w-md"
+              className="toast-shell fixed right-4 bottom-4 left-4 z-50 overflow-hidden rounded-xl border px-4 py-3 text-sm shadow-2xl sm:left-auto sm:w-full sm:max-w-md"
             >
               <div className="flex items-start justify-between gap-3">
                 <div className="flex min-w-0 flex-1 items-start gap-2.5">

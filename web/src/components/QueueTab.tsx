@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { Fragment, memo, useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import {
@@ -191,7 +191,51 @@ function FormattedMessageBody({ text }: { text: string }) {
   );
 }
 
-export function QueueTab({
+/** Isolated 1-second leaf ticker so countdown badges never re-render the entire Queue list */
+const LiveCountdownPill = memo(function LiveCountdownPill({
+  nextAttemptAt,
+  attempts,
+  variant = 'pill',
+}: {
+  nextAttemptAt: string | null | undefined;
+  attempts: number;
+  variant?: 'pill' | 'inline';
+}) {
+  const [text, setText] = useState<string | null>(() => formatCountdown(nextAttemptAt, Date.now()));
+
+  useEffect(() => {
+    const update = () => {
+      const next = formatCountdown(nextAttemptAt, Date.now());
+      setText(next);
+      return Boolean(next);
+    };
+    if (!update()) return;
+    const timer = window.setInterval(() => {
+      if (!update()) window.clearInterval(timer);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [nextAttemptAt]);
+
+  if (!text) return null;
+  if (variant === 'inline') {
+    return (
+      <span className="font-mono text-[11px] tabular-nums text-[var(--signal-warn)]">
+        ({text})
+      </span>
+    );
+  }
+  return (
+    <span
+      title={`Dijadwalkan pada ${formatTime(nextAttemptAt)}`}
+      className="inline-flex items-center gap-1 rounded-full border border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)] px-2 py-0.5 font-mono text-[10px] font-medium tabular-nums text-[var(--signal-warn)]"
+    >
+      <Clock className="h-2.5 w-2.5 shrink-0" />
+      {attempts > 0 ? `Retry ${text}` : text}
+    </span>
+  );
+});
+
+export const QueueTab = memo(function QueueTab({
   deliveries,
   counts: serverCounts,
   sources = [],
@@ -220,22 +264,6 @@ export function QueueTab({
   const [drawerDraftText, setDrawerDraftText] = useState('');
   const [drawerEditingDraft, setDrawerEditingDraft] = useState(false);
   const [activeMediaIdx, setActiveMediaIdx] = useState(0);
-
-  // Single shared 1-second ticker for live countdown pills
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  const hasFuturePending = useMemo(
-    () =>
-      deliveries.some(
-        (d) => d.status === 'PENDING' && Boolean(formatCountdown(d.nextAttemptAt, nowMs))
-      ),
-    [deliveries, nowMs]
-  );
-
-  useEffect(() => {
-    if (!hasFuturePending) return;
-    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [hasFuturePending]);
 
   // Fallback counts when serverCounts not yet received
   const resolvedCounts: DeliveryStatusCounts = useMemo(() => {
@@ -786,8 +814,8 @@ export function QueueTab({
                     const videos = (d.item?.media ?? []).filter(
                       (m) => m.type === 'video' || m.type === 'gif'
                     );
-                    const countdown =
-                      d.status === 'PENDING' ? formatCountdown(d.nextAttemptAt, nowMs) : null;
+                    const hasCountdown =
+                      d.status === 'PENDING' && Boolean(formatCountdown(d.nextAttemptAt));
                     const statusDotColor =
                       d.status === 'DELIVERED'
                         ? 'var(--signal-live)'
@@ -802,7 +830,7 @@ export function QueueTab({
                     return (
                       <article
                         key={d.id}
-                        className={`group flex items-start gap-3 px-4 py-3.5 transition-colors sm:px-5 ${
+                        className={`list-row-virtual group flex items-start gap-3 px-4 py-3.5 transition-colors sm:px-5 ${
                           checked ? 'bg-[var(--bg-active)]/55' : 'hover:bg-[var(--bg-hover)]/70'
                         }`}
                       >
@@ -865,14 +893,11 @@ export function QueueTab({
                               · {formatRelativeTime(d.updatedAt)}
                             </span>
 
-                            {countdown && (
-                              <span
-                                title={`Dijadwalkan pada ${formatTime(d.nextAttemptAt)}`}
-                                className="inline-flex items-center gap-1 rounded-full border border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)] px-2 py-0.5 font-mono text-[10px] font-medium tabular-nums text-[var(--signal-warn)]"
-                              >
-                                <Clock className="h-2.5 w-2.5 shrink-0" />
-                                {d.attempts > 0 ? `Retry ${countdown}` : countdown}
-                              </span>
+                            {hasCountdown && (
+                              <LiveCountdownPill
+                                nextAttemptAt={d.nextAttemptAt}
+                                attempts={d.attempts}
+                              />
                             )}
                           </div>
 
@@ -935,7 +960,7 @@ export function QueueTab({
 
                         {/* Right Action Cluster */}
                         <div className="flex shrink-0 flex-wrap items-center gap-1 pt-0.5">
-                          {countdown && (
+                          {hasCountdown && (
                             <button
                               type="button"
                               disabled={busyId === d.id}
@@ -1049,7 +1074,7 @@ export function QueueTab({
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 12, scale: 0.98 }}
                   transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
-                  className="fixed bottom-5 left-1/2 z-40 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 flex-wrap items-center gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)]/95 px-3.5 py-2.5 shadow-2xl backdrop-blur-md"
+                  className="fixed bottom-5 left-1/2 z-40 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 flex-wrap items-center gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3.5 py-2.5 shadow-2xl"
                 >
                   <span className="mr-1 font-mono text-xs font-semibold tabular-nums text-[var(--fg-primary)]">
                     {selectedIds.size} dipilih
@@ -1138,8 +1163,8 @@ export function QueueTab({
             const displayText = drawerEditingDraft
               ? drawerDraftText
               : d.renderedText || d.item?.text || '';
-            const countdown =
-              d.status === 'PENDING' ? formatCountdown(d.nextAttemptAt, nowMs) : null;
+            const hasCountdown =
+              d.status === 'PENDING' && Boolean(formatCountdown(d.nextAttemptAt));
             const canSkip =
               d.status === 'DRAFT' || d.status === 'PENDING' || d.status === 'FAILED';
             const clockStr = (() => {
@@ -1373,10 +1398,12 @@ export function QueueTab({
                     <span className="text-[var(--fg-secondary)]">Status</span>
                     <div className="flex items-center gap-2">
                       <StatusBadge status={d.status} />
-                      {countdown && (
-                        <span className="font-mono text-[11px] tabular-nums text-[var(--signal-warn)]">
-                          ({countdown})
-                        </span>
+                      {hasCountdown && (
+                        <LiveCountdownPill
+                          nextAttemptAt={d.nextAttemptAt}
+                          attempts={d.attempts}
+                          variant="inline"
+                        />
                       )}
                     </div>
                   </div>
@@ -1478,7 +1505,7 @@ export function QueueTab({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
-                    {countdown && (
+                    {hasCountdown && (
                       <button
                         type="button"
                         disabled={busyId === d.id}
@@ -1527,4 +1554,4 @@ export function QueueTab({
       </div>
     </ReducedMotionConfig>
   );
-}
+});

@@ -1,11 +1,9 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { Suspense, lazy, memo, useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { motion } from 'motion/react';
 import { RippleButton, RippleButtonRipples } from '@animate-ui/react/primitives/buttons/ripple';
 import {
   ReducedMotionConfig,
-  blur,
   scale,
-  shift,
   useMotionTokens,
   useShouldReduceMotion,
 } from '@animate-ui/react/utils/motion';
@@ -20,13 +18,15 @@ import type {
 import { api } from '../api';
 import { PlatformIcon } from './PlatformIcon';
 import { TabSkeleton } from './TabSkeleton';
-import { XDeleteTweetsModal } from './XDeleteTweetsModal';
-import { useFinePointer } from '../utils/useFinePointer';
 import { SETTINGS_SECTIONS, type SettingsSectionId } from './settings/shared';
 import { SettingsXSection } from './settings/SettingsXSection';
 import { SettingsDeliverySection } from './settings/SettingsDeliverySection';
 import { SettingsAppearanceSection } from './settings/SettingsAppearanceSection';
 import { SettingsSystemSection } from './settings/SettingsSystemSection';
+
+const XDeleteTweetsModal = lazy(() =>
+  import('./XDeleteTweetsModal').then((m) => ({ default: m.XDeleteTweetsModal }))
+);
 
 interface SettingsTabProps {
   whatsappStatus: WhatsAppSessionStatus | null;
@@ -50,7 +50,7 @@ interface SettingsTabProps {
   onNotify: (msg: string, isError?: boolean) => void;
 }
 
-export function SettingsTab({
+export const SettingsTab = memo(function SettingsTab({
   whatsappStatus,
   waAccounts,
   theme,
@@ -72,10 +72,8 @@ export function SettingsTab({
   onNotify,
 }: SettingsTabProps) {
   const prefersReducedMotion = useShouldReduceMotion();
-  const hasFinePointer = useFinePointer();
   const { spring, transition } = useMotionTokens();
   const [[activeSection, sectionDir], setSectionState] = useState<[SettingsSectionId, number]>(['x', 0]);
-  const [hoveredSection, setHoveredSection] = useState<SettingsSectionId | null>(null);
   const sectionTabRefs = useRef<Partial<Record<SettingsSectionId, HTMLButtonElement | null>>>({});
   const [form, setForm] = useState<AppSettings | null>(null);
   const [diag, setDiag] = useState<DiagnosticsResponse | null>(null);
@@ -155,37 +153,13 @@ export function SettingsTab({
     return <TabSkeleton variant="settings" />;
   }
 
-  const sectionVariants = {
-    initial: (dir: number) =>
-      prefersReducedMotion
-        ? { opacity: 0, filter: blur.disclosure }
-        : {
-            opacity: 0,
-            x: dir * shift.step,
-            y: 4,
-            scale: 0.992,
-            filter: blur.panel,
-          },
-    animate: {
-      opacity: 1,
-      x: 0,
-      y: 0,
-      scale: 1,
-      filter: 'blur(0px)',
-      transition: transition.panelIn,
-    },
-    exit: (dir: number) =>
-      prefersReducedMotion
-        ? { opacity: 0, filter: blur.disclosure, transition: transition.panelOut }
-        : {
-            opacity: 0,
-            x: dir * -shift.step,
-            y: -2,
-            scale: 0.992,
-            filter: blur.panel,
-            transition: transition.panelOut,
-          },
-  };
+  const panelAnimClass = prefersReducedMotion
+    ? ''
+    : sectionDir > 0
+      ? 'animate-panel-right'
+      : sectionDir < 0
+        ? 'animate-panel-left'
+        : 'animate-view';
 
   return (
     <ReducedMotionConfig>
@@ -201,12 +175,10 @@ export function SettingsTab({
         <div
           role="tablist"
           aria-label="Kategori pengaturan"
-          onMouseLeave={() => setHoveredSection(null)}
           className="liquid-nav-track grid grid-cols-2 gap-1.5 p-1.5 sm:grid-cols-4"
         >
           {SETTINGS_SECTIONS.map((sec, idx) => {
             const active = activeSection === sec.id;
-            const hovered = hasFinePointer && hoveredSection === sec.id && !active;
             const isLive =
               sec.id === 'x'
                 ? hasSavedXCookie
@@ -219,20 +191,7 @@ export function SettingsTab({
             const dotColor = isLive ? 'var(--signal-live)' : 'var(--fg-secondary)';
 
             return (
-              <div
-                key={sec.id}
-                className="relative"
-                onMouseEnter={hasFinePointer ? () => setHoveredSection(sec.id) : undefined}
-              >
-                {hovered && (
-                  <motion.span
-                    layoutId="settings-nav-hover"
-                    transition={prefersReducedMotion ? transition.instant : spring.highlight}
-                    aria-hidden="true"
-                    className="liquid-pill-hover"
-                  />
-                )}
-
+              <div key={sec.id} className="relative">
                 {active && (
                   <>
                     <motion.span
@@ -267,7 +226,7 @@ export function SettingsTab({
                   className={`group relative z-10 flex min-h-[62px] w-full cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2.5 text-left transition-colors ${
                     active
                       ? 'text-[var(--fg-primary)]'
-                      : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
+                      : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
                   }`}
                 >
                   <RippleButtonRipples scale={12} className="liquid-ripple-wave" />
@@ -321,132 +280,114 @@ export function SettingsTab({
           })}
         </div>
 
-        {/* Direction-Aware Fluid Water-Wave Settings Panel */}
+        {/* Direction-Aware Instant Composite Settings Panel (zero full-page blur) */}
         <div className="relative overflow-x-clip">
-          <AnimatePresence mode="popLayout" initial={false} custom={sectionDir}>
-            {activeSection === 'x' && (
-              <motion.div
-                key="settings-sec-x"
-                id="settings-panel-x"
-                aria-labelledby="settings-tab-x"
-                role="tabpanel"
-                custom={sectionDir}
-                variants={sectionVariants}
-                initial="initial"
-                animate="animate"
-                exit="exit"
-                className="space-y-4"
-              >
-                <SettingsXSection
-                  form={form}
-                  onFormChange={setForm}
-                  xHealth={xHealth}
-                  onXHealthChange={setXHealth}
-                  privacyHidden={privacyHidden}
-                  hasSavedXCookie={hasSavedXCookie}
-                  onOpenCleaner={() => setXCleanerModalOpen(true)}
-                  onSaved={onSaved}
-                  onNotify={onNotify}
-                  onRefreshDiagnostics={refreshDiagnostics}
-                />
-              </motion.div>
-            )}
+          {activeSection === 'x' && (
+            <div
+              key="settings-sec-x"
+              id="settings-panel-x"
+              aria-labelledby="settings-tab-x"
+              role="tabpanel"
+              className={`space-y-4 ${panelAnimClass}`}
+            >
+              <SettingsXSection
+                form={form}
+                onFormChange={setForm}
+                xHealth={xHealth}
+                onXHealthChange={setXHealth}
+                privacyHidden={privacyHidden}
+                hasSavedXCookie={hasSavedXCookie}
+                onOpenCleaner={() => setXCleanerModalOpen(true)}
+                onSaved={onSaved}
+                onNotify={onNotify}
+                onRefreshDiagnostics={refreshDiagnostics}
+              />
+            </div>
+          )}
 
-            {activeSection === 'delivery' && (
-              <motion.div
-                key="settings-sec-delivery"
-                id="settings-panel-delivery"
-                aria-labelledby="settings-tab-delivery"
-                role="tabpanel"
-                custom={sectionDir}
-                variants={sectionVariants}
-                initial="initial"
-                animate="animate"
-                exit="exit"
-                className="space-y-6"
-              >
-                <SettingsDeliverySection
-                  form={form}
-                  onFormChange={setForm}
-                  whatsappStatus={whatsappStatus}
-                  waAccounts={waAccounts}
-                  privacyHidden={privacyHidden}
-                  onOpenQr={onOpenQr}
-                  onSaved={onSaved}
-                  onNotify={onNotify}
-                  onRefreshDiagnostics={refreshDiagnostics}
-                />
-              </motion.div>
-            )}
+          {activeSection === 'delivery' && (
+            <div
+              key="settings-sec-delivery"
+              id="settings-panel-delivery"
+              aria-labelledby="settings-tab-delivery"
+              role="tabpanel"
+              className={`space-y-6 ${panelAnimClass}`}
+            >
+              <SettingsDeliverySection
+                form={form}
+                onFormChange={setForm}
+                whatsappStatus={whatsappStatus}
+                waAccounts={waAccounts}
+                privacyHidden={privacyHidden}
+                onOpenQr={onOpenQr}
+                onSaved={onSaved}
+                onNotify={onNotify}
+                onRefreshDiagnostics={refreshDiagnostics}
+              />
+            </div>
+          )}
 
-            {activeSection === 'appearance' && (
-              <motion.div
-                key="settings-sec-appearance"
-                id="settings-panel-appearance"
-                aria-labelledby="settings-tab-appearance"
-                role="tabpanel"
-                custom={sectionDir}
-                variants={sectionVariants}
-                initial="initial"
-                animate="animate"
-                exit="exit"
-                className="space-y-4"
-              >
-                <SettingsAppearanceSection
-                  theme={theme}
-                  privacyHidden={privacyHidden}
-                  autoPrivacy={autoPrivacy}
-                  density={density}
-                  accent={accent}
-                  authEnabled={authEnabled}
-                  authSource={authSource}
-                  onAuthChanged={onAuthChanged}
-                  onLockNow={onLockNow}
-                  onToggleTheme={onToggleTheme}
-                  onTogglePrivacy={onTogglePrivacy}
-                  onToggleAutoPrivacy={onToggleAutoPrivacy}
-                  onChangeDensity={onChangeDensity}
-                  onChangeAccent={onChangeAccent}
-                  onNotify={onNotify}
-                />
-              </motion.div>
-            )}
+          {activeSection === 'appearance' && (
+            <div
+              key="settings-sec-appearance"
+              id="settings-panel-appearance"
+              aria-labelledby="settings-tab-appearance"
+              role="tabpanel"
+              className={`space-y-4 ${panelAnimClass}`}
+            >
+              <SettingsAppearanceSection
+                theme={theme}
+                privacyHidden={privacyHidden}
+                autoPrivacy={autoPrivacy}
+                density={density}
+                accent={accent}
+                authEnabled={authEnabled}
+                authSource={authSource}
+                onAuthChanged={onAuthChanged}
+                onLockNow={onLockNow}
+                onToggleTheme={onToggleTheme}
+                onTogglePrivacy={onTogglePrivacy}
+                onToggleAutoPrivacy={onToggleAutoPrivacy}
+                onChangeDensity={onChangeDensity}
+                onChangeAccent={onChangeAccent}
+                onNotify={onNotify}
+              />
+            </div>
+          )}
 
-            {activeSection === 'system' && (
-              <motion.div
-                key="settings-sec-system"
-                id="settings-panel-system"
-                aria-labelledby="settings-tab-system"
-                role="tabpanel"
-                custom={sectionDir}
-                variants={sectionVariants}
-                initial="initial"
-                animate="animate"
-                exit="exit"
-                className="space-y-8"
-              >
-                <SettingsSystemSection
-                  retentionDays={form.retentionDays}
-                  diag={diag}
-                  loadingDiag={loadingDiag}
-                  privacyHidden={privacyHidden}
-                  authEnabled={authEnabled}
-                  onRefreshDiagnostics={refreshDiagnostics}
-                  onSaved={onSaved}
-                  onNotify={onNotify}
-                />
-              </motion.div>
-            )}
-          </AnimatePresence>
+          {activeSection === 'system' && (
+            <div
+              key="settings-sec-system"
+              id="settings-panel-system"
+              aria-labelledby="settings-tab-system"
+              role="tabpanel"
+              className={`space-y-8 ${panelAnimClass}`}
+            >
+              <SettingsSystemSection
+                retentionDays={form.retentionDays}
+                diag={diag}
+                loadingDiag={loadingDiag}
+                privacyHidden={privacyHidden}
+                authEnabled={authEnabled}
+                onRefreshDiagnostics={refreshDiagnostics}
+                onSaved={onSaved}
+                onNotify={onNotify}
+              />
+            </div>
+          )}
         </div>
 
-        {/* Mounted outside tab AnimatePresence so modal state is never interrupted */}
-        <XDeleteTweetsModal
-          open={xCleanerModalOpen}
-          onClose={() => setXCleanerModalOpen(false)}
-          onNotify={onNotify}
-        />
+        {/* Lazy-loaded only when opened so SettingsTab stays lightweight */}
+        {xCleanerModalOpen && (
+          <Suspense fallback={null}>
+            <XDeleteTweetsModal
+              open={xCleanerModalOpen}
+              onClose={() => setXCleanerModalOpen(false)}
+              onNotify={onNotify}
+            />
+          </Suspense>
+        )}
       </div>
     </ReducedMotionConfig>
   );
-}
+});

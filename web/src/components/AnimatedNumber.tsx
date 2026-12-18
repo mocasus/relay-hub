@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 
 interface AnimatedNumberProps {
   value: number;
@@ -10,25 +10,25 @@ interface AnimatedNumberProps {
 export function AnimatedNumber({
   value,
   suffix = '',
-  durationMs = 460,
+  durationMs = 360,
   className = '',
 }: AnimatedNumberProps) {
-  const [display, setDisplay] = useState(value);
+  const spanRef = useRef<HTMLSpanElement | null>(null);
   const prevRef = useRef(value);
 
   useEffect(() => {
+    const el = spanRef.current;
     const startVal = prevRef.current;
     prevRef.current = value;
-    if (startVal === value) {
-      setDisplay(value);
-      return;
-    }
 
+    const format = (v: number) => `${v}${suffix}`;
+    if (!el) return;
     if (
+      startVal === value ||
       typeof window === 'undefined' ||
       window.matchMedia('(prefers-reduced-motion: reduce)').matches
     ) {
-      setDisplay(value);
+      el.textContent = format(value);
       return;
     }
 
@@ -37,12 +37,13 @@ export function AnimatedNumber({
     const isFloat = !Number.isInteger(value);
 
     function step(now: number) {
+      const targetEl = spanRef.current;
+      if (!targetEl) return;
       const elapsed = now - startTime;
       const t = Math.min(1, elapsed / durationMs);
-      // Expo ease-out curve for crisp hardware-instrument settling
       const eased = t === 1 ? 1 : 1 - Math.pow(2, -10 * t);
       const current = startVal + (value - startVal) * eased;
-      setDisplay(isFloat ? Number(current.toFixed(1)) : Math.round(current));
+      targetEl.textContent = format(isFloat ? Number(current.toFixed(1)) : Math.round(current));
       if (t < 1) {
         rafId = window.requestAnimationFrame(step);
       }
@@ -50,11 +51,11 @@ export function AnimatedNumber({
 
     rafId = window.requestAnimationFrame(step);
     return () => window.cancelAnimationFrame(rafId);
-  }, [value, durationMs]);
+  }, [value, suffix, durationMs]);
 
   return (
-    <span className={`tabular-nums ${className}`}>
-      {display}
+    <span ref={spanRef} className={`tabular-nums ${className}`}>
+      {value}
       {suffix}
     </span>
   );

@@ -1012,7 +1012,7 @@ export function WatermarkStudio({ value, onChange, onNotify }: WatermarkStudioPr
                               aria-label={pt.label}
                               aria-pressed={active}
                               onClick={() => patch({ position: pt.pos })}
-                              className={`absolute flex h-6 w-6 items-center justify-center rounded-full transition-all ${pt.dotClass} ${
+                              className={`absolute flex h-6 w-6 items-center justify-center rounded-full transition-[transform,background-color,color] ${pt.dotClass} ${
                                 active
                                   ? 'scale-110 bg-[var(--fg-primary)] text-[var(--bg-canvas)] shadow-sm'
                                   : 'bg-[var(--bg-elevated)] text-[var(--fg-secondary)] hover:bg-[var(--border-strong)] hover:text-[var(--fg-primary)]'

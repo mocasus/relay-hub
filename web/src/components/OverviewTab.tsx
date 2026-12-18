@@ -1,8 +1,7 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { memo, useMemo, useState, type FormEvent } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ReducedMotionConfig,
-  blur,
   scale,
   useMotionTokens,
   useShouldReduceMotion,
@@ -138,7 +137,7 @@ export function StatusBadge({ status }: { status: DeliveryStatus }) {
   );
 }
 
-export function OverviewTab({
+export const OverviewTab = memo(function OverviewTab({
   overview,
   sources,
   destinations,
@@ -677,21 +676,9 @@ export function OverviewTab({
             {showSetupBody && (
               <motion.div
                 key="setup-checklist-body"
-                initial={
-                  prefersReducedMotion
-                    ? { opacity: 0 }
-                    : { height: 0, opacity: 0, filter: blur.disclosure }
-                }
-                animate={
-                  prefersReducedMotion
-                    ? { opacity: 1 }
-                    : { height: 'auto', opacity: 1, filter: 'blur(0px)' }
-                }
-                exit={
-                  prefersReducedMotion
-                    ? { opacity: 0 }
-                    : { height: 0, opacity: 0, filter: blur.disclosure }
-                }
+                initial={prefersReducedMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                animate={prefersReducedMotion ? { opacity: 1 } : { height: 'auto', opacity: 1 }}
+                exit={prefersReducedMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
                 transition={prefersReducedMotion ? transition.fade : transition.disclosure}
                 className="overflow-hidden"
               >
@@ -1540,4 +1527,4 @@ export function OverviewTab({
     </div>
     </ReducedMotionConfig>
   );
-}
+});

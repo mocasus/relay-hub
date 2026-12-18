@@ -676,7 +676,6 @@ html:not(.dark) .privacy-spoiler.is-masked {
     radial-gradient(circle at 86% 28%, rgba(250, 250, 250, 0.36) 0.7px, transparent 1px);
   background-size: 14px 14px, 18px 18px, 12px 12px, 16px 16px;
   opacity: 0.85;
-  animation: spoiler-shimmer 2.8s linear infinite;
 }
 
 html:not(.dark) .privacy-spoiler-veil {
@@ -816,20 +815,19 @@ html:not(.dark) .kbd-cap {
   box-shadow: inset 0 -1px 0 rgba(9, 9, 11, 0.14);
 }
 
-/* Cursor-Tracking Monochrome Specular Spotlight (Linear / Raycast craft) */
+/* Cursor-Tracking Monochrome Specular Spotlight (isolated leaf layer, zero descendant style recalc) */
 .spotlight-card {
   position: relative;
-  --mx: 50%;
-  --my: 50%;
 }
 
-.spotlight-card::before {
-  content: '';
+.spotlight-glow {
   position: absolute;
   inset: 0;
   border-radius: inherit;
   pointer-events: none;
   opacity: 0;
+  --mx: 50%;
+  --my: 50%;
   background: radial-gradient(
     280px circle at var(--mx) var(--my),
     rgba(255, 255, 255, 0.065),
@@ -839,7 +837,7 @@ html:not(.dark) .kbd-cap {
   z-index: 0;
 }
 
-html:not(.dark) .spotlight-card::before {
+html:not(.dark) .spotlight-glow {
   background: radial-gradient(
     260px circle at var(--mx) var(--my),
     rgba(9, 9, 11, 0.04),
@@ -876,23 +874,29 @@ html:not(.dark) .vault-canvas {
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .spotlight-card:hover::before {
+  .spotlight-card:hover > .spotlight-glow {
     opacity: 1;
   }
 }
 
-.spotlight-card > * {
+.spotlight-card > :not(.spotlight-glow) {
   position: relative;
   z-index: 1;
 }
 
 /* Liquid Glass Active Pills, Gliding Hover Sheen & Water Meniscus Indicators */
 .sidebar-shell {
-  transition: width 280ms var(--ease-in-out);
+  contain: layout style;
 }
 
 .sidebar-main {
-  transition: padding-left 280ms var(--ease-in-out);
+  contain: style;
+}
+
+/* Off-screen list row virtualization for fast scroll & low layout cost */
+.list-row-virtual {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 96px;
 }
 
 .liquid-nav-track {
@@ -1372,28 +1376,71 @@ html:not(.dark) .base-tooltip {
 
 @keyframes pulse-ring {
   0% {
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--signal-live) 48%, transparent);
+    transform: scale(1);
+    opacity: 0.55;
   }
   70% {
-    box-shadow: 0 0 0 6px transparent;
+    transform: scale(2.4);
+    opacity: 0;
   }
   100% {
-    box-shadow: 0 0 0 0 transparent;
+    transform: scale(2.4);
+    opacity: 0;
   }
 }
 
-@keyframes spoiler-shimmer {
-  0% {
-    background-position: 0 0, 0 0, 0 0, 0 0;
-    opacity: 0.75;
+@keyframes panel-swap-down {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
   }
-  50% {
-    background-position: 10px -8px, -12px 6px, 6px 10px, -8px -6px;
+  to {
     opacity: 1;
+    transform: translateY(0);
   }
-  100% {
-    background-position: 20px -16px, -24px 12px, 12px 20px, -16px -12px;
-    opacity: 0.75;
+}
+
+@keyframes panel-swap-up {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes panel-swap-right {
+  from {
+    opacity: 0;
+    transform: translateX(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes panel-swap-left {
+  from {
+    opacity: 0;
+    transform: translateX(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes char-rise {
+  from {
+    opacity: 0;
+    transform: translateY(0.24em);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
   }
 }
 
@@ -1493,7 +1540,37 @@ html:not(.dark) .base-tooltip {
   animation: toast-in 200ms var(--ease-out) both;
 }
 
+.animate-panel-down {
+  animation: panel-swap-down 150ms var(--ease-out) both;
+}
+
+.animate-panel-up {
+  animation: panel-swap-up 150ms var(--ease-out) both;
+}
+
+.animate-panel-right {
+  animation: panel-swap-right 160ms var(--ease-out) both;
+}
+
+.animate-panel-left {
+  animation: panel-swap-left 160ms var(--ease-out) both;
+}
+
+.animate-char-rise {
+  animation: char-rise 280ms var(--ease-out) both;
+}
+
 .live-dot {
+  position: relative;
+}
+
+.live-dot::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  background-color: var(--signal-live);
+  pointer-events: none;
   animation: pulse-ring 2.4s var(--ease-out) infinite;
 }
 
@@ -1641,9 +1718,19 @@ html:not(.dark) .tg-header-surface {
 
   .privacy-spoiler-veil,
   .pipeline-beam-runner,
-  .live-dot,
+  .live-dot::after,
   .skeleton-bar::after {
     animation: none !important;
+  }
+
+  .animate-panel-down,
+  .animate-panel-up,
+  .animate-panel-right,
+  .animate-panel-left,
+  .animate-char-rise {
+    animation-name: rm-fade;
+    animation-duration: 120ms;
+    animation-delay: 0ms !important;
   }
 
   .btn-primary,
