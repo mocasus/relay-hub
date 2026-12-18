@@ -6,6 +6,7 @@ import type { BroadcastScheduler } from '../broadcast-scheduler.js';
 import {
   localBaileys,
   type BaileysInboundEvent,
+  type BaileysInteractiveButton,
 } from '../../adapters/destinations/whatsapp-baileys.js';
 import {
   assessPhoneRisk,
@@ -32,10 +33,12 @@ import {
 } from './access.js';
 import {
   formatCategoryGuide,
+  formatCompactMenuBody,
   formatDeliveriesList,
   formatMainMenu,
   formatPhoneLookupCard,
   formatStatusCard,
+  modeLabel,
 } from './formatter.js';
 import {
   extractMp3FromBuffer,
@@ -74,9 +77,36 @@ function unwrapMessageContent(
   return message;
 }
 
+export function extractInteractiveButtonId(m: proto.IMessage | null): string {
+  if (!m) return '';
+  const nativeParams = m.interactiveResponseMessage?.nativeFlowResponseMessage?.paramsJson;
+  if (typeof nativeParams === 'string' && nativeParams.trim()) {
+    try {
+      const parsed = JSON.parse(nativeParams) as { id?: unknown };
+      if (typeof parsed?.id === 'string' && parsed.id.trim()) {
+        return parsed.id.trim();
+      }
+    } catch {
+      // ignore malformed paramsJson
+    }
+  }
+  if (m.buttonsResponseMessage?.selectedButtonId) {
+    return m.buttonsResponseMessage.selectedButtonId.trim();
+  }
+  if (m.templateButtonReplyMessage?.selectedId) {
+    return m.templateButtonReplyMessage.selectedId.trim();
+  }
+  if (m.listResponseMessage?.singleSelectReply?.selectedRowId) {
+    return m.listResponseMessage.singleSelectReply.selectedRowId.trim();
+  }
+  return '';
+}
+
 function extractMessageText(msg: WAMessage): string {
   const m = unwrapMessageContent(msg.message);
   if (!m) return '';
+  const buttonId = extractInteractiveButtonId(m);
+  if (buttonId) return buttonId;
   return (
     m.conversation ||
     m.extendedTextMessage?.text ||
@@ -210,6 +240,39 @@ export class WhatsAppCommandBot {
       deliveryId,
       expiresAt: Date.now() + 60 * 60 * 1000,
     });
+  }
+
+  private async sendInteractiveCardWithFallback(params: {
+    accountId: string;
+    chatJid: string;
+    quoted?: WAMessage;
+    title: string;
+    body: string;
+    footer?: string;
+    buttons: BaileysInteractiveButton[];
+    fallbackText: string;
+  }): Promise<WAMessage | undefined> {
+    try {
+      return await localBaileys.sendInteractiveButtons(
+        params.chatJid,
+        {
+          title: params.title,
+          body: params.body,
+          footer: params.footer ?? 'RelayHub Bot · v2.3',
+          buttons: params.buttons,
+        },
+        params.quoted,
+        params.accountId
+      );
+    } catch (err) {
+      logger.warn({ err, chatJid: params.chatJid }, 'Interactive button send failed, falling back to text');
+      return localBaileys.sendBotMessage(
+        params.chatJid,
+        { text: params.fallbackText },
+        params.quoted,
+        params.accountId
+      );
+    }
   }
 
   private async sendInteractivePoll(
@@ -436,42 +499,202 @@ export class WhatsAppCommandBot {
         case 'menu': {
           const cat = args.trim().toLowerCase();
           if (cat) {
-            await reply(formatCategoryGuide(cat, config.prefix, isOwner));
+            const guideText = formatCategoryGuide(cat, config.prefix, isOwner);
+            if (config.interactiveButtons) {
+              await this.sendInteractiveCardWithFallback({
+                accountId,
+                chatJid,
+                quoted: ctx.fromPoll ? undefined : msg,
+                title: 'RelayHub Panduan',
+                body: guideText,
+                buttons: [
+                  {
+                    name: 'quick_reply',
+                    buttonParamsJson: JSON.stringify({
+                      display_text: '⬅️ Kembali ke Menu',
+                      id: `${config.prefix}menu`,
+                    }),
+                  },
+                  ...(isOwner
+                    ? [
+                        {
+                          name: 'quick_reply' as const,
+                          buttonParamsJson: JSON.stringify({
+                            display_text: '📊 Status Engine',
+                            id: `${config.prefix}status`,
+                          }),
+                        },
+                      ]
+                    : []),
+                ],
+                fallbackText: guideText,
+              });
+            } else {
+              await reply(guideText);
+            }
             break;
           }
+
           const overview = this.buildOverviewSnapshot(workspaceId, accountId);
-          await reply(
-            formatMainMenu({
+          const fallbackMenu = formatMainMenu({
+            config,
+            role,
+            senderPhone: ctx.senderPhone,
+            overview,
+          });
+
+          if (!config.interactiveButtons) {
+            await reply(fallbackMenu);
+            break;
+          }
+
+          const p = config.prefix;
+          const sections: Array<{
+            title: string;
+            rows: Array<{ title: string; description: string; id: string }>;
+          }> = [];
+
+          if (config.modules.downloader || config.modules.stickers || config.modules.phoneLookup) {
+            const utilRows: Array<{ title: string; description: string; id: string }> = [];
+            if (config.modules.downloader) {
+              utilRows.push({
+                title: '📥 Downloader & MP3',
+                description: 'TikTok No-WM, X, IG, YouTube & Auto-DL',
+                id: `${p}menu dl`,
+              });
+            }
+            if (config.modules.stickers) {
+              utilRows.push({
+                title: '🎨 Stiker & Media Studio',
+                description: `${p}s (foto/video), ${p}brat, ${p}toimg, ${p}wm`,
+                id: `${p}menu stiker`,
+              });
+            }
+            if (config.modules.phoneLookup) {
+              utilRows.push({
+                title: '🛡️ Cek Nomor & Intel',
+                description: `${p}cek <nomor> — WA, operator, skor & tag`,
+                id: `${p}menu cek`,
+              });
+            }
+            sections.push({ title: 'Fitur Harian & Media', rows: utilRows });
+          }
+
+          if (isOwner && config.modules.relayControl) {
+            sections.push({
+              title: 'Kendali RelayHub (Owner)',
+              rows: [
+                {
+                  title: '📊 Status Engine',
+                  description: 'Ringkasan mode, WA, X Cookie & antrean',
+                  id: `${p}status`,
+                },
+                {
+                  title: '📝 Lihat Draft',
+                  description: 'Daftar post menunggu kurasi / approve',
+                  id: `${p}draft`,
+                },
+                {
+                  title: '⚠️ Antrean Gagal',
+                  description: 'Cek pengiriman error & retry cepat',
+                  id: `${p}queue failed`,
+                },
+                {
+                  title: '🔀 Ganti Mode Operasi',
+                  description: 'Autopilot · Kurasi (Draft) · Standby',
+                  id: `${p}mode`,
+                },
+                {
+                  title: '🔄 Sync Semua Source',
+                  description: 'Tarik postingan terbaru sekarang',
+                  id: `${p}sync all`,
+                },
+                {
+                  title: '🩺 Kesehatan & Analitik',
+                  description: 'Cek FFmpeg, Sharp, yt-dlp & statistik',
+                  id: `${p}health`,
+                },
+                {
+                  title: '👑 Admin & Allowlist Grup',
+                  description: `${p}owner, ${p}user, ${p}group, ${p}hidetag`,
+                  id: `${p}menu admin`,
+                },
+              ],
+            });
+          }
+
+          const buttons: BaileysInteractiveButton[] = [
+            {
+              name: 'single_select',
+              buttonParamsJson: JSON.stringify({
+                title: '☰ Buka Daftar Menu',
+                sections,
+              }),
+            },
+            ...(isOwner
+              ? [
+                  {
+                    name: 'quick_reply' as const,
+                    buttonParamsJson: JSON.stringify({
+                      display_text: '📊 Status',
+                      id: `${p}status`,
+                    }),
+                  },
+                  {
+                    name: 'quick_reply' as const,
+                    buttonParamsJson: JSON.stringify({
+                      display_text: '📝 Draft',
+                      id: `${p}draft`,
+                    }),
+                  },
+                  {
+                    name: 'quick_reply' as const,
+                    buttonParamsJson: JSON.stringify({
+                      display_text: '🔀 Mode',
+                      id: `${p}mode`,
+                    }),
+                  },
+                ]
+              : [
+                  {
+                    name: 'quick_reply' as const,
+                    buttonParamsJson: JSON.stringify({
+                      display_text: '📥 Downloader',
+                      id: `${p}menu dl`,
+                    }),
+                  },
+                  {
+                    name: 'quick_reply' as const,
+                    buttonParamsJson: JSON.stringify({
+                      display_text: '🎨 Stiker',
+                      id: `${p}menu stiker`,
+                    }),
+                  },
+                  {
+                    name: 'quick_reply' as const,
+                    buttonParamsJson: JSON.stringify({
+                      display_text: '🛡️ Cek Nomor',
+                      id: `${p}menu cek`,
+                    }),
+                  },
+                ]),
+          ];
+
+          await this.sendInteractiveCardWithFallback({
+            accountId,
+            chatJid,
+            quoted: ctx.fromPoll ? undefined : msg,
+            title: 'RELAYHUB BOT · v2.3',
+            body: formatCompactMenuBody({
               config,
               role,
               senderPhone: ctx.senderPhone,
               overview,
-            })
-          );
-          if (config.interactiveButtons) {
-            const pollOpts: Array<{ label: string; action: string }> = isOwner
-              ? [
-                  { label: '📊 Status & Ringkasan Engine', action: 'status' },
-                  { label: '📝 Lihat Draft & Antrean', action: 'draft' },
-                  { label: '🔀 Ganti Mode Operasi', action: 'mode' },
-                  { label: '📥 Panduan Downloader & MP3', action: 'menu dl' },
-                  { label: '🎨 Panduan Stiker & Media', action: 'menu stiker' },
-                  { label: '🛡️ Panduan Cek Nomor', action: 'menu cek' },
-                ]
-              : [
-                  { label: '📥 Panduan Downloader & MP3', action: 'menu dl' },
-                  { label: '🎨 Panduan Stiker & Media', action: 'menu stiker' },
-                  { label: '🛡️ Panduan Cek Nomor', action: 'menu cek' },
-                  { label: '⚡ Ping Bot', action: 'ping' },
-                ];
-            await this.sendInteractivePoll(
-              accountId,
-              chatJid,
-              '📋 Menu Cepat RelayHub (Tap pilihan)',
-              pollOpts,
-              'menu'
-            );
-          }
+            }),
+            footer: `Prefix: ${p} · Ketik ${p}help untuk bantuan`,
+            buttons,
+            fallbackText: fallbackMenu,
+          });
           break;
         }
 
@@ -499,7 +722,42 @@ export class WhatsAppCommandBot {
         case 'status': {
           if (!config.modules.relayControl) throw new Error('Modul Kendali RelayHub sedang nonaktif.');
           const overview = this.buildOverviewSnapshot(workspaceId, accountId);
-          await reply(formatStatusCard(overview, config.enabled, getActiveMediaJobCount()));
+          const statusBody = formatStatusCard(overview, config.enabled, getActiveMediaJobCount());
+          if (config.interactiveButtons) {
+            await this.sendInteractiveCardWithFallback({
+              accountId,
+              chatJid,
+              quoted: ctx.fromPoll ? undefined : msg,
+              title: 'Status RelayHub',
+              body: statusBody,
+              buttons: [
+                {
+                  name: 'quick_reply',
+                  buttonParamsJson: JSON.stringify({
+                    display_text: '📝 Lihat Draft',
+                    id: `${config.prefix}draft`,
+                  }),
+                },
+                {
+                  name: 'quick_reply',
+                  buttonParamsJson: JSON.stringify({
+                    display_text: '🔄 Sync Semua',
+                    id: `${config.prefix}sync all`,
+                  }),
+                },
+                {
+                  name: 'quick_reply',
+                  buttonParamsJson: JSON.stringify({
+                    display_text: '📋 Menu',
+                    id: `${config.prefix}menu`,
+                  }),
+                },
+              ],
+              fallbackText: statusBody,
+            });
+          } else {
+            await reply(statusBody);
+          }
           break;
         }
 
@@ -545,21 +803,42 @@ export class WhatsAppCommandBot {
           const arg = args.trim().toLowerCase();
           if (!arg) {
             const current = this.deps.repo.getSettings(workspaceId).relayMode;
+            const modeText = `Mode saat ini: *${modeLabel(current)}*\n\nPilih mode operasi RelayHub di bawah:`;
             if (config.interactiveButtons) {
-              await this.sendInteractivePoll(
+              await this.sendInteractiveCardWithFallback({
                 accountId,
                 chatJid,
-                `🔀 Mode saat ini: ${current.toUpperCase()} — Pilih mode baru:`,
-                [
-                  { label: '⚡ Autopilot (Terbit otomatis)', action: 'mode autopilot' },
-                  { label: '📝 Kurasi (Masuk Draft dulu)', action: 'mode review' },
-                  { label: '⏸️ Standby (Jeda polling)', action: 'mode paused' },
+                quoted: ctx.fromPoll ? undefined : msg,
+                title: 'Mode Operasi RelayHub',
+                body: modeText,
+                buttons: [
+                  {
+                    name: 'quick_reply',
+                    buttonParamsJson: JSON.stringify({
+                      display_text: '⚡ Autopilot',
+                      id: `${config.prefix}mode autopilot`,
+                    }),
+                  },
+                  {
+                    name: 'quick_reply',
+                    buttonParamsJson: JSON.stringify({
+                      display_text: '📝 Kurasi (Draft)',
+                      id: `${config.prefix}mode review`,
+                    }),
+                  },
+                  {
+                    name: 'quick_reply',
+                    buttonParamsJson: JSON.stringify({
+                      display_text: '⏸️ Standby',
+                      id: `${config.prefix}mode paused`,
+                    }),
+                  },
                 ],
-                'mode'
-              );
+                fallbackText: `${modeText}\n• \`${config.prefix}mode auto\`\n• \`${config.prefix}mode kurasi\`\n• \`${config.prefix}mode jeda\``,
+              });
             } else {
               await reply(
-                `Mode saat ini: *${current}*.\nGanti dengan: \`${config.prefix}mode auto\`, \`${config.prefix}mode kurasi\`, atau \`${config.prefix}mode jeda\`.`
+                `Mode saat ini: *${modeLabel(current)}*.\nGanti dengan: \`${config.prefix}mode auto\`, \`${config.prefix}mode kurasi\`, atau \`${config.prefix}mode jeda\`.`
               );
             }
             break;
@@ -606,10 +885,10 @@ export class WhatsAppCommandBot {
           if (!delivery) throw new Error(`Delivery \`${idPrefix || '?'}\` tidak ditemukan.`);
 
           const text = delivery.renderedText || delivery.item?.text || '(tanpa teks)';
+          const shortId = delivery.id.slice(0, 6);
           const caption = [
-            `╭─ *🔎 PREVIEW [\`${delivery.id.slice(0, 6)}\`]*`,
-            `│ Status: *${delivery.status}* · ${delivery.sourceName ?? 'Source'} → ${delivery.destinationName ?? 'Tujuan'}`,
-            `╰──────────────────────────`,
+            `*🔎 Preview* \`${shortId}\` · *${delivery.status}*`,
+            `${delivery.sourceName ?? 'Source'} → ${delivery.destinationName ?? 'Tujuan'}`,
             '',
             text.slice(0, 1400),
             '',
@@ -629,25 +908,75 @@ export class WhatsAppCommandBot {
             } catch {
               sentMsg = await reply(caption);
             }
+          } else if (config.interactiveButtons) {
+            sentMsg = await this.sendInteractiveCardWithFallback({
+              accountId,
+              chatJid,
+              quoted: ctx.fromPoll ? undefined : msg,
+              title: `Preview ${shortId}`,
+              body: caption,
+              buttons: [
+                {
+                  name: 'quick_reply',
+                  buttonParamsJson: JSON.stringify({
+                    display_text: '✅ Approve & Kirim',
+                    id: `${config.prefix}approve ${delivery.id.slice(0, 8)}`,
+                  }),
+                },
+                {
+                  name: 'quick_reply',
+                  buttonParamsJson: JSON.stringify({
+                    display_text: '⏭️ Skip',
+                    id: `${config.prefix}skip ${delivery.id.slice(0, 8)}`,
+                  }),
+                },
+                {
+                  name: 'quick_reply',
+                  buttonParamsJson: JSON.stringify({
+                    display_text: '🔄 Retry',
+                    id: `${config.prefix}retry ${delivery.id.slice(0, 8)}`,
+                  }),
+                },
+              ],
+              fallbackText: caption,
+            });
           } else {
             sentMsg = await reply(caption);
           }
 
           this.registerReplyContext(sentMsg?.key?.id, delivery.id);
 
-          if (config.interactiveButtons) {
-            await this.sendInteractivePoll(
+          if (config.interactiveButtons && firstMedia?.url && firstMedia.type === 'image') {
+            await this.sendInteractiveCardWithFallback({
               accountId,
               chatJid,
-              `⚡ Aksi cepat untuk [${delivery.id.slice(0, 6)}]`,
-              [
-                { label: '✅ Approve & Kirim', action: `approve ${delivery.id.slice(0, 8)}` },
-                { label: '⏭️ Skip / Lewati', action: `skip ${delivery.id.slice(0, 8)}` },
-                { label: '🔄 Retry Ulang', action: `retry ${delivery.id.slice(0, 8)}` },
+              title: `Aksi Cepat ${shortId}`,
+              body: `Pilih aksi untuk item \`${shortId}\`:`,
+              buttons: [
+                {
+                  name: 'quick_reply',
+                  buttonParamsJson: JSON.stringify({
+                    display_text: '✅ Approve & Kirim',
+                    id: `${config.prefix}approve ${delivery.id.slice(0, 8)}`,
+                  }),
+                },
+                {
+                  name: 'quick_reply',
+                  buttonParamsJson: JSON.stringify({
+                    display_text: '⏭️ Skip',
+                    id: `${config.prefix}skip ${delivery.id.slice(0, 8)}`,
+                  }),
+                },
+                {
+                  name: 'quick_reply',
+                  buttonParamsJson: JSON.stringify({
+                    display_text: '🔄 Retry',
+                    id: `${config.prefix}retry ${delivery.id.slice(0, 8)}`,
+                  }),
+                },
               ],
-              'preview',
-              delivery.id
-            );
+              fallbackText: `Ketik \`${config.prefix}approve ${shortId}\` atau \`${config.prefix}skip ${shortId}\`.`,
+            });
           }
           break;
         }

@@ -7,7 +7,9 @@ import makeWASocket, {
   downloadMediaMessage,
   fetchLatestBaileysVersion,
   fetchLatestWaWebVersion,
+  generateWAMessageFromContent,
   getBinaryNodeChild,
+  proto,
   S_WHATSAPP_NET,
   useMultiFileAuthState,
   type AnyMessageContent,
@@ -144,6 +146,19 @@ interface CachedWaContact {
   phone?: string;
   groups?: string[];
   updatedAt: number;
+}
+
+export interface BaileysInteractiveButton {
+  name: 'quick_reply' | 'single_select' | 'cta_url' | 'cta_copy';
+  buttonParamsJson: string;
+}
+
+export interface BaileysInteractiveMessageInput {
+  title?: string;
+  subtitle?: string;
+  body: string;
+  footer?: string;
+  buttons: BaileysInteractiveButton[];
 }
 
 export interface BaileysInboundEvent {
@@ -1136,6 +1151,98 @@ export class BaileysSessionManager {
     return res;
   }
 
+  /**
+   * Sends a real WhatsApp Interactive Button / List Message (nativeFlowMessage)
+   * using Baileys relayMessage + required WhatsApp <biz>/<interactive>/<native_flow> binary nodes.
+   */
+  async sendInteractiveButtons(
+    jid: string,
+    input: BaileysInteractiveMessageInput,
+    quoted?: WAMessage
+  ): Promise<WAMessage | undefined> {
+    if (!this.sock || this.status !== 'CONNECTED') {
+      throw new Error('WhatsApp Baileys belum terhubung.');
+    }
+    const isGroup = jid.endsWith('@g.us');
+    const waMsg = generateWAMessageFromContent(
+      jid,
+      {
+        viewOnceMessage: {
+          message: {
+            messageContextInfo: {
+              deviceListMetadata: {},
+              deviceListMetadataVersion: 2,
+            },
+            interactiveMessage: proto.Message.InteractiveMessage.fromObject({
+              header: proto.Message.InteractiveMessage.Header.fromObject({
+                title: input.title ?? '',
+                subtitle: input.subtitle ?? '',
+                hasMediaAttachment: false,
+              }),
+              body: proto.Message.InteractiveMessage.Body.fromObject({
+                text: input.body,
+              }),
+              footer: proto.Message.InteractiveMessage.Footer.fromObject({
+                text: input.footer ?? '',
+              }),
+              nativeFlowMessage: proto.Message.InteractiveMessage.NativeFlowMessage.fromObject({
+                buttons: input.buttons.map((b) => ({
+                  name: b.name,
+                  buttonParamsJson: b.buttonParamsJson,
+                })),
+                messageParamsJson: '',
+              }),
+            }),
+          },
+        },
+      },
+      {
+        userJid: this.sock.user?.id || `${this.phone ?? ''}@s.whatsapp.net`,
+        ...(quoted ? { quoted } : {}),
+      }
+    );
+
+    const messageId = waMsg.key?.id;
+    if (!messageId || !waMsg.message) {
+      throw new Error('Gagal membangun payload Interactive Message.');
+    }
+
+    const additionalNodes: Array<{
+      tag: string;
+      attrs: Record<string, string>;
+      content?: Array<{
+        tag: string;
+        attrs: Record<string, string>;
+        content?: Array<{ tag: string; attrs: Record<string, string> }>;
+      }>;
+    }> = [
+      {
+        tag: 'biz',
+        attrs: {},
+        content: [
+          {
+            tag: 'interactive',
+            attrs: { type: 'native_flow', v: '1' },
+            content: [{ tag: 'native_flow', attrs: { v: '9', name: 'mixed' } }],
+          },
+        ],
+      },
+    ];
+    if (!isGroup) {
+      additionalNodes.push({
+        tag: 'bot',
+        attrs: { biz_bot: '1' },
+      });
+    }
+
+    this.trackSentBotMessage(messageId);
+    await this.sock.relayMessage(jid, waMsg.message, {
+      messageId,
+      additionalNodes,
+    });
+    return waMsg;
+  }
+
   async sendReaction(jid: string, key: WAMessageKey, emoji: string): Promise<void> {
     if (!this.sock || this.status !== 'CONNECTED') return;
     try {
@@ -1267,6 +1374,15 @@ class LocalBaileysPool {
     accountId = 'primary'
   ): Promise<WAMessage | undefined> {
     return this.getSession(accountId).sendBotMessage(jid, content, quoted);
+  }
+
+  sendInteractiveButtons(
+    jid: string,
+    input: BaileysInteractiveMessageInput,
+    quoted?: WAMessage,
+    accountId = 'primary'
+  ): Promise<WAMessage | undefined> {
+    return this.getSession(accountId).sendInteractiveButtons(jid, input, quoted);
   }
 
   sendReaction(jid: string, key: WAMessageKey, emoji: string, accountId = 'primary'): Promise<void> {

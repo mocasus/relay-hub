@@ -11,6 +11,7 @@ import {
   injectWhatsAppStickerExif,
   renderBratSticker,
 } from '../src/server/engine/wa-bot/media-tools.js';
+import { extractInteractiveButtonId } from '../src/server/engine/wa-bot/index.js';
 import type { WaBotConfig } from '../src/shared/types.js';
 
 const BASE_CONFIG: WaBotConfig = {
@@ -197,6 +198,16 @@ describe('WhatsApp Command Bot Access, Parser & Sticker Engine', () => {
 
     expect(normalizeBotPhone('0857-0153-0561')).toBe('6285701530561');
     expect(normalizeBotPhone('0813 8984 1713')).toBe('6281389841713');
+
+    // Interactive nativeFlowMessage button & single_select list click extraction
+    const btnClick = extractInteractiveButtonId({
+      interactiveResponseMessage: {
+        nativeFlowResponseMessage: {
+          paramsJson: JSON.stringify({ id: '.status' }),
+        },
+      },
+    });
+    expect(btnClick).toBe('.status');
   });
 
   it('renders brat text sticker WebP and embeds valid WhatsApp EXIF pack metadata', async () => {

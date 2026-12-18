@@ -322,8 +322,8 @@ export const SettingsWaBotCard = memo(function SettingsWaBotCard({
               {
                 key: 'interactiveButtons' as const,
                 icon: Sparkles,
-                label: 'Tombol Pilihan Native (Poll)',
-                desc: 'Tampilkan tombol tap native WA di .menu, .mode, dan .preview',
+                label: 'Tombol Interaktif WhatsApp (Button & List)',
+                desc: 'Tampilkan tombol cepat & daftar menu interaktif di .menu, .status, .mode, dan .preview',
               },
               {
                 key: 'sendReactions' as const,

@@ -12,12 +12,46 @@ function maskPhoneShort(phone: string): string {
   return `${d.slice(0, 4)}•••${d.slice(-4)}`;
 }
 
-function modeLabel(mode: string): string {
+export function modeLabel(mode: string): string {
   if (mode === 'autopilot') return 'Autopilot';
   if (mode === 'review') return 'Kurasi (Draft)';
   return 'Standby (Jeda)';
 }
 
+/**
+ * Clean, spacious, mobile-first menu header used as the body of the
+ * Interactive Button / List Menu (zero long ASCII lines that wrap on phones).
+ */
+export function formatCompactMenuBody(params: {
+  config: WaBotConfig;
+  role: WaBotRole;
+  senderPhone: string;
+  overview: OverviewResponse;
+}): string {
+  const { config, role, senderPhone, overview } = params;
+  const isOwner = role === 'owner';
+  const c = overview.counts;
+
+  const lines = [
+    `Halo, *${isOwner ? 'Owner' : 'User'}* (\`${maskPhoneShort(senderPhone)}\`) 👋`,
+    '',
+    `• *Mode* : ${modeLabel(overview.relayMode)}`,
+    `• *WhatsApp* : ${overview.whatsapp.status === 'CONNECTED' ? 'Terhubung ✅' : overview.whatsapp.status}`,
+    `• *Auto-DL* : ${config.autoDownloadLinks ? 'Aktif (kirim link langsung)' : 'Nonaktif'}`,
+  ];
+
+  if (isOwner) {
+    lines.push(
+      `• *Antrean* : ${c.drafts} Draft · ${c.pending} Pending · ${c.failed} Gagal`
+    );
+  }
+
+  lines.push('');
+  lines.push(`Ketuk *Buka Daftar Menu* atau tombol cepat di bawah.`);
+  return lines.join('\n');
+}
+
+/** Clean, spacious text fallback menu (used when Interactive Buttons are disabled or fail) */
 export function formatMainMenu(params: {
   config: WaBotConfig;
   role: WaBotRole;
@@ -27,68 +61,59 @@ export function formatMainMenu(params: {
   const { config, role, senderPhone, overview } = params;
   const p = config.prefix;
   const isOwner = role === 'owner';
-  const roleBadge = isOwner ? '👑 Owner' : '👤 User';
 
   const lines: string[] = [
-    `╭─ *RELAYHUB BOT* \`v2.3\` ──────────`,
-    `│ ● Mode: *${modeLabel(overview.relayMode)}*  ·  WA: *${overview.whatsapp.status}*`,
-    `│ ${roleBadge} (\`${maskPhoneShort(senderPhone)}\`) · Auto-DL: *${config.autoDownloadLinks ? 'ON' : 'OFF'}*`,
-    `╰─────────────────────────────────`,
+    `*RELAYHUB BOT* · \`v2.3\``,
+    `${isOwner ? '👑 Owner' : '👤 User'} (\`${maskPhoneShort(senderPhone)}\`) · Mode: *${modeLabel(overview.relayMode)}*`,
     '',
   ];
 
   if (config.modules.downloader) {
-    lines.push('> *📥 DOWNLOADER & AUDIO*');
-    lines.push(`├ \`${p}dl <link>\` — Unduh TikTok / X / IG / YT`);
-    lines.push(`├ \`${p}mp3 <link>\` — Ekstrak audio MP3 (bisa reply video)`);
+    lines.push(`*📥 Downloader & Audio*`);
+    lines.push(`• \`${p}dl <link>\` — TikTok No-WM, X, IG, YT`);
+    lines.push(`• \`${p}mp3 <link>\` — Ekstrak audio MP3`);
     if (config.autoDownloadLinks) {
-      lines.push(`└ _Tip: kirim link langsung → otomatis terunduh!_`);
+      lines.push(`  _Kirim link langsung → otomatis unduh_`);
     }
     lines.push('');
   }
 
   if (config.modules.stickers) {
-    lines.push('> *🎨 STIKER & MEDIA STUDIO*');
-    lines.push(`├ \`${p}s\` / \`${p}sticker\` — Foto/video ≤8dtk → Stiker WA`);
-    lines.push(`├ \`${p}brat <teks>\` — Bikin stiker teks estetik`);
-    lines.push(`├ \`${p}toimg\` — Reply stiker → gambar PNG`);
-    lines.push(`└ \`${p}wm [teks]\` — Reply media → tempel watermark`);
+    lines.push(`*🎨 Stiker & Media*`);
+    lines.push(`• \`${p}s\` — Foto / video ≤8 dtk jadi Stiker`);
+    lines.push(`• \`${p}brat <teks>\` — Stiker teks estetik`);
+    lines.push(`• \`${p}toimg\` — Ubah stiker ke PNG`);
+    lines.push(`• \`${p}wm [teks]\` — Tempel watermark`);
     lines.push('');
   }
 
   if (config.modules.phoneLookup) {
-    lines.push('> *🛡️ CEK NOMOR & INTEL*');
-    lines.push(`├ \`${p}cek <nomor>\` — Cek WA, operator, skor & tag`);
+    lines.push(`*🛡️ Cek Nomor*`);
+    lines.push(`• \`${p}cek <nomor>\` — Cek WA, operator & skor`);
     if (isOwner) {
-      lines.push(`└ \`${p}tag <nomor> <label>\` — Simpan tag lokal`);
+      lines.push(`• \`${p}tag <nomor> <label>\` — Simpan tag`);
     }
     lines.push('');
   }
 
   if (isOwner && config.modules.relayControl) {
-    lines.push('> *⚡ KENDALI RELAYHUB (OWNER)*');
-    lines.push(`├ \`${p}status\` · \`${p}health\` · \`${p}analytics\``);
-    lines.push(`├ \`${p}mode <auto|kurasi|jeda>\` — Ganti mode`);
-    lines.push(`├ \`${p}draft\` · \`${p}queue [failed]\` · \`${p}preview <id>\``);
-    lines.push(`├ \`${p}approve <id|all>\` · \`${p}skip <id>\` · \`${p}retry <id>\``);
-    lines.push(`├ \`${p}sync [nama|all]\` · \`${p}sources\``);
-    lines.push(`└ \`${p}post <teks>\` — Broadcast cepat (bisa + media)`);
+    lines.push(`*⚡ Kendali RelayHub*`);
+    lines.push(`• \`${p}status\` · \`${p}health\` · \`${p}analytics\``);
+    lines.push(`• \`${p}mode\` — Ganti Auto / Kurasi / Jeda`);
+    lines.push(`• \`${p}draft\` · \`${p}queue failed\` · \`${p}preview <id>\``);
+    lines.push(`• \`${p}approve <id|all>\` · \`${p}skip <id>\` · \`${p}retry <id>\``);
+    lines.push(`• \`${p}sync all\` · \`${p}sources\` · \`${p}post <teks>\``);
     lines.push('');
   }
 
   if (isOwner) {
-    lines.push('> *👑 ADMIN & GRUP*');
-    lines.push(`├ \`${p}owner list|add|del <no>\` · \`${p}user list|add|del <no>\``);
-    lines.push(`├ \`${p}group allow|deny|list\` · \`${p}hidetag <teks>\``);
-    lines.push(`└ \`${p}bot on|off\` · \`${p}ping\``);
-    lines.push('');
-  } else {
-    lines.push(`> *⚙️ LAINNYA*`);
-    lines.push(`└ \`${p}ping\` · \`${p}help <perintah>\``);
+    lines.push(`*👑 Admin & Grup*`);
+    lines.push(`• \`${p}owner\` · \`${p}user\` · \`${p}group\` · \`${p}hidetag\``);
+    lines.push(`• \`${p}bot on|off\` · \`${p}ping\``);
     lines.push('');
   }
 
-  lines.push(`_Ketik \`${p}help <perintah>\` untuk contoh penggunaan._`);
+  lines.push(`_Ketik \`${p}menu dl\`, \`${p}menu stiker\`, \`${p}menu cek\`, atau \`${p}menu relay\` untuk panduan._`);
   return lines.join('\n').trim();
 }
 
@@ -97,72 +122,110 @@ export function formatCategoryGuide(category: string, prefix: string, isOwner: b
   switch (category) {
     case 'downloader':
     case 'dl':
+    case 'mp3':
       return [
-        `*📥 PANDUAN DOWNLOADER*`,
+        `*📥 Downloader & Audio MP3*`,
         '',
-        `• \`${p}dl <link>\` — Unduh video/foto dari TikTok (tanpa WM), X/Twitter, Instagram, atau YouTube.`,
-        `• \`${p}mp3 <link>\` — Ambil audionya saja dalam format MP3.`,
-        `• *Reply video* dengan \`${p}mp3\` — Ubah video WA menjadi file audio MP3.`,
-        `• *Auto-Download*: cukup kirim link TikTok / X / IG / YT langsung di chat, bot otomatis memproses.`,
+        `*1. Unduh Video / Foto*`,
+        `Ketik \`${p}dl <link>\``,
+        `_Mendukung TikTok (tanpa WM), X/Twitter, Instagram, YouTube._`,
+        '',
+        `*2. Auto-Download*`,
+        `Cukup kirim link langsung di chat tanpa perintah, bot otomatis mengunduh.`,
+        '',
+        `*3. Ekstrak Audio MP3*`,
+        `Ketik \`${p}mp3 <link>\` atau *reply video* di WhatsApp dengan \`${p}mp3\`.`,
       ].join('\n');
+
     case 'sticker':
     case 'stickers':
     case 'stiker':
     case 'media':
       return [
-        `*🎨 PANDUAN STIKER & MEDIA*`,
+        `*🎨 Stiker & Media Studio*`,
         '',
-        `• Kirim/reply foto atau video pendek (maks 8 detik) dengan \`${p}s\``,
-        `• Custom nama pack: \`${p}s NamaPack | NamaAuthor\``,
-        `• \`${p}brat <teks>\` — Bikin stiker teks estetik instan.`,
-        `• \`${p}toimg\` — Reply stiker untuk mengubahnya jadi foto PNG.`,
-        `• \`${p}wm [teks]\` — Reply foto/video untuk menempelkan watermark RelayHub.`,
+        `*1. Buat Stiker Foto / Video*`,
+        `Kirim atau *reply* foto/video (≤ 8 detik) dengan \`${p}s\``,
+        `Custom pack: \`${p}s NamaPack | NamaAuthor\``,
+        '',
+        `*2. Stiker Teks Brat*`,
+        `Ketik \`${p}brat santai dulu ngab\``,
+        '',
+        `*3. Stiker ke Gambar & Watermark*`,
+        `• Reply stiker → \`${p}toimg\``,
+        `• Reply foto/video → \`${p}wm [teks opsional]\``,
       ].join('\n');
+
     case 'lookup':
     case 'cek':
     case 'intel':
       return [
-        `*🛡️ PANDUAN CEK NOMOR*`,
+        `*🛡️ Cek Nomor & Intel*`,
         '',
-        `• \`${p}cek 08118165165\` — Cek status WhatsApp, operator, bio, skor kepercayaan, auto-tag, & foto profil publik.`,
+        `*1. Cek Identitas Nomor*`,
+        `Ketik \`${p}cek 08118165165\``,
+        `_Menampilkan status WA, operator, bio, skor kepercayaan, auto-tag, grup bersama & foto profil publik._`,
         ...(isOwner
-          ? [`• \`${p}tag 08123456789 Kurir JNE courier\` — Simpan tag ke buku tag RelayHub.`]
+          ? [
+              '',
+              `*2. Simpan Tag Kontak*`,
+              `Ketik \`${p}tag 08123456789 Kurir JNE courier\``,
+            ]
           : []),
       ].join('\n');
+
     case 'relay':
     case 'engine':
-    case 'admin':
       if (!isOwner) return '🔒 Menu ini khusus Owner RelayHub.';
       return [
-        `*⚡ PANDUAN KENDALI RELAYHUB*`,
+        `*⚡ Kendali RelayHub (Owner)*`,
         '',
-        `• \`${p}status\` — Ringkasan live engine & antrean.`,
-        `• \`${p}mode\` — Ganti mode (Autopilot / Kurasi / Standby).`,
-        `• \`${p}draft\` / \`${p}queue failed\` — Lihat antrean beserta kode ID pendek.`,
-        `• \`${p}preview <id>\` — Lihat isi + media (bisa langsung *reply* pesan preview pakai \`${p}approve\`, \`${p}skip\`, atau \`${p}edit teks baru\`).`,
-        `• \`${p}sync all\` — Tarik post baru dari semua source aktif.`,
-        `• \`${p}post <teks>\` — Broadcast cepat (bisa kirim foto/video dengan caption \`${p}post ...\`).`,
+        `• \`${p}status\` — Ringkasan live & antrean`,
+        `• \`${p}health\` — Cek X Cookie, WA, FFmpeg & yt-dlp`,
+        `• \`${p}analytics 7d\` — Statistik terkirim vs gagal`,
+        `• \`${p}mode\` — Ganti Autopilot / Kurasi / Standby`,
+        `• \`${p}draft\` / \`${p}queue failed\` — Lihat antrean`,
+        `• \`${p}preview <id>\` — Lihat isi + tombol Approve/Skip`,
+        `• \`${p}sync all\` — Tarik post baru sekarang`,
+        `• \`${p}post <teks>\` — Broadcast cepat (bisa + foto/video)`,
       ].join('\n');
+
+    case 'admin':
+    case 'owner':
+    case 'group':
+      if (!isOwner) return '🔒 Menu ini khusus Owner RelayHub.';
+      return [
+        `*👑 Admin & Allowlist Grup*`,
+        '',
+        `• \`${p}owner list\` / \`${p}owner add 08xxx\` / \`${p}owner del 08xxx\``,
+        `• \`${p}user list\` / \`${p}user add 08xxx Nama\` / \`${p}user del 08xxx\``,
+        `• \`${p}group allow\` — Izinkan bot aktif di grup ini`,
+        `• \`${p}group deny\` — Nonaktifkan bot di grup ini`,
+        `• \`${p}group list\` — Lihat semua grup yang diizinkan`,
+        `• \`${p}hidetag <pesan>\` — Mention semua anggota grup`,
+        `• \`${p}bot on\` / \`${p}bot off\` — Nyalakan/jedakan bot`,
+      ].join('\n');
+
     default:
-      return `Kategori \`${category}\` tidak ditemukan. Coba: \`${p}menu dl\`, \`${p}menu stiker\`, \`${p}menu cek\`, atau \`${p}menu relay\`.`;
+      return `Kategori \`${category}\` tidak ditemukan.\nCoba: \`${p}menu dl\`, \`${p}menu stiker\`, \`${p}menu cek\`, \`${p}menu relay\`, atau \`${p}menu admin\`.`;
   }
 }
 
 export function formatStatusCard(overview: OverviewResponse, botEnabled: boolean, mediaActive: number): string {
   const c = overview.counts;
   return [
-    `╭─ *📊 STATUS RELAYHUB* ───────────`,
-    `│ ● Mode: *${modeLabel(overview.relayMode)}*`,
-    `│ ● Bot WA: *${botEnabled ? 'AKTIF' : 'JEDA'}*  ·  Media Job: \`${mediaActive}/2\``,
-    `│ ● WhatsApp: *${overview.whatsapp.status}*${overview.whatsapp.phone ? ` (\`+${overview.whatsapp.phone}\`)` : ''}`,
-    `│ ● X Cookie: *${overview.xAuth.configured ? 'TERPASANG' : 'GUEST'}*`,
-    `╰─────────────────────────────────`,
+    `*📊 Status RelayHub*`,
     '',
-    `> *RINGKASAN PIPELINE*`,
-    `├ Sources: *${c.activeSources}* aktif / ${c.sources} total`,
-    `├ Destinations: *${c.destinations}* · Routes: *${c.routes}*`,
-    `├ Terkirim 24j: *${c.delivered24h}*`,
-    `└ Antrean: *${c.drafts}* Draft · *${c.pending}* Pending · *${c.failed}* Gagal`,
+    `• *Mode* : ${modeLabel(overview.relayMode)}`,
+    `• *Bot WA* : ${botEnabled ? 'Aktif ✅' : 'Dijeda ⏸️'}  (Media Job: \`${mediaActive}/2\`)`,
+    `• *WhatsApp* : ${overview.whatsapp.status}${overview.whatsapp.phone ? ` (\`+${overview.whatsapp.phone}\`)` : ''}`,
+    `• *X Cookie* : ${overview.xAuth.configured ? 'Terpasang ✅' : 'Guest Mode'}`,
+    '',
+    `*Pipeline & Antrean*`,
+    `• Sources : *${c.activeSources}* aktif / ${c.sources} total`,
+    `• Destinations : *${c.destinations}*  ·  Routes : *${c.routes}*`,
+    `• Terkirim 24j : *${c.delivered24h}*`,
+    `• Antrean : *${c.drafts}* Draft · *${c.pending}* Pending · *${c.failed}* Gagal`,
   ].join('\n');
 }
 
@@ -180,15 +243,15 @@ export function formatDeliveriesList(
     const snippet = (d.renderedText || d.item?.text || '(tanpa teks)')
       .replace(/\s+/g, ' ')
       .trim()
-      .slice(0, 72);
+      .slice(0, 68);
     const mediaCount = d.item?.media?.length ?? 0;
     lines.push(
-      `${idx + 1}. [\`${shortId}\`] *${d.status}* · ${d.sourceName ?? 'Source'} → ${d.destinationName ?? 'Tujuan'}`
+      `*${idx + 1}.* \`${shortId}\` · *${d.status}* · ${d.sourceName ?? 'Source'} → ${d.destinationName ?? 'Tujuan'}`
     );
-    lines.push(`   _${snippet}${snippet.length >= 72 ? '…' : ''}_${mediaCount > 0 ? ` 📎${mediaCount}` : ''}`);
+    lines.push(`   _${snippet}${snippet.length >= 68 ? '…' : ''}_${mediaCount > 0 ? ` 📎${mediaCount}` : ''}`);
   });
   lines.push('');
-  lines.push(`_Pakai \`${prefix}preview <id>\`, \`${prefix}approve <id>\`, atau \`${prefix}skip <id>\`._`);
+  lines.push(`_Ketik \`${prefix}preview <id>\`, \`${prefix}approve <id>\`, atau \`${prefix}skip <id>\`._`);
   return lines.join('\n');
 }
 
@@ -210,26 +273,26 @@ export function formatPhoneLookupCard(res: PhoneLookupResult): string {
       : 'Tidak terdaftar';
 
   const lines = [
-    `╭─ *🛡️ CEK NOMOR* ────────────────`,
-    ...(res.displayName ? [`│ 👤 *${res.displayName}*`] : []),
-    `│ 📞 \`${res.formatted}\` (${res.country.name})`,
-    `│ 📡 ${res.carrier.name} · \`${res.carrier.lineType}\``,
-    `│ 💬 WhatsApp: *${waStatus}*`,
-    `│ ${riskIcon} Kepercayaan: *${res.risk.trustScore}/100*`,
-    `╰─────────────────────────────────`,
+    `*🛡️ Hasil Cek Nomor*`,
+    ...(res.displayName ? [`*${res.displayName}*`] : []),
+    '',
+    `• *Nomor* : \`${res.formatted}\` (${res.country.name})`,
+    `• *Operator* : ${res.carrier.name} (\`${res.carrier.lineType}\`)`,
+    `• *WhatsApp* : ${waStatus}`,
+    `• *Skor* : ${riskIcon} *${res.risk.trustScore}/100*`,
   ];
 
   if (res.whatsapp.pushName && res.whatsapp.pushName !== res.displayName) {
-    lines.push(`• PushName: *${res.whatsapp.pushName}*`);
+    lines.push(`• *PushName* : ${res.whatsapp.pushName}`);
   }
   if (res.whatsapp.about) {
-    lines.push(`• Bio WA: _${res.whatsapp.about.slice(0, 140)}_`);
+    lines.push(`• *Bio WA* : _${res.whatsapp.about.slice(0, 140)}_`);
   }
   if (res.whatsapp.businessProfile?.category) {
-    lines.push(`• Kategori Biz: ${res.whatsapp.businessProfile.category}`);
+    lines.push(`• *Bisnis* : ${res.whatsapp.businessProfile.category}`);
   }
   if (res.whatsapp.sharedGroups && res.whatsapp.sharedGroups.length > 0) {
-    lines.push(`• Grup Bersama: ${res.whatsapp.sharedGroups.slice(0, 4).join(', ')}`);
+    lines.push(`• *Grup Bersama* : ${res.whatsapp.sharedGroups.slice(0, 4).join(', ')}`);
   }
 
   const allTags = [
@@ -238,15 +301,15 @@ export function formatPhoneLookupCard(res: PhoneLookupResult): string {
   ];
   if (allTags.length > 0) {
     lines.push('');
-    lines.push(`> *TAG TERDETEKSI*`);
+    lines.push(`*Tag Terdeteksi*`);
     lines.push(allTags.slice(0, 10).join('  '));
   }
 
   if (res.risk.signals.length > 0) {
     lines.push('');
-    lines.push(`> *SINYAL*`);
+    lines.push(`*Sinyal Analisis*`);
     for (const sig of res.risk.signals.slice(0, 4)) {
-      lines.push(`· ${sig}`);
+      lines.push(`• ${sig}`);
     }
   }
 
