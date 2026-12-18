@@ -852,3 +852,63 @@ export interface PhoneLookupResult {
   osintLinks: PhoneOsintLink[];
   checkedAt: string;
 }
+
+export interface WaBotUserEntry {
+  phone: string;
+  label?: string;
+}
+
+export interface WaBotGroupEntry {
+  jid: string;
+  name: string;
+  allowAllMembers: boolean;
+}
+
+export interface WaBotModulesConfig {
+  relayControl: boolean;
+  downloader: boolean;
+  stickers: boolean;
+  phoneLookup: boolean;
+  groupTools: boolean;
+}
+
+export interface WaBotConfig {
+  enabled: boolean;
+  accountId: string;
+  prefix: string;
+  ownerPhones: string[];
+  allowSelfAccount: boolean;
+  allowedUsers: WaBotUserEntry[];
+  allowedGroups: WaBotGroupEntry[];
+  postDestinationIds: string[];
+  autoDownloadLinks: boolean;
+  interactiveButtons: boolean;
+  modules: WaBotModulesConfig;
+  stickerPackName: string;
+  stickerAuthor: string;
+  sendReactions: boolean;
+}
+
+export interface WaBotLogRecord {
+  id: string;
+  workspaceId: string;
+  senderPhone: string;
+  senderRole: 'owner' | 'user' | 'group_member';
+  chatType: 'dm' | 'self' | 'group';
+  chatName: string;
+  command: string;
+  status: 'ok' | 'error';
+  durationMs: number;
+  error: string | null;
+  createdAt: string;
+}
+
+export interface WaBotConfigResponse {
+  config: WaBotConfig;
+  whatsapp: WhatsAppSessionStatus;
+  capabilities: {
+    sharp: boolean;
+    ffmpeg: boolean;
+    ytDlp: boolean;
+  };
+}

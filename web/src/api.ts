@@ -23,6 +23,9 @@ import type {
   PhoneTagRecord,
   PreviewPostItem,
   RelayMode,
+  WaBotConfig,
+  WaBotConfigResponse,
+  WaBotLogRecord,
   RouteFilters,
   RoutePreviewRequest,
   RoutePreviewResponse,
@@ -829,6 +832,17 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(patch),
     }),
+
+  getWaBotConfig: () => apiRequest<WaBotConfigResponse>('/api/wa-bot/config'),
+  updateWaBotConfig: (patch: Partial<WaBotConfig>) =>
+    apiRequest<{ ok: boolean } & WaBotConfigResponse>('/api/wa-bot/config', {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    }),
+  listWaBotLogs: (limit = 40) =>
+    apiRequest<{ logs: WaBotLogRecord[] }>(`/api/wa-bot/logs?limit=${limit}`),
+  clearWaBotLogs: () =>
+    apiRequest<{ ok: boolean }>('/api/wa-bot/logs', { method: 'DELETE' }),
 };
 
 export function formatTime(iso: string | null | undefined): string {

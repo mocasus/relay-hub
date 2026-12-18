@@ -92,6 +92,9 @@ import {
   resolveDisplayName,
   summarizePhoneTags,
 } from '../engine/phone-lookup.js';
+import type { WhatsAppCommandBot } from '../engine/wa-bot/index.js';
+import { normalizeBotPhone } from '../engine/wa-bot/access.js';
+import { hasYtDlp } from '../engine/wa-bot/downloader.js';
 
 const ALLOWED_UPLOAD_MIME_EXT: Record<string, string> = {
   'image/jpeg': '.jpg',
@@ -321,6 +324,7 @@ export function createApiRouter(deps: {
   repo: RelayRepository;
   poller: SourcePoller;
   scheduler?: BroadcastScheduler;
+  waBot?: WhatsAppCommandBot;
   xCleaner?: XTweetCleaner;
   dataDir: string;
   autoSeedOnCreate?: boolean;
@@ -332,6 +336,7 @@ export function createApiRouter(deps: {
     repo,
     poller,
     scheduler,
+    waBot,
     dataDir,
     autoSeedOnCreate = true,
     dashboardPassword = '',
@@ -3317,6 +3322,132 @@ export function createApiRouter(deps: {
     const workspaceId = getWorkspaceId(req);
     const deleted = repo.deletePhoneTag(String(req.params.id), workspaceId);
     res.json({ deleted });
+  });
+
+  // ── WhatsApp Command Bot (.menu / Owner / User / Group Allowlist) ─────────
+  const waBotUpdateSchema = z.object({
+    enabled: z.boolean().optional(),
+    accountId: z.string().trim().min(1).max(60).optional(),
+    prefix: z.string().trim().min(1).max(2).optional(),
+    ownerPhones: z.array(z.string().trim().min(6).max(32)).min(1).max(30).optional(),
+    allowSelfAccount: z.boolean().optional(),
+    allowedUsers: z
+      .array(
+        z.object({
+          phone: z.string().trim().min(6).max(32),
+          label: z.string().trim().max(60).optional(),
+        })
+      )
+      .max(200)
+      .optional(),
+    allowedGroups: z
+      .array(
+        z.object({
+          jid: z.string().trim().min(5).max(120),
+          name: z.string().trim().max(100).optional(),
+          allowAllMembers: z.boolean().optional(),
+        })
+      )
+      .max(100)
+      .optional(),
+    postDestinationIds: z.array(z.string().trim().min(1)).max(50).optional(),
+    autoDownloadLinks: z.boolean().optional(),
+    interactiveButtons: z.boolean().optional(),
+    modules: z
+      .object({
+        relayControl: z.boolean().optional(),
+        downloader: z.boolean().optional(),
+        stickers: z.boolean().optional(),
+        phoneLookup: z.boolean().optional(),
+        groupTools: z.boolean().optional(),
+      })
+      .optional(),
+    stickerPackName: z.string().trim().min(1).max(48).optional(),
+    stickerAuthor: z.string().trim().min(1).max(48).optional(),
+    sendReactions: z.boolean().optional(),
+  });
+
+  router.get('/wa-bot/config', async (_req: Request, res: Response) => {
+    const config = repo.getWaBotConfig();
+    const [wmCaps, ytDlp] = await Promise.all([getWatermarkCapabilities(), hasYtDlp()]);
+    res.json({
+      config,
+      whatsapp: localBaileys.getStatus(config.accountId),
+      capabilities: {
+        sharp: wmCaps.sharp,
+        ffmpeg: wmCaps.ffmpeg,
+        ytDlp,
+      },
+    });
+  });
+
+  router.put('/wa-bot/config', async (req: Request, res: Response) => {
+    try {
+      const parsed = waBotUpdateSchema.parse(req.body ?? {});
+      const current = repo.getWaBotConfig();
+      const nextOwners = parsed.ownerPhones
+        ? Array.from(new Set(parsed.ownerPhones.map((p) => normalizeBotPhone(p)).filter((d) => d.length >= 8)))
+        : undefined;
+      if (nextOwners && nextOwners.length === 0) {
+        res.status(400).json({ error: 'Minimal 1 nomor Owner yang valid harus tetap ada.' });
+        return;
+      }
+      const nextUsers = parsed.allowedUsers
+        ? parsed.allowedUsers
+            .map((u) => ({
+              phone: normalizeBotPhone(u.phone),
+              label: u.label?.trim() || undefined,
+            }))
+            .filter((u) => u.phone.length >= 8)
+        : undefined;
+      const nextGroups = parsed.allowedGroups
+        ? parsed.allowedGroups
+            .map((g) => ({
+              jid: g.jid.trim(),
+              name: g.name?.trim() || g.jid.trim(),
+              allowAllMembers: Boolean(g.allowAllMembers),
+            }))
+            .filter((g) => g.jid.endsWith('@g.us'))
+        : undefined;
+
+      const { allowedGroups: _rawG, allowedUsers: _rawU, ownerPhones: _rawO, modules: _rawM, ...rest } = parsed;
+      const saved = repo.saveWaBotConfig({
+        ...rest,
+        ...(nextOwners ? { ownerPhones: nextOwners } : {}),
+        ...(nextUsers ? { allowedUsers: nextUsers } : {}),
+        ...(nextGroups ? { allowedGroups: nextGroups } : {}),
+        modules: parsed.modules
+          ? {
+              ...current.modules,
+              ...parsed.modules,
+            }
+          : current.modules,
+      });
+      waBot?.rebind();
+      const [wmCaps, ytDlp] = await Promise.all([getWatermarkCapabilities(), hasYtDlp()]);
+      res.json({
+        ok: true,
+        config: saved,
+        whatsapp: localBaileys.getStatus(saved.accountId),
+        capabilities: {
+          sharp: wmCaps.sharp,
+          ffmpeg: wmCaps.ffmpeg,
+          ytDlp,
+        },
+      });
+    } catch (err) {
+      res.status(400).json({ error: errorMessage(err) });
+    }
+  });
+
+  router.get('/wa-bot/logs', (req: Request, res: Response) => {
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit ?? 40) || 40));
+    res.json({ logs: repo.listWaBotLogs(limit) });
+  });
+
+  router.delete('/wa-bot/logs', (_req: Request, res: Response) => {
+    repo.clearWaBotLogs();
+    res.json({ ok: true });
   });
 
   return router;

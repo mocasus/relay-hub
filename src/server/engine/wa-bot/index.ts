@@ -1,0 +1,1455 @@
+import type { WAMessage, proto } from '@whiskeysockets/baileys';
+import type { PhoneTagCategory, RelayMode, WaBotConfig } from '../../../shared/types.js';
+import type { RelayRepository } from '../../db/repositories.js';
+import type { SourcePoller } from '../poller.js';
+import type { BroadcastScheduler } from '../broadcast-scheduler.js';
+import {
+  localBaileys,
+  type BaileysInboundEvent,
+} from '../../adapters/destinations/whatsapp-baileys.js';
+import {
+  assessPhoneRisk,
+  buildAutoTags,
+  buildOsintLinks,
+  fetchExternalLookupIntel,
+  normalizePhoneInput,
+  resolveDisplayName,
+  summarizePhoneTags,
+} from '../phone-lookup.js';
+import {
+  applyWatermarkToImageBuffer,
+  applyWatermarkToVideoBuffer,
+  getWatermarkCapabilities,
+} from '../watermark.js';
+import { hubEvents } from '../events.js';
+import { logger } from '../../logger.js';
+import {
+  evaluateWaBotAccess,
+  extractSupportedMediaUrl,
+  normalizeBotPhone,
+  parseBotInvocation,
+  type WaBotRole,
+} from './access.js';
+import {
+  formatCategoryGuide,
+  formatDeliveriesList,
+  formatMainMenu,
+  formatPhoneLookupCard,
+  formatStatusCard,
+} from './formatter.js';
+import {
+  extractMp3FromBuffer,
+  getActiveMediaJobCount,
+  imageToStickerWebp,
+  renderBratSticker,
+  stickerToPngBuffer,
+  videoToAnimatedStickerWebp,
+  withMediaJobSlot,
+} from './media-tools.js';
+import { downloadSocialAudioMp3, downloadSocialMedia, hasYtDlp } from './downloader.js';
+
+interface ReplyContextEntry {
+  kind: 'delivery-preview';
+  deliveryId: string;
+  expiresAt: number;
+}
+
+interface PollBindingEntry {
+  kind: 'menu' | 'mode' | 'preview';
+  deliveryId?: string;
+  options: Array<{ label: string; action: string }>;
+  expiresAt: number;
+}
+
+function unwrapMessageContent(
+  message: proto.IMessage | null | undefined
+): proto.IMessage | null {
+  if (!message) return null;
+  if (message.ephemeralMessage?.message) return unwrapMessageContent(message.ephemeralMessage.message);
+  if (message.viewOnceMessage?.message) return unwrapMessageContent(message.viewOnceMessage.message);
+  if (message.viewOnceMessageV2?.message) return unwrapMessageContent(message.viewOnceMessageV2.message);
+  if (message.documentWithCaptionMessage?.message) {
+    return unwrapMessageContent(message.documentWithCaptionMessage.message);
+  }
+  return message;
+}
+
+function extractMessageText(msg: WAMessage): string {
+  const m = unwrapMessageContent(msg.message);
+  if (!m) return '';
+  return (
+    m.conversation ||
+    m.extendedTextMessage?.text ||
+    m.imageMessage?.caption ||
+    m.videoMessage?.caption ||
+    m.documentMessage?.caption ||
+    ''
+  ).trim();
+}
+
+function extractQuotedContext(msg: WAMessage): {
+  stanzaId: string | null;
+  quotedMessage: proto.IMessage | null;
+  quotedParticipant: string | null;
+} {
+  const m = unwrapMessageContent(msg.message);
+  const ctx =
+    m?.extendedTextMessage?.contextInfo ||
+    m?.imageMessage?.contextInfo ||
+    m?.videoMessage?.contextInfo ||
+    m?.stickerMessage?.contextInfo;
+  return {
+    stanzaId: ctx?.stanzaId ?? null,
+    quotedMessage: ctx?.quotedMessage ? unwrapMessageContent(ctx.quotedMessage) : null,
+    quotedParticipant: ctx?.participant ?? null,
+  };
+}
+
+function buildQuotedWAMessage(msg: WAMessage, quotedMessage: proto.IMessage, stanzaId: string): WAMessage {
+  return {
+    key: {
+      remoteJid: msg.key.remoteJid,
+      id: stanzaId,
+      fromMe: false,
+    },
+    message: quotedMessage,
+  } as WAMessage;
+}
+
+export class WhatsAppCommandBot {
+  private detachListener: (() => void) | null = null;
+  private attachedAccountId: string | null = null;
+  private readonly replyContext = new Map<string, ReplyContextEntry>();
+  private readonly pollBindings = new Map<string, PollBindingEntry>();
+  private readonly startedAt = Date.now();
+
+  constructor(
+    private readonly deps: {
+      repo: RelayRepository;
+      poller: SourcePoller;
+      scheduler: BroadcastScheduler;
+      dataDir: string;
+    }
+  ) {}
+
+  start(): void {
+    const config = this.deps.repo.getWaBotConfig();
+    this.attachToAccount(config.accountId || 'primary');
+  }
+
+  rebind(): void {
+    const config = this.deps.repo.getWaBotConfig();
+    this.attachToAccount(config.accountId || 'primary');
+  }
+
+  stop(): void {
+    if (this.detachListener) {
+      this.detachListener();
+      this.detachListener = null;
+      this.attachedAccountId = null;
+    }
+  }
+
+  private attachToAccount(accountId: string): void {
+    if (this.attachedAccountId === accountId && this.detachListener) return;
+    this.stop();
+    this.attachedAccountId = accountId;
+    this.detachListener = localBaileys.addBotListener(
+      (event) => this.handleInboundEvent(event),
+      accountId
+    );
+  }
+
+  private resolveWorkspaceId(accountId: string): string {
+    const accounts = this.deps.repo.listWaAccounts();
+    const match = accounts.find((a) => a.id === accountId);
+    return match?.workspaceId || 'default';
+  }
+
+  private resolveSenderPhone(msg: WAMessage, accountId: string): string | null {
+    const keyObj = msg.key as unknown as Record<string, string | boolean | undefined>;
+    const altJid =
+      (typeof keyObj?.participantAlt === 'string' && keyObj.participantAlt) ||
+      (typeof keyObj?.remoteJidAlt === 'string' && keyObj.remoteJidAlt) ||
+      null;
+    const rawJid =
+      (typeof keyObj?.participant === 'string' && keyObj.participant) ||
+      (typeof keyObj?.remoteJid === 'string' && keyObj.remoteJid) ||
+      null;
+
+    if (altJid && !altJid.endsWith('@lid')) {
+      const p = localBaileys.resolveLidToPhone(altJid, accountId, this.deps.dataDir);
+      if (p) return p;
+    }
+    if (rawJid) {
+      const p = localBaileys.resolveLidToPhone(rawJid, accountId, this.deps.dataDir);
+      if (p) return p;
+    }
+    return null;
+  }
+
+  private pruneStores(): void {
+    const now = Date.now();
+    for (const [k, v] of this.replyContext.entries()) {
+      if (v.expiresAt <= now) this.replyContext.delete(k);
+    }
+    for (const [k, v] of this.pollBindings.entries()) {
+      if (v.expiresAt <= now) this.pollBindings.delete(k);
+    }
+  }
+
+  private registerReplyContext(botMessageId: string | null | undefined, deliveryId: string): void {
+    if (!botMessageId) return;
+    this.pruneStores();
+    if (this.replyContext.size >= 200) {
+      const oldest = this.replyContext.keys().next().value;
+      if (oldest) this.replyContext.delete(oldest);
+    }
+    this.replyContext.set(botMessageId, {
+      kind: 'delivery-preview',
+      deliveryId,
+      expiresAt: Date.now() + 60 * 60 * 1000,
+    });
+  }
+
+  private async sendInteractivePoll(
+    accountId: string,
+    chatJid: string,
+    name: string,
+    options: Array<{ label: string; action: string }>,
+    kind: PollBindingEntry['kind'],
+    deliveryId?: string
+  ): Promise<void> {
+    const res = await localBaileys.sendBotMessage(
+      chatJid,
+      {
+        poll: {
+          name,
+          values: options.map((o) => o.label),
+          selectableCount: 1,
+        },
+      },
+      undefined,
+      accountId
+    );
+    if (res?.key?.id) {
+      this.pruneStores();
+      if (this.pollBindings.size >= 120) {
+        const oldest = this.pollBindings.keys().next().value;
+        if (oldest) this.pollBindings.delete(oldest);
+      }
+      this.pollBindings.set(res.key.id, {
+        kind,
+        deliveryId,
+        options,
+        expiresAt: Date.now() + 60 * 60 * 1000,
+      });
+    }
+  }
+
+  private async handleInboundEvent(event: BaileysInboundEvent): Promise<void> {
+    if (event.kind === 'poll_vote' && event.pollVote) {
+      await this.handlePollVote(event);
+      return;
+    }
+    await this.handleMessage(event.accountId, event.message);
+  }
+
+  private async handlePollVote(event: BaileysInboundEvent): Promise<void> {
+    const pv = event.pollVote;
+    if (!pv) return;
+    const binding = this.pollBindings.get(pv.pollCreationMessageId);
+    if (!binding) return;
+
+    const chosenLabel = pv.selectedOptions[0];
+    const matched = binding.options.find((o) => o.label === chosenLabel);
+    if (!matched) return;
+
+    const config = this.deps.repo.getWaBotConfig();
+    const own = localBaileys.getOwnIdentifiers(event.accountId);
+    const voterPhone = localBaileys.resolveLidToPhone(pv.voterJid, event.accountId, this.deps.dataDir);
+    const parts = matched.action.trim().split(/\s+/);
+    const cmdName = (parts[0] || '').toLowerCase();
+    const cmdArgs = parts.slice(1).join(' ');
+
+    const access = evaluateWaBotAccess({
+      config,
+      chatJid: pv.chatJid,
+      senderPhone: voterPhone,
+      fromMe: pv.fromMe,
+      ownPhone: own.phone,
+      ownLid: own.lid,
+      commandName: cmdName,
+      commandArgs: cmdArgs,
+    });
+    if (!access.allowed || !access.role) return;
+
+    const fakeMsg = {
+      key: { remoteJid: pv.chatJid, fromMe: pv.fromMe, id: `poll-${Date.now()}` },
+      message: { conversation: `${config.prefix}${matched.action}` },
+    } as WAMessage;
+
+    await this.executeCommand({
+      accountId: event.accountId,
+      config,
+      msg: fakeMsg,
+      chatJid: pv.chatJid,
+      role: access.role,
+      chatType: access.chatType,
+      chatName: access.groupEntry?.name || (access.chatType === 'self' ? 'Pesan Tersimpan' : access.senderPhone),
+      senderPhone: access.senderPhone || own.phone || 'owner',
+      command: cmdName,
+      args: cmdArgs,
+      fromPoll: true,
+    });
+  }
+
+  private async handleMessage(accountId: string, msg: WAMessage): Promise<void> {
+    const chatJid = msg.key?.remoteJid;
+    if (!chatJid) return;
+
+    const rawText = extractMessageText(msg);
+    const config = this.deps.repo.getWaBotConfig();
+    const invocation = parseBotInvocation(rawText, config.prefix, config.autoDownloadLinks && config.modules.downloader);
+    if (invocation.kind === 'none') return;
+
+    const own = localBaileys.getOwnIdentifiers(accountId);
+    const senderPhone = this.resolveSenderPhone(msg, accountId);
+
+    const access = evaluateWaBotAccess({
+      config,
+      chatJid,
+      senderPhone,
+      fromMe: Boolean(msg.key?.fromMe),
+      ownPhone: own.phone,
+      ownLid: own.lid,
+      commandName: invocation.command ?? (invocation.kind === 'auto_url' ? 'dl' : null),
+      commandArgs: invocation.args ?? invocation.url ?? '',
+    });
+
+    if (!access.allowed || !access.role) return;
+
+    const chatName =
+      access.groupEntry?.name ||
+      (access.chatType === 'self' ? 'Pesan Tersimpan' : msg.pushName || access.senderPhone || chatJid);
+
+    if (invocation.kind === 'auto_url' && invocation.url) {
+      await this.executeCommand({
+        accountId,
+        config,
+        msg,
+        chatJid,
+        role: access.role,
+        chatType: access.chatType,
+        chatName,
+        senderPhone: access.senderPhone || own.phone || 'unknown',
+        command: 'dl',
+        args: invocation.url,
+        isAutoUrl: true,
+      });
+      return;
+    }
+
+    if (invocation.kind === 'command' && invocation.command) {
+      await this.executeCommand({
+        accountId,
+        config,
+        msg,
+        chatJid,
+        role: access.role,
+        chatType: access.chatType,
+        chatName,
+        senderPhone: access.senderPhone || own.phone || 'unknown',
+        command: invocation.command,
+        args: invocation.args ?? '',
+      });
+    }
+  }
+
+  private async executeCommand(ctx: {
+    accountId: string;
+    config: WaBotConfig;
+    msg: WAMessage;
+    chatJid: string;
+    role: WaBotRole;
+    chatType: 'self' | 'dm' | 'group';
+    chatName: string;
+    senderPhone: string;
+    command: string;
+    args: string;
+    fromPoll?: boolean;
+    isAutoUrl?: boolean;
+  }): Promise<void> {
+    const { accountId, config, msg, chatJid, role, command, args } = ctx;
+    const isOwner = role === 'owner';
+    const workspaceId = this.resolveWorkspaceId(accountId);
+    const t0 = Date.now();
+
+    const react = async (emoji: string) => {
+      if (!config.sendReactions || ctx.fromPoll) return;
+      await localBaileys.sendReaction(chatJid, msg.key, emoji, accountId);
+    };
+    const reply = async (text: string) => {
+      return localBaileys.sendBotMessage(
+        chatJid,
+        { text },
+        ctx.fromPoll ? undefined : msg,
+        accountId
+      );
+    };
+
+    const cmdAlias = normalizeCommandAlias(command);
+    if (!cmdAlias) return; // Unknown dot-word like ".com" or "...": silently ignore!
+
+    // Owner-only guard (silent or polite lock for registered User role)
+    const ownerOnlyCommands = new Set([
+      'status',
+      'health',
+      'analytics',
+      'mode',
+      'draft',
+      'queue',
+      'preview',
+      'approve',
+      'skip',
+      'retry',
+      'edit',
+      'sources',
+      'sync',
+      'post',
+      'tag',
+      'owner',
+      'user',
+      'group',
+      'hidetag',
+      'bot',
+    ]);
+    if (ownerOnlyCommands.has(cmdAlias) && !isOwner) {
+      await reply('🔒 Perintah ini khusus untuk *Owner* RelayHub.');
+      return;
+    }
+
+    await react('⏳');
+
+    try {
+      switch (cmdAlias) {
+        case 'menu': {
+          const cat = args.trim().toLowerCase();
+          if (cat) {
+            await reply(formatCategoryGuide(cat, config.prefix, isOwner));
+            break;
+          }
+          const overview = this.buildOverviewSnapshot(workspaceId, accountId);
+          await reply(
+            formatMainMenu({
+              config,
+              role,
+              senderPhone: ctx.senderPhone,
+              overview,
+            })
+          );
+          if (config.interactiveButtons) {
+            const pollOpts: Array<{ label: string; action: string }> = isOwner
+              ? [
+                  { label: '📊 Status & Ringkasan Engine', action: 'status' },
+                  { label: '📝 Lihat Draft & Antrean', action: 'draft' },
+                  { label: '🔀 Ganti Mode Operasi', action: 'mode' },
+                  { label: '📥 Panduan Downloader & MP3', action: 'menu dl' },
+                  { label: '🎨 Panduan Stiker & Media', action: 'menu stiker' },
+                  { label: '🛡️ Panduan Cek Nomor', action: 'menu cek' },
+                ]
+              : [
+                  { label: '📥 Panduan Downloader & MP3', action: 'menu dl' },
+                  { label: '🎨 Panduan Stiker & Media', action: 'menu stiker' },
+                  { label: '🛡️ Panduan Cek Nomor', action: 'menu cek' },
+                  { label: '⚡ Ping Bot', action: 'ping' },
+                ];
+            await this.sendInteractivePoll(
+              accountId,
+              chatJid,
+              '📋 Menu Cepat RelayHub (Tap pilihan)',
+              pollOpts,
+              'menu'
+            );
+          }
+          break;
+        }
+
+        case 'help': {
+          const target = args.trim().replace(/^\./, '').toLowerCase();
+          await reply(formatCategoryGuide(target || 'dl', config.prefix, isOwner));
+          break;
+        }
+
+        case 'ping': {
+          const uptimeMin = Math.floor((Date.now() - this.startedAt) / 60_000);
+          const memMb = Math.round(process.memoryUsage().rss / (1024 * 1024));
+          const ms = Math.max(1, Date.now() - t0);
+          await reply(
+            [
+              `⚡ *PONG!* (\`${ms} ms\`)`,
+              `• Uptime Bot: *${uptimeMin} menit*`,
+              `• Memori: \`${memMb} MB\` · Media Job: \`${getActiveMediaJobCount()}/2\``,
+              `• Role kamu: *${isOwner ? 'Owner' : 'User'}*`,
+            ].join('\n')
+          );
+          break;
+        }
+
+        case 'status': {
+          if (!config.modules.relayControl) throw new Error('Modul Kendali RelayHub sedang nonaktif.');
+          const overview = this.buildOverviewSnapshot(workspaceId, accountId);
+          await reply(formatStatusCard(overview, config.enabled, getActiveMediaJobCount()));
+          break;
+        }
+
+        case 'health': {
+          if (!config.modules.relayControl) throw new Error('Modul Kendali RelayHub sedang nonaktif.');
+          const [wmCaps, ytOk] = await Promise.all([getWatermarkCapabilities(), hasYtDlp()]);
+          const wa = localBaileys.getStatus(accountId);
+          const settings = this.deps.repo.getSettings(workspaceId);
+          const hasX = Boolean(settings.xAuthToken && settings.xCt0);
+          await reply(
+            [
+              `*🩺 KESEHATAN SISTEM RELAYHUB*`,
+              '',
+              `• WhatsApp (${accountId}): *${wa.status}*${wa.phone ? ` (+${wa.phone})` : ''}`,
+              `• X Cookie: *${hasX ? 'Terpasang' : 'Guest Mode'}*`,
+              `• Sharp (Stiker/WM Foto): *${wmCaps.sharp ? 'OK' : 'Tidak tersedia'}*`,
+              `• FFmpeg (Video/MP3/Stiker Gerak): *${wmCaps.ffmpeg ? 'OK' : 'Tidak tersedia'}*`,
+              `• yt-dlp (IG/YouTube DL): *${ytOk ? 'Terpasang' : 'Belum terpasang'}*`,
+              `• Cache Kontak WA: *${localBaileys.getCachedContactCount(accountId, this.deps.dataDir).toLocaleString('id-ID')} entri*`,
+            ].join('\n')
+          );
+          break;
+        }
+
+        case 'analytics': {
+          if (!config.modules.relayControl) throw new Error('Modul Kendali RelayHub sedang nonaktif.');
+          const range = /^30/i.test(args) ? '30d' : /^7/i.test(args) ? '7d' : '24h';
+          const stats = this.deps.repo.getAnalytics(workspaceId, range);
+          await reply(
+            [
+              `*📈 ANALITIK RELAYHUB (${range === '24h' ? '24 Jam' : range === '7d' ? '7 Hari' : '30 Hari'})*`,
+              '',
+              `• Terkirim: *${stats.summary.totalDelivered}* · Gagal: *${stats.summary.totalFailed}*`,
+              `• Tingkat Sukses: *${stats.summary.successRate}%*`,
+              `• Draft: *${stats.summary.totalDrafts}* · Pending: *${stats.summary.totalPending}*`,
+            ].join('\n')
+          );
+          break;
+        }
+
+        case 'mode': {
+          if (!config.modules.relayControl) throw new Error('Modul Kendali RelayHub sedang nonaktif.');
+          const arg = args.trim().toLowerCase();
+          if (!arg) {
+            const current = this.deps.repo.getSettings(workspaceId).relayMode;
+            if (config.interactiveButtons) {
+              await this.sendInteractivePoll(
+                accountId,
+                chatJid,
+                `🔀 Mode saat ini: ${current.toUpperCase()} — Pilih mode baru:`,
+                [
+                  { label: '⚡ Autopilot (Terbit otomatis)', action: 'mode autopilot' },
+                  { label: '📝 Kurasi (Masuk Draft dulu)', action: 'mode review' },
+                  { label: '⏸️ Standby (Jeda polling)', action: 'mode paused' },
+                ],
+                'mode'
+              );
+            } else {
+              await reply(
+                `Mode saat ini: *${current}*.\nGanti dengan: \`${config.prefix}mode auto\`, \`${config.prefix}mode kurasi\`, atau \`${config.prefix}mode jeda\`.`
+              );
+            }
+            break;
+          }
+          const nextMode: RelayMode | null =
+            arg === 'auto' || arg === 'autopilot'
+              ? 'autopilot'
+              : arg === 'kurasi' || arg === 'review' || arg === 'draft'
+                ? 'review'
+                : arg === 'jeda' || arg === 'pause' || arg === 'paused' || arg === 'standby'
+                  ? 'paused'
+                  : null;
+          if (!nextMode) {
+            throw new Error(`Mode tidak dikenal. Pilih: \`auto\`, \`kurasi\`, atau \`jeda\`.`);
+          }
+          this.deps.repo.updateSettings({ relayMode: nextMode }, workspaceId);
+          hubEvents.publish('settings.updated', { workspaceId, relayMode: nextMode });
+          await reply(`✅ Mode RelayHub berhasil diubah ke *${nextMode.toUpperCase()}*.`);
+          break;
+        }
+
+        case 'draft':
+        case 'queue': {
+          if (!config.modules.relayControl) throw new Error('Modul Kendali RelayHub sedang nonaktif.');
+          const filterArg = cmdAlias === 'draft' ? 'DRAFT' : args.trim().toUpperCase();
+          const status =
+            filterArg === 'DRAFT' ||
+            filterArg === 'PENDING' ||
+            filterArg === 'FAILED' ||
+            filterArg === 'DELIVERED' ||
+            filterArg === 'SKIPPED'
+              ? filterArg
+              : undefined;
+          const items = this.deps.repo.listDeliveries(8, status, workspaceId);
+          const heading = status ? `📋 ANTREAN (${status})` : '📋 ANTREAN TERBARU';
+          await reply(formatDeliveriesList(heading, items, config.prefix));
+          break;
+        }
+
+        case 'preview': {
+          if (!config.modules.relayControl) throw new Error('Modul Kendali RelayHub sedang nonaktif.');
+          const idPrefix = args.trim();
+          const delivery = this.resolveDeliveryByPrefix(idPrefix, workspaceId);
+          if (!delivery) throw new Error(`Delivery \`${idPrefix || '?'}\` tidak ditemukan.`);
+
+          const text = delivery.renderedText || delivery.item?.text || '(tanpa teks)';
+          const caption = [
+            `╭─ *🔎 PREVIEW [\`${delivery.id.slice(0, 6)}\`]*`,
+            `│ Status: *${delivery.status}* · ${delivery.sourceName ?? 'Source'} → ${delivery.destinationName ?? 'Tujuan'}`,
+            `╰──────────────────────────`,
+            '',
+            text.slice(0, 1400),
+            '',
+            `_Reply pesan ini dengan \`${config.prefix}approve\`, \`${config.prefix}skip\`, atau \`${config.prefix}edit <teks baru>\`._`,
+          ].join('\n');
+
+          let sentMsg: WAMessage | undefined;
+          const firstMedia = delivery.item?.media?.[0];
+          if (firstMedia?.url && firstMedia.type === 'image' && /^https?:\/\//i.test(firstMedia.url)) {
+            try {
+              sentMsg = await localBaileys.sendBotMessage(
+                chatJid,
+                { image: { url: firstMedia.url }, caption },
+                ctx.fromPoll ? undefined : msg,
+                accountId
+              );
+            } catch {
+              sentMsg = await reply(caption);
+            }
+          } else {
+            sentMsg = await reply(caption);
+          }
+
+          this.registerReplyContext(sentMsg?.key?.id, delivery.id);
+
+          if (config.interactiveButtons) {
+            await this.sendInteractivePoll(
+              accountId,
+              chatJid,
+              `⚡ Aksi cepat untuk [${delivery.id.slice(0, 6)}]`,
+              [
+                { label: '✅ Approve & Kirim', action: `approve ${delivery.id.slice(0, 8)}` },
+                { label: '⏭️ Skip / Lewati', action: `skip ${delivery.id.slice(0, 8)}` },
+                { label: '🔄 Retry Ulang', action: `retry ${delivery.id.slice(0, 8)}` },
+              ],
+              'preview',
+              delivery.id
+            );
+          }
+          break;
+        }
+
+        case 'approve':
+        case 'skip':
+        case 'retry': {
+          if (!config.modules.relayControl) throw new Error('Modul Kendali RelayHub sedang nonaktif.');
+          const arg = args.trim();
+          if (arg.toLowerCase() === 'all' && (cmdAlias === 'approve' || cmdAlias === 'retry')) {
+            const targetStatus = cmdAlias === 'approve' ? 'DRAFT' : 'FAILED';
+            const list = this.deps.repo.listDeliveries(30, targetStatus, workspaceId);
+            if (list.length === 0) {
+              await reply(`✨ Tidak ada item ${targetStatus} untuk diproses.`);
+              break;
+            }
+            let affected = 0;
+            for (const item of list) {
+              const updated =
+                cmdAlias === 'approve'
+                  ? this.deps.repo.approveDraftDelivery(item.id)
+                  : this.deps.repo.retryDelivery(item.id);
+              if (updated) affected += 1;
+            }
+            hubEvents.publish('delivery.updated', { workspaceId, batch: true });
+            await reply(
+              `✅ *${affected}* item ${targetStatus} berhasil di-${cmdAlias === 'approve' ? 'approve' : 'retry'}!`
+            );
+            break;
+          }
+
+          const targetId = arg || this.resolveRepliedDeliveryId(msg);
+          if (!targetId) {
+            throw new Error(`Sebutkan ID atau reply pesan preview. Contoh: \`${config.prefix}${cmdAlias} ab12cd\``);
+          }
+          const delivery = this.resolveDeliveryByPrefix(targetId, workspaceId);
+          if (!delivery) throw new Error(`Delivery \`${targetId}\` tidak ditemukan.`);
+
+          if (cmdAlias === 'approve') {
+            this.deps.repo.approveDraftDelivery(delivery.id);
+            hubEvents.publish('delivery.updated', { id: delivery.id, status: 'PENDING' });
+            await reply(`✅ Draft \`${delivery.id.slice(0, 6)}\` disetujui & masuk antrean kirim!`);
+          } else if (cmdAlias === 'skip') {
+            this.deps.repo.skipDelivery(delivery.id, 'Dilewati via WA Bot');
+            hubEvents.publish('delivery.updated', { id: delivery.id, status: 'SKIPPED' });
+            await reply(`⏭️ Item \`${delivery.id.slice(0, 6)}\` di-skip.`);
+          } else {
+            this.deps.repo.retryDelivery(delivery.id);
+            hubEvents.publish('delivery.updated', { id: delivery.id, status: 'PENDING' });
+            await reply(`🔄 Item \`${delivery.id.slice(0, 6)}\` dijadwalkan kirim ulang.`);
+          }
+          break;
+        }
+
+        case 'edit': {
+          if (!config.modules.relayControl) throw new Error('Modul Kendali RelayHub sedang nonaktif.');
+          const repliedId = this.resolveRepliedDeliveryId(msg);
+          let deliveryId = '';
+          let newText = '';
+          if (repliedId && args.trim()) {
+            deliveryId = repliedId;
+            newText = args.trim();
+          } else {
+            const m = args.match(/^(\S+)\s+([\s\S]+)$/);
+            if (!m) {
+              throw new Error(`Format: \`${config.prefix}edit <id> <teks baru>\` (atau reply pesan preview).`);
+            }
+            deliveryId = m[1];
+            newText = m[2].trim();
+          }
+          const delivery = this.resolveDeliveryByPrefix(deliveryId, workspaceId);
+          if (!delivery) throw new Error(`Delivery \`${deliveryId}\` tidak ditemukan.`);
+          this.deps.repo.updateDraftText(delivery.id, newText);
+          await reply(`✏️ Teks draft \`${delivery.id.slice(0, 6)}\` diperbarui.\nKetik \`${config.prefix}approve ${delivery.id.slice(0, 6)}\` untuk kirim.`);
+          break;
+        }
+
+        case 'sources': {
+          if (!config.modules.relayControl) throw new Error('Modul Kendali RelayHub sedang nonaktif.');
+          const list = this.deps.repo.listSources(workspaceId);
+          if (list.length === 0) {
+            await reply('Belum ada source di workspace ini.');
+            break;
+          }
+          const lines = [`*📡 DAFTAR SOURCES (${list.length})*`, ''];
+          list.slice(0, 15).forEach((s, i) => {
+            lines.push(`${i + 1}. ${s.enabled ? '🟢' : '⚪'} *${s.name}* (\`${s.type}\`)`);
+          });
+          lines.push('', `_Ketik \`${config.prefix}sync <nama>\` atau \`${config.prefix}sync all\` untuk tarik post baru._`);
+          await reply(lines.join('\n'));
+          break;
+        }
+
+        case 'sync': {
+          if (!config.modules.relayControl) throw new Error('Modul Kendali RelayHub sedang nonaktif.');
+          const query = args.trim().toLowerCase();
+          const allSources = this.deps.repo.listSources(workspaceId).filter((s) => s.enabled);
+          if (allSources.length === 0) throw new Error('Tidak ada source aktif.');
+
+          const targets =
+            !query || query === 'all'
+              ? allSources
+              : allSources.filter(
+                  (s) => s.name.toLowerCase().includes(query) || s.id.toLowerCase().startsWith(query)
+                );
+          if (targets.length === 0) throw new Error(`Source "${args.trim()}" tidak ditemukan.`);
+
+          let fetchedTotal = 0;
+          let newTotal = 0;
+          for (const src of targets.slice(0, 6)) {
+            const res = await this.deps.poller.pollSource(src.id);
+            fetchedTotal += res.fetchedCount;
+            newTotal += res.newItemsCount;
+          }
+          await reply(
+            `✅ Sinkronisasi *${targets.slice(0, 6).length} source* selesai.\n• Terbaca: *${fetchedTotal}* post · Baru: *${newTotal}* post.`
+          );
+          break;
+        }
+
+        case 'post': {
+          if (!config.modules.relayControl) throw new Error('Modul Kendali RelayHub sedang nonaktif.');
+          const captionText = args.trim();
+          const mediaSource = this.findAttachedOrQuotedMedia(msg);
+          if (!captionText && !mediaSource) {
+            throw new Error(`Format: \`${config.prefix}post <teks>\` atau kirim/reply foto/video dengan caption \`${config.prefix}post <caption opsional>\`.`);
+          }
+
+          const allDests = this.deps.repo.listDestinations(workspaceId).filter((d) => d.enabled);
+          const targetDests =
+            config.postDestinationIds.length > 0
+              ? allDests.filter((d) => config.postDestinationIds.includes(d.id))
+              : allDests.filter((d) => d.type === 'whatsapp-channel' || d.type === 'whatsapp-group');
+          if (targetDests.length === 0) {
+            throw new Error(
+              'Belum ada saluran tujuan aktif untuk `.post`. Atur tujuan di Settings → Bot WhatsApp.'
+            );
+          }
+
+          let mediaUrl: string | undefined;
+          let mediaType: 'image' | 'video' | undefined;
+          if (mediaSource) {
+            const buf = await localBaileys.downloadMediaBuffer(mediaSource.targetMsg, 24 * 1024 * 1024, accountId);
+            const ext = mediaSource.kind === 'video' ? 'mp4' : 'jpg';
+            const mime = mediaSource.kind === 'video' ? 'video/mp4' : 'image/jpeg';
+            mediaUrl = `data:${mime};base64,${buf.toString('base64')}`;
+            mediaType = mediaSource.kind;
+            void ext;
+          }
+
+          const created = this.deps.repo.createScheduledPost({
+            workspaceId,
+            title: `WA Quick Post (${new Date().toLocaleTimeString('id-ID')})`,
+            text: captionText || ' ',
+            mediaUrl,
+            mediaType,
+            destinationIds: targetDests.map((d) => d.id),
+            repeatEveryHours: 0,
+            nextRunAt: new Date().toISOString(),
+          });
+          const res = await this.deps.scheduler.runBroadcast(created.id);
+          await reply(
+            res.errors.length === 0
+              ? `✅ Terkirim ke *${res.sentCount}* saluran tujuan (${targetDests.map((d) => d.name).join(', ')}).`
+              : `⚠️ Terkirim ke *${res.sentCount}* saluran, gagal *${res.errors.length}*:\n${res.errors.slice(0, 3).join('\n')}`
+          );
+          break;
+        }
+
+        case 'dl': {
+          if (!config.modules.downloader) throw new Error('Modul Downloader sedang nonaktif.');
+          const quotedText = extractQuotedContext(msg).quotedMessage
+            ? extractMessageText({ message: extractQuotedContext(msg).quotedMessage } as WAMessage)
+            : '';
+          const found = extractSupportedMediaUrl(args || quotedText);
+          if (!found) {
+            throw new Error(
+              `Masukkan link TikTok, X/Twitter, Instagram, atau YouTube.\nContoh: \`${config.prefix}dl https://vt.tiktok.com/...\``
+            );
+          }
+
+          const downloaded = await withMediaJobSlot(() =>
+            downloadSocialMedia(found.url, found.platform)
+          );
+          if (downloaded.kind === 'video') {
+            await localBaileys.sendBotMessage(
+              chatJid,
+              {
+                video: downloaded.buffer,
+                mimetype: 'video/mp4',
+                caption: downloaded.caption,
+              },
+              ctx.fromPoll ? undefined : msg,
+              accountId
+            );
+          } else {
+            for (let i = 0; i < downloaded.buffers.length; i += 1) {
+              await localBaileys.sendBotMessage(
+                chatJid,
+                {
+                  image: downloaded.buffers[i],
+                  caption: i === 0 ? downloaded.caption : undefined,
+                },
+                i === 0 && !ctx.fromPoll ? msg : undefined,
+                accountId
+              );
+            }
+          }
+          break;
+        }
+
+        case 'mp3': {
+          if (!config.modules.downloader) throw new Error('Modul Downloader sedang nonaktif.');
+          const mediaSource = this.findAttachedOrQuotedMedia(msg);
+          if (mediaSource && mediaSource.kind === 'video') {
+            const mp3 = await withMediaJobSlot(async () => {
+              const videoBuf = await localBaileys.downloadMediaBuffer(
+                mediaSource.targetMsg,
+                24 * 1024 * 1024,
+                accountId
+              );
+              return extractMp3FromBuffer(videoBuf);
+            });
+            await localBaileys.sendBotMessage(
+              chatJid,
+              { audio: mp3, mimetype: 'audio/mpeg', ptt: false },
+              ctx.fromPoll ? undefined : msg,
+              accountId
+            );
+            break;
+          }
+
+          const found = extractSupportedMediaUrl(args);
+          if (!found) {
+            throw new Error(
+              `Kirim link video atau *reply video* dengan \`${config.prefix}mp3\`.`
+            );
+          }
+          const audio = await withMediaJobSlot(() =>
+            downloadSocialAudioMp3(found.url, found.platform)
+          );
+          await localBaileys.sendBotMessage(
+            chatJid,
+            { audio: audio.buffer, mimetype: 'audio/mpeg', ptt: false },
+            ctx.fromPoll ? undefined : msg,
+            accountId
+          );
+          break;
+        }
+
+        case 'sticker': {
+          if (!config.modules.stickers) throw new Error('Modul Stiker sedang nonaktif.');
+          const mediaSource = this.findAttachedOrQuotedMedia(msg);
+          if (!mediaSource) {
+            throw new Error(
+              `Kirim atau *reply* foto/video pendek (≤ 8 dtk) dengan \`${config.prefix}s\`.\nCustom pack: \`${config.prefix}s NamaPack | NamaAuthor\``
+            );
+          }
+          const [customPack, customAuthor] = args.includes('|')
+            ? args.split('|').map((s) => s.trim())
+            : [args.trim(), ''];
+          const packName = customPack || config.stickerPackName || 'RelayHub';
+          const author = customAuthor || config.stickerAuthor || 'mocasus';
+
+          const stickerBuf = await withMediaJobSlot(async () => {
+            const rawBuf = await localBaileys.downloadMediaBuffer(
+              mediaSource.targetMsg,
+              mediaSource.kind === 'video' ? 12 * 1024 * 1024 : 10 * 1024 * 1024,
+              accountId
+            );
+            return mediaSource.kind === 'video'
+              ? videoToAnimatedStickerWebp(rawBuf, packName, author)
+              : imageToStickerWebp(rawBuf, packName, author);
+          });
+
+          await localBaileys.sendBotMessage(
+            chatJid,
+            { sticker: stickerBuf },
+            ctx.fromPoll ? undefined : msg,
+            accountId
+          );
+          break;
+        }
+
+        case 'toimg': {
+          if (!config.modules.stickers) throw new Error('Modul Stiker sedang nonaktif.');
+          const quoted = extractQuotedContext(msg);
+          if (!quoted.quotedMessage?.stickerMessage || !quoted.stanzaId) {
+            throw new Error(`*Reply* sebuah stiker dengan \`${config.prefix}toimg\`.`);
+          }
+          const targetMsg = buildQuotedWAMessage(msg, quoted.quotedMessage, quoted.stanzaId);
+          const png = await withMediaJobSlot(async () => {
+            const raw = await localBaileys.downloadMediaBuffer(targetMsg, 5 * 1024 * 1024, accountId);
+            return stickerToPngBuffer(raw);
+          });
+          await localBaileys.sendBotMessage(
+            chatJid,
+            { image: png, caption: '🖼️ Stiker berhasil diubah ke gambar PNG.' },
+            ctx.fromPoll ? undefined : msg,
+            accountId
+          );
+          break;
+        }
+
+        case 'brat': {
+          if (!config.modules.stickers) throw new Error('Modul Stiker sedang nonaktif.');
+          if (!args.trim()) {
+            throw new Error(`Masukkan teks stiker. Contoh: \`${config.prefix}brat santai dulu ngab\``);
+          }
+          const stickerBuf = await withMediaJobSlot(() =>
+            renderBratSticker(args.trim(), config.stickerPackName, config.stickerAuthor)
+          );
+          await localBaileys.sendBotMessage(
+            chatJid,
+            { sticker: stickerBuf },
+            ctx.fromPoll ? undefined : msg,
+            accountId
+          );
+          break;
+        }
+
+        case 'wm': {
+          if (!config.modules.stickers) throw new Error('Modul Media sedang nonaktif.');
+          const mediaSource = this.findAttachedOrQuotedMedia(msg);
+          if (!mediaSource) {
+            throw new Error(`Kirim atau *reply* foto/video dengan \`${config.prefix}wm [teks opsional]\`.`);
+          }
+          const baseWm = this.deps.repo.getSettings(workspaceId).watermark;
+          const effectiveWm = {
+            ...baseWm,
+            enabled: true,
+            ...(args.trim() ? { mode: 'text' as const, text: args.trim() } : {}),
+          };
+
+          const stamped = await withMediaJobSlot(async () => {
+            const rawBuf = await localBaileys.downloadMediaBuffer(
+              mediaSource.targetMsg,
+              20 * 1024 * 1024,
+              accountId
+            );
+            if (mediaSource.kind === 'video') {
+              return applyWatermarkToVideoBuffer(rawBuf, effectiveWm, this.deps.dataDir);
+            }
+            return applyWatermarkToImageBuffer(rawBuf, effectiveWm, this.deps.dataDir);
+          });
+
+          if (mediaSource.kind === 'video') {
+            await localBaileys.sendBotMessage(
+              chatJid,
+              { video: stamped.buffer, mimetype: 'video/mp4', caption: '💧 Watermark terpasang.' },
+              ctx.fromPoll ? undefined : msg,
+              accountId
+            );
+          } else {
+            await localBaileys.sendBotMessage(
+              chatJid,
+              { image: stamped.buffer, caption: '💧 Watermark terpasang.' },
+              ctx.fromPoll ? undefined : msg,
+              accountId
+            );
+          }
+          break;
+        }
+
+        case 'cek': {
+          if (!config.modules.phoneLookup) throw new Error('Modul Cek Nomor sedang nonaktif.');
+          const rawPhone = args.trim();
+          if (!rawPhone) {
+            throw new Error(`Masukkan nomor telepon. Contoh: \`${config.prefix}cek 08118165165\``);
+          }
+          const parsed = normalizePhoneInput(rawPhone);
+          if (!parsed.valid) {
+            throw new Error('Format nomor tidak valid (8–15 digit, contoh: `0812-3456-7890`).');
+          }
+          const [whatsapp, external] = await Promise.all([
+            localBaileys.lookupNumber(parsed.normalizedPhone, accountId, this.deps.dataDir),
+            fetchExternalLookupIntel(
+              parsed.normalizedPhone,
+              parsed.e164,
+              this.deps.repo.getPhoneLookupConfig()
+            ).catch(() => null),
+          ]);
+          const tags = this.deps.repo.listPhoneTags(parsed.normalizedPhone, workspaceId);
+          const tagSummary = summarizePhoneTags(tags);
+          const autoTags = buildAutoTags({
+            normalizedPhone: parsed.normalizedPhone,
+            whatsapp,
+            external,
+          });
+          const displayName = resolveDisplayName({
+            normalizedPhone: parsed.normalizedPhone,
+            whatsapp,
+            external,
+            tags,
+          });
+          const risk = assessPhoneRisk({
+            normalizedPhone: parsed.normalizedPhone,
+            whatsapp,
+            tags,
+            carrier: parsed.carrier,
+            external,
+          });
+          const result = {
+            input: rawPhone,
+            ...parsed,
+            displayName,
+            whatsapp,
+            external,
+            risk,
+            autoTags,
+            tags,
+            tagSummary,
+            osintLinks: buildOsintLinks(parsed),
+            checkedAt: new Date().toISOString(),
+          };
+
+          this.deps.repo.recordPhoneLookupHistory({
+            workspaceId,
+            normalizedPhone: parsed.normalizedPhone,
+            displayPhone: parsed.formatted,
+            countryName: parsed.country.name,
+            carrierName: parsed.carrier.name,
+            waRegistered: whatsapp.registered,
+            waBusinessName: displayName,
+          });
+
+          const cardText = formatPhoneLookupCard(result);
+          if (whatsapp.profilePicUrl) {
+            try {
+              await localBaileys.sendBotMessage(
+                chatJid,
+                { image: { url: whatsapp.profilePicUrl }, caption: cardText },
+                ctx.fromPoll ? undefined : msg,
+                accountId
+              );
+              break;
+            } catch {
+              // fallback to text if WA avatar URL fails
+            }
+          }
+          await reply(cardText);
+          break;
+        }
+
+        case 'tag': {
+          if (!config.modules.phoneLookup) throw new Error('Modul Cek Nomor sedang nonaktif.');
+          const m = args.match(/^(\S+)\s+(.+)$/);
+          if (!m) {
+            throw new Error(`Format: \`${config.prefix}tag 08123456789 Kurir JNE [courier|business|vip|spam|scam]\``);
+          }
+          const parsed = normalizePhoneInput(m[1]);
+          if (!parsed.valid) throw new Error('Nomor telepon tidak valid.');
+          const tokens = m[2].trim().split(/\s+/);
+          const maybeCat = tokens[tokens.length - 1]?.toLowerCase();
+          const validCats: PhoneTagCategory[] = ['personal', 'business', 'courier', 'vip', 'spam', 'scam', 'other'];
+          let category: PhoneTagCategory = 'other';
+          let label = m[2].trim();
+          if (tokens.length > 1 && validCats.includes(maybeCat as PhoneTagCategory)) {
+            category = maybeCat as PhoneTagCategory;
+            label = tokens.slice(0, -1).join(' ');
+          }
+          this.deps.repo.addPhoneTag({
+            workspaceId,
+            normalizedPhone: parsed.normalizedPhone,
+            label,
+            category,
+            note: 'Ditambahkan via WA Bot',
+          });
+          await reply(`🏷️ Tag *#${label}* (\`${category}\`) tersimpan untuk \`${parsed.formatted}\`.`);
+          break;
+        }
+
+        case 'owner': {
+          const [sub, rawNum] = args.trim().split(/\s+/);
+          const action = (sub || 'list').toLowerCase();
+          if (action === 'list') {
+            await reply(
+              `*👑 DAFTAR OWNER BOT (${config.ownerPhones.length})*\n\n${config.ownerPhones
+                .map((p, i) => `${i + 1}. \`+${p}\``)
+                .join('\n')}`
+            );
+            break;
+          }
+          const norm = normalizeBotPhone(rawNum);
+          if (!norm || norm.length < 8) {
+            throw new Error(`Format: \`${config.prefix}owner add 0812xxx\` atau \`${config.prefix}owner del 0812xxx\``);
+          }
+          if (action === 'add') {
+            const nextOwners = Array.from(new Set([...config.ownerPhones, norm]));
+            this.deps.repo.saveWaBotConfig({ ownerPhones: nextOwners });
+            await reply(`✅ \`+${norm}\` ditambahkan sebagai *Owner Bot*.`);
+          } else if (action === 'del' || action === 'rm' || action === 'remove') {
+            const nextOwners = config.ownerPhones.filter((p) => normalizeBotPhone(p) !== norm);
+            if (nextOwners.length === 0) {
+              throw new Error('Tidak bisa menghapus Owner terakhir.');
+            }
+            this.deps.repo.saveWaBotConfig({ ownerPhones: nextOwners });
+            await reply(`🗑️ \`+${norm}\` dihapus dari daftar Owner.`);
+          } else {
+            throw new Error(`Sub-perintah: \`list\`, \`add <no>\`, atau \`del <no>\`.`);
+          }
+          break;
+        }
+
+        case 'user': {
+          const parts = args.trim().split(/\s+/);
+          const action = (parts[0] || 'list').toLowerCase();
+          if (action === 'list') {
+            if (config.allowedUsers.length === 0) {
+              await reply(`Belum ada user tambahan.\nTambah lewat \`${config.prefix}user add 0812xxx Nama\` atau Settings Web.`);
+              break;
+            }
+            await reply(
+              `*👤 DAFTAR USER BOT (${config.allowedUsers.length})*\n\n${config.allowedUsers
+                .map((u, i) => `${i + 1}. \`+${u.phone}\`${u.label ? ` — ${u.label}` : ''}`)
+                .join('\n')}`
+            );
+            break;
+          }
+          const norm = normalizeBotPhone(parts[1]);
+          if (!norm || norm.length < 8) {
+            throw new Error(`Format: \`${config.prefix}user add 0812xxx [Nama]\` atau \`${config.prefix}user del 0812xxx\``);
+          }
+          if (action === 'add') {
+            const label = parts.slice(2).join(' ').trim() || undefined;
+            const filtered = config.allowedUsers.filter((u) => normalizeBotPhone(u.phone) !== norm);
+            this.deps.repo.saveWaBotConfig({
+              allowedUsers: [...filtered, { phone: norm, label }],
+            });
+            await reply(`✅ \`+${norm}\`${label ? ` (*${label}*)` : ''} ditambahkan sebagai *User Bot* (akses menu, downloader, stiker & cek nomor).`);
+          } else if (action === 'del' || action === 'rm' || action === 'remove') {
+            const nextUsers = config.allowedUsers.filter((u) => normalizeBotPhone(u.phone) !== norm);
+            this.deps.repo.saveWaBotConfig({ allowedUsers: nextUsers });
+            await reply(`🗑️ \`+${norm}\` dihapus dari daftar User Bot.`);
+          } else {
+            throw new Error(`Sub-perintah: \`list\`, \`add <no> [nama]\`, atau \`del <no>\`.`);
+          }
+          break;
+        }
+
+        case 'group': {
+          const action = (args.trim().split(/\s+/)[0] || 'list').toLowerCase();
+          if (action === 'list') {
+            if (config.allowedGroups.length === 0) {
+              await reply(
+                `Belum ada grup di allowlist.\nKetik \`${config.prefix}group allow\` di dalam grup atau tambah lewat Settings Web.`
+              );
+              break;
+            }
+            await reply(
+              `*👥 ALLOWLIST GRUP (${config.allowedGroups.length})*\n\n${config.allowedGroups
+                .map((g, i) => `${i + 1}. *${g.name}* · ${g.allowAllMembers ? 'Semua Member (User)' : 'Khusus Owner/User'}`)
+                .join('\n')}`
+            );
+            break;
+          }
+          if (ctx.chatType !== 'group') {
+            throw new Error('Jalankan `.group allow` atau `.group deny` langsung di dalam grup WhatsApp.');
+          }
+          if (action === 'allow' || action === 'add' || action === 'izin' || action === 'enable') {
+            const meta = await localBaileys.getGroupMetadata(chatJid, accountId).catch(() => ({
+              subject: chatJid,
+              participants: [] as string[],
+            }));
+            const others = config.allowedGroups.filter((g) => g.jid !== chatJid);
+            const existing = config.allowedGroups.find((g) => g.jid === chatJid);
+            this.deps.repo.saveWaBotConfig({
+              allowedGroups: [
+                ...others,
+                {
+                  jid: chatJid,
+                  name: meta.subject || chatJid,
+                  allowAllMembers: existing?.allowAllMembers ?? false,
+                },
+              ],
+            });
+            await reply(
+              `✅ Grup *${meta.subject}* ditambahkan ke allowlist bot!\n_Atur izin "Semua Member" di Settings Web jika ingin member lain bisa memakai fitur User._`
+            );
+          } else if (action === 'deny' || action === 'del' || action === 'remove' || action === 'disable') {
+            this.deps.repo.saveWaBotConfig({
+              allowedGroups: config.allowedGroups.filter((g) => g.jid !== chatJid),
+            });
+            await reply('🚫 Grup ini dihapus dari allowlist bot.');
+          } else {
+            throw new Error(`Sub-perintah: \`allow\`, \`deny\`, atau \`list\`.`);
+          }
+          break;
+        }
+
+        case 'hidetag': {
+          if (!config.modules.groupTools) throw new Error('Modul Grup Tools sedang nonaktif.');
+          if (ctx.chatType !== 'group') throw new Error('Perintah `.hidetag` hanya bisa dipakai di dalam grup.');
+          const text = args.trim() || '📢 Pengumuman!';
+          const meta = await localBaileys.getGroupMetadata(chatJid, accountId);
+          await localBaileys.sendBotMessage(
+            chatJid,
+            { text, mentions: meta.participants },
+            undefined,
+            accountId
+          );
+          break;
+        }
+
+        case 'bot': {
+          const arg = args.trim().toLowerCase();
+          if (arg === 'on' || arg === 'aktif' || arg === 'enable' || arg === 'start') {
+            this.deps.repo.saveWaBotConfig({ enabled: true });
+            await reply('✅ *RelayHub WA Bot AKTIF kembali.*');
+          } else if (arg === 'off' || arg === 'nonaktif' || arg === 'disable' || arg === 'stop') {
+            this.deps.repo.saveWaBotConfig({ enabled: false });
+            await reply(`⏸️ *RelayHub WA Bot dijeda.*\nKetik \`${config.prefix}bot on\` kapan saja untuk menyalakan lagi.`);
+          } else {
+            await reply(`Status Bot WA: *${config.enabled ? 'AKTIF' : 'JEDA'}*.\nGunakan \`${config.prefix}bot on\` atau \`${config.prefix}bot off\`.`);
+          }
+          break;
+        }
+      }
+
+      await react('✅');
+      this.deps.repo.recordWaBotLog({
+        workspaceId,
+        senderPhone: ctx.senderPhone,
+        senderRole: role,
+        chatType: ctx.chatType,
+        chatName: ctx.chatName,
+        command: ctx.isAutoUrl ? `auto-dl ${args.slice(0, 80)}` : `${config.prefix}${command}${args ? ` ${args.slice(0, 80)}` : ''}`,
+        status: 'ok',
+        durationMs: Date.now() - t0,
+      });
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      await react('❌');
+      // Avoid noisy errors when Auto-Download fails on a casual link mention
+      if (!ctx.isAutoUrl) {
+        await reply(`❌ ${errMsg}`).catch(() => {});
+      }
+      this.deps.repo.recordWaBotLog({
+        workspaceId,
+        senderPhone: ctx.senderPhone,
+        senderRole: role,
+        chatType: ctx.chatType,
+        chatName: ctx.chatName,
+        command: ctx.isAutoUrl ? `auto-dl ${args.slice(0, 80)}` : `${config.prefix}${command}${args ? ` ${args.slice(0, 80)}` : ''}`,
+        status: 'error',
+        durationMs: Date.now() - t0,
+        error: errMsg,
+      });
+      logger.warn({ err, command: cmdAlias, chatJid }, 'WA bot command failed');
+    }
+  }
+
+  private buildOverviewSnapshot(workspaceId: string, accountId: string) {
+    const settings = this.deps.repo.getSettings(workspaceId);
+    return {
+      relayMode: settings.relayMode,
+      whatsapp: localBaileys.getStatus(accountId),
+      xAuth: {
+        configured: Boolean(settings.xAuthToken && settings.xCt0),
+        mode: (settings.xAuthToken && settings.xCt0 ? 'cookie' : 'guest') as 'cookie' | 'guest',
+        health: undefined,
+      },
+      counts: this.deps.repo.getOverviewCounts(workspaceId),
+      recentDeliveries: [],
+    };
+  }
+
+  private resolveRepliedDeliveryId(msg: WAMessage): string | null {
+    const quoted = extractQuotedContext(msg);
+    if (!quoted.stanzaId) return null;
+    const hit = this.replyContext.get(quoted.stanzaId);
+    return hit?.deliveryId ?? null;
+  }
+
+  private resolveDeliveryByPrefix(prefix: string, workspaceId: string) {
+    const clean = prefix.trim().toLowerCase();
+    if (!clean) return null;
+    const direct = this.deps.repo.getDelivery(prefix.trim());
+    if (direct) return direct;
+    const recent = this.deps.repo.listDeliveries(120, undefined, workspaceId);
+    return recent.find((d) => d.id.toLowerCase().startsWith(clean)) ?? null;
+  }
+
+  private findAttachedOrQuotedMedia(msg: WAMessage): { kind: 'image' | 'video'; targetMsg: WAMessage } | null {
+    const ownMsg = unwrapMessageContent(msg.message);
+    if (ownMsg?.imageMessage) return { kind: 'image', targetMsg: msg };
+    if (ownMsg?.videoMessage) return { kind: 'video', targetMsg: msg };
+
+    const quoted = extractQuotedContext(msg);
+    if (quoted.quotedMessage && quoted.stanzaId) {
+      if (quoted.quotedMessage.imageMessage) {
+        return {
+          kind: 'image',
+          targetMsg: buildQuotedWAMessage(msg, quoted.quotedMessage, quoted.stanzaId),
+        };
+      }
+      if (quoted.quotedMessage.videoMessage) {
+        return {
+          kind: 'video',
+          targetMsg: buildQuotedWAMessage(msg, quoted.quotedMessage, quoted.stanzaId),
+        };
+      }
+    }
+    return null;
+  }
+}
+
+function normalizeCommandAlias(raw: string): string | null {
+  switch (raw.toLowerCase()) {
+    case 'menu':
+    case 'start':
+    case 'cmd':
+      return 'menu';
+    case 'help':
+    case 'bantuan':
+      return 'help';
+    case 'ping':
+    case 'runtime':
+      return 'ping';
+    case 'status':
+    case 'stat':
+      return 'status';
+    case 'health':
+    case 'diag':
+      return 'health';
+    case 'analytics':
+    case 'stats':
+      return 'analytics';
+    case 'mode':
+      return 'mode';
+    case 'draft':
+    case 'drafts':
+      return 'draft';
+    case 'queue':
+    case 'antrean':
+      return 'queue';
+    case 'preview':
+    case 'intip':
+      return 'preview';
+    case 'approve':
+    case 'acc':
+    case 'ok':
+      return 'approve';
+    case 'skip':
+    case 'lewati':
+      return 'skip';
+    case 'retry':
+    case 'ulang':
+      return 'retry';
+    case 'edit':
+      return 'edit';
+    case 'sources':
+    case 'source':
+      return 'sources';
+    case 'sync':
+      return 'sync';
+    case 'post':
+    case 'broadcast':
+    case 'kirim':
+      return 'post';
+    case 'dl':
+    case 'download':
+    case 'tt':
+    case 'ig':
+    case 'yt':
+      return 'dl';
+    case 'mp3':
+    case 'audio':
+    case 'tomp3':
+      return 'mp3';
+    case 's':
+    case 'stiker':
+    case 'sticker':
+      return 'sticker';
+    case 'toimg':
+    case 'toimage':
+      return 'toimg';
+    case 'brat':
+      return 'brat';
+    case 'wm':
+    case 'watermark':
+      return 'wm';
+    case 'cek':
+    case 'lookup':
+    case 'getcontact':
+      return 'cek';
+    case 'tag':
+      return 'tag';
+    case 'owner':
+      return 'owner';
+    case 'user':
+    case 'users':
+      return 'user';
+    case 'group':
+    case 'grup':
+      return 'group';
+    case 'hidetag':
+    case 'tagall':
+      return 'hidetag';
+    case 'bot':
+      return 'bot';
+    default:
+      return null;
+  }
+}

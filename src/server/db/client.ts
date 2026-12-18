@@ -161,6 +161,23 @@ CREATE TABLE IF NOT EXISTS phone_lookup_history (
   last_checked_at TEXT NOT NULL DEFAULT (datetime('now')),
   UNIQUE(workspace_id, normalized_phone)
 );
+
+CREATE TABLE IF NOT EXISTS wa_bot_logs (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL DEFAULT 'default',
+  sender_phone TEXT NOT NULL,
+  sender_role TEXT NOT NULL,
+  chat_type TEXT NOT NULL,
+  chat_name TEXT NOT NULL DEFAULT '',
+  command TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'ok',
+  duration_ms INTEGER NOT NULL DEFAULT 0,
+  error TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_wa_bot_logs_created
+  ON wa_bot_logs(created_at DESC);
 `;
 
 function ensureColumn(db: DatabaseSync, table: string, column: string, definition: string): void {

@@ -29,6 +29,7 @@ import { api } from '../../api';
 import { PlatformIcon } from '../PlatformIcon';
 import { PrivacyValue } from '../PrivacyValue';
 import { WatermarkStudio } from '../WatermarkStudio';
+import { SettingsWaBotCard } from './SettingsWaBotCard';
 import { WA_DRIVERS } from './shared';
 
 const WaAccountRow = memo(function WaAccountRow({
@@ -828,6 +829,13 @@ export function SettingsDeliverySection({
       <WatermarkStudio
         value={form.watermark}
         onChange={(watermark) => onFormChange({ ...form, watermark })}
+        onNotify={onNotify}
+      />
+
+      {/* WhatsApp Command Bot (.menu) */}
+      <SettingsWaBotCard
+        waAccounts={waAccounts}
+        privacyHidden={privacyHidden}
         onNotify={onNotify}
       />
 

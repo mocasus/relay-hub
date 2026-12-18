@@ -21,6 +21,8 @@ import type {
   PhoneLookupProviderConfig,
   PhoneTagCategory,
   PhoneTagRecord,
+  WaBotConfig,
+  WaBotLogRecord,
   RelayMode,
   RouteFilters,
   RouteRecord,
@@ -1509,6 +1511,17 @@ export class RelayRepository {
     return this.getDelivery(id);
   }
 
+  updateDraftText(id: string, renderedText: string): DeliveryRecord | null {
+    this.db
+      .prepare(
+        `UPDATE deliveries
+         SET rendered_text = ?, updated_at = datetime('now')
+         WHERE id = ? AND status = 'DRAFT'`
+      )
+      .run(renderedText, id);
+    return this.getDelivery(id);
+  }
+
   getDeliveryCounts(workspaceId?: string): {
     all: number;
     delivered: number;
@@ -2459,5 +2472,220 @@ export class RelayRepository {
     };
     this.setSettingRaw('phoneLookupProviders', JSON.stringify(next));
     return next;
+  }
+
+  getDefaultWaBotConfig(): WaBotConfig {
+    return {
+      enabled: true,
+      accountId: 'primary',
+      prefix: '.',
+      ownerPhones: ['6285701530561', '6281389841713'],
+      allowSelfAccount: true,
+      allowedUsers: [],
+      allowedGroups: [],
+      postDestinationIds: [],
+      autoDownloadLinks: true,
+      interactiveButtons: true,
+      modules: {
+        relayControl: true,
+        downloader: true,
+        stickers: true,
+        phoneLookup: true,
+        groupTools: true,
+      },
+      stickerPackName: 'RelayHub',
+      stickerAuthor: 'mocasus',
+      sendReactions: true,
+    };
+  }
+
+  getWaBotConfig(): WaBotConfig {
+    const defaults = this.getDefaultWaBotConfig();
+    const raw = this.getSettingRaw('waBotConfig');
+    if (!raw) return defaults;
+    try {
+      const parsed = JSON.parse(raw) as Partial<WaBotConfig>;
+      const ownerPhones = Array.isArray(parsed.ownerPhones)
+        ? Array.from(
+            new Set(
+              parsed.ownerPhones
+                .map((p) => String(p).replace(/\D/g, ''))
+                .filter((d) => d.length >= 8)
+            )
+          )
+        : defaults.ownerPhones;
+      const allowedUsers = Array.isArray(parsed.allowedUsers)
+        ? parsed.allowedUsers
+            .map((u) => ({
+              phone: String(u?.phone ?? '').replace(/\D/g, ''),
+              label: typeof u?.label === 'string' && u.label.trim() ? u.label.trim().slice(0, 60) : undefined,
+            }))
+            .filter((u) => u.phone.length >= 8 && !ownerPhones.includes(u.phone))
+        : defaults.allowedUsers;
+      const allowedGroups = Array.isArray(parsed.allowedGroups)
+        ? parsed.allowedGroups
+            .map((g) => ({
+              jid: String(g?.jid ?? '').trim(),
+              name: typeof g?.name === 'string' && g.name.trim() ? g.name.trim().slice(0, 100) : String(g?.jid ?? ''),
+              allowAllMembers: Boolean(g?.allowAllMembers),
+            }))
+            .filter((g) => g.jid.endsWith('@g.us'))
+        : defaults.allowedGroups;
+      const postDestinationIds = Array.isArray(parsed.postDestinationIds)
+        ? Array.from(new Set(parsed.postDestinationIds.map((id) => String(id).trim()).filter(Boolean)))
+        : defaults.postDestinationIds;
+      const prefix =
+        typeof parsed.prefix === 'string' && parsed.prefix.trim().length >= 1 && parsed.prefix.trim().length <= 2
+          ? parsed.prefix.trim()
+          : defaults.prefix;
+      return {
+        enabled: parsed.enabled !== undefined ? Boolean(parsed.enabled) : defaults.enabled,
+        accountId:
+          typeof parsed.accountId === 'string' && parsed.accountId.trim()
+            ? parsed.accountId.trim()
+            : defaults.accountId,
+        prefix,
+        ownerPhones: ownerPhones.length > 0 ? ownerPhones : defaults.ownerPhones,
+        allowSelfAccount:
+          parsed.allowSelfAccount !== undefined ? Boolean(parsed.allowSelfAccount) : defaults.allowSelfAccount,
+        allowedUsers,
+        allowedGroups,
+        postDestinationIds,
+        autoDownloadLinks:
+          parsed.autoDownloadLinks !== undefined ? Boolean(parsed.autoDownloadLinks) : defaults.autoDownloadLinks,
+        interactiveButtons:
+          parsed.interactiveButtons !== undefined ? Boolean(parsed.interactiveButtons) : defaults.interactiveButtons,
+        modules: {
+          relayControl:
+            parsed.modules?.relayControl !== undefined
+              ? Boolean(parsed.modules.relayControl)
+              : defaults.modules.relayControl,
+          downloader:
+            parsed.modules?.downloader !== undefined
+              ? Boolean(parsed.modules.downloader)
+              : defaults.modules.downloader,
+          stickers:
+            parsed.modules?.stickers !== undefined
+              ? Boolean(parsed.modules.stickers)
+              : defaults.modules.stickers,
+          phoneLookup:
+            parsed.modules?.phoneLookup !== undefined
+              ? Boolean(parsed.modules.phoneLookup)
+              : defaults.modules.phoneLookup,
+          groupTools:
+            parsed.modules?.groupTools !== undefined
+              ? Boolean(parsed.modules.groupTools)
+              : defaults.modules.groupTools,
+        },
+        stickerPackName:
+          typeof parsed.stickerPackName === 'string' && parsed.stickerPackName.trim()
+            ? parsed.stickerPackName.trim().slice(0, 48)
+            : defaults.stickerPackName,
+        stickerAuthor:
+          typeof parsed.stickerAuthor === 'string' && parsed.stickerAuthor.trim()
+            ? parsed.stickerAuthor.trim().slice(0, 48)
+            : defaults.stickerAuthor,
+        sendReactions:
+          parsed.sendReactions !== undefined ? Boolean(parsed.sendReactions) : defaults.sendReactions,
+      };
+    } catch {
+      return defaults;
+    }
+  }
+
+  saveWaBotConfig(patch: Partial<WaBotConfig>): WaBotConfig {
+    const current = this.getWaBotConfig();
+    const merged: WaBotConfig = {
+      ...current,
+      ...patch,
+      modules: {
+        ...current.modules,
+        ...(patch.modules ?? {}),
+      },
+    };
+    this.setSettingRaw('waBotConfig', JSON.stringify(merged));
+    return this.getWaBotConfig();
+  }
+
+  recordWaBotLog(entry: {
+    workspaceId?: string;
+    senderPhone: string;
+    senderRole: 'owner' | 'user' | 'group_member';
+    chatType: 'dm' | 'self' | 'group';
+    chatName: string;
+    command: string;
+    status: 'ok' | 'error';
+    durationMs: number;
+    error?: string | null;
+  }): WaBotLogRecord {
+    const id = crypto.randomUUID();
+    const workspaceId = entry.workspaceId || 'default';
+    this.db
+      .prepare(
+        `INSERT INTO wa_bot_logs (
+           id, workspace_id, sender_phone, sender_role, chat_type, chat_name, command, status, duration_ms, error
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        id,
+        workspaceId,
+        entry.senderPhone,
+        entry.senderRole,
+        entry.chatType,
+        entry.chatName.slice(0, 100),
+        entry.command.slice(0, 200),
+        entry.status,
+        Math.max(0, Math.round(entry.durationMs)),
+        entry.error ? entry.error.slice(0, 400) : null
+      );
+    // Keep table bounded to latest 200 entries
+    this.db
+      .prepare(
+        `DELETE FROM wa_bot_logs
+         WHERE id NOT IN (
+           SELECT id FROM wa_bot_logs ORDER BY created_at DESC, rowid DESC LIMIT 200
+         )`
+      )
+      .run();
+    const row = this.db
+      .prepare('SELECT * FROM wa_bot_logs WHERE id = ?')
+      .get(id) as Record<string, unknown>;
+    return {
+      id: String(row.id),
+      workspaceId: String(row.workspace_id),
+      senderPhone: String(row.sender_phone),
+      senderRole: String(row.sender_role) as WaBotLogRecord['senderRole'],
+      chatType: String(row.chat_type) as WaBotLogRecord['chatType'],
+      chatName: String(row.chat_name ?? ''),
+      command: String(row.command),
+      status: String(row.status) === 'error' ? 'error' : 'ok',
+      durationMs: Number(row.duration_ms ?? 0),
+      error: row.error ? String(row.error) : null,
+      createdAt: String(row.created_at),
+    };
+  }
+
+  listWaBotLogs(limit = 50): WaBotLogRecord[] {
+    const safeLimit = Math.min(200, Math.max(1, Math.floor(limit)));
+    const rows = this.db
+      .prepare('SELECT * FROM wa_bot_logs ORDER BY created_at DESC, rowid DESC LIMIT ?')
+      .all(safeLimit) as Array<Record<string, unknown>>;
+    return rows.map((row) => ({
+      id: String(row.id),
+      workspaceId: String(row.workspace_id),
+      senderPhone: String(row.sender_phone),
+      senderRole: String(row.sender_role) as WaBotLogRecord['senderRole'],
+      chatType: String(row.chat_type) as WaBotLogRecord['chatType'],
+      chatName: String(row.chat_name ?? ''),
+      command: String(row.command),
+      status: String(row.status) === 'error' ? 'error' : 'ok',
+      durationMs: Number(row.duration_ms ?? 0),
+      error: row.error ? String(row.error) : null,
+      createdAt: String(row.created_at),
+    }));
+  }
+
+  clearWaBotLogs(): void {
+    this.db.prepare('DELETE FROM wa_bot_logs').run();
   }
 }

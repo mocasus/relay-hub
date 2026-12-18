@@ -1,0 +1,278 @@
+import type { AddressInfo } from 'node:net';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createApp } from '../src/server/index.js';
+import {
+  evaluateWaBotAccess,
+  extractSupportedMediaUrl,
+  normalizeBotPhone,
+  parseBotInvocation,
+} from '../src/server/engine/wa-bot/access.js';
+import {
+  injectWhatsAppStickerExif,
+  renderBratSticker,
+} from '../src/server/engine/wa-bot/media-tools.js';
+import type { WaBotConfig } from '../src/shared/types.js';
+
+const BASE_CONFIG: WaBotConfig = {
+  enabled: true,
+  accountId: 'primary',
+  prefix: '.',
+  ownerPhones: ['6285701530561', '6281389841713'],
+  allowSelfAccount: true,
+  allowedUsers: [{ phone: '6281234567890', label: 'Teman' }],
+  allowedGroups: [
+    { jid: '12036300001@g.us', name: 'Grup Tim', allowAllMembers: false },
+    { jid: '12036300002@g.us', name: 'Grup Publik', allowAllMembers: true },
+  ],
+  postDestinationIds: [],
+  autoDownloadLinks: true,
+  interactiveButtons: true,
+  modules: {
+    relayControl: true,
+    downloader: true,
+    stickers: true,
+    phoneLookup: true,
+    groupTools: true,
+  },
+  stickerPackName: 'RelayHub',
+  stickerAuthor: 'mocasus',
+  sendReactions: true,
+};
+
+describe('WhatsApp Command Bot Access, Parser & Sticker Engine', () => {
+  it('enforces Owner, User, Group Allowlist, and fromMe DM safety accurately', () => {
+    // 1. Default owner in DM
+    const ownerDm = evaluateWaBotAccess({
+      config: BASE_CONFIG,
+      chatJid: '6285701530561@s.whatsapp.net',
+      senderPhone: '085701530561',
+      fromMe: false,
+      ownPhone: '6283191853153',
+      ownLid: null,
+      commandName: 'menu',
+      commandArgs: '',
+    });
+    expect(ownerDm.allowed).toBe(true);
+    expect(ownerDm.role).toBe('owner');
+
+    // 2. Second default owner
+    const owner2 = evaluateWaBotAccess({
+      config: BASE_CONFIG,
+      chatJid: '6281389841713@s.whatsapp.net',
+      senderPhone: '0813-8984-1713',
+      fromMe: false,
+      ownPhone: '6283191853153',
+      ownLid: null,
+      commandName: 'status',
+      commandArgs: '',
+    });
+    expect(owner2.allowed).toBe(true);
+    expect(owner2.role).toBe('owner');
+
+    // 3. Stranger in DM -> silently denied
+    const stranger = evaluateWaBotAccess({
+      config: BASE_CONFIG,
+      chatJid: '628999999999@s.whatsapp.net',
+      senderPhone: '628999999999',
+      fromMe: false,
+      ownPhone: '6283191853153',
+      ownLid: null,
+      commandName: 'menu',
+      commandArgs: '',
+    });
+    expect(stranger.allowed).toBe(false);
+
+    // 4. Registered User in DM
+    const userDm = evaluateWaBotAccess({
+      config: BASE_CONFIG,
+      chatJid: '6281234567890@s.whatsapp.net',
+      senderPhone: '081234567890',
+      fromMe: false,
+      ownPhone: '6283191853153',
+      ownLid: null,
+      commandName: 'menu',
+      commandArgs: '',
+    });
+    expect(userDm.allowed).toBe(true);
+    expect(userDm.role).toBe('user');
+
+    // 5. fromMe in 1:1 DM with ANOTHER contact -> ALWAYS denied (no Auto-DL spam to friends!)
+    const outgoingFriendDm = evaluateWaBotAccess({
+      config: BASE_CONFIG,
+      chatJid: '628999999999@s.whatsapp.net',
+      senderPhone: '6283191853153',
+      fromMe: true,
+      ownPhone: '6283191853153',
+      ownLid: null,
+      commandName: 'dl',
+      commandArgs: 'https://vt.tiktok.com/abc',
+    });
+    expect(outgoingFriendDm.allowed).toBe(false);
+    expect(outgoingFriendDm.reason).toBe('fromMe_other_dm');
+
+    // 6. fromMe in Saved Messages (self-chat) -> allowed as Owner
+    const selfChat = evaluateWaBotAccess({
+      config: BASE_CONFIG,
+      chatJid: '6283191853153@s.whatsapp.net',
+      senderPhone: '6283191853153',
+      fromMe: true,
+      ownPhone: '6283191853153',
+      ownLid: null,
+      commandName: 'menu',
+      commandArgs: '',
+    });
+    expect(selfChat.allowed).toBe(true);
+    expect(selfChat.chatType).toBe('self');
+    expect(selfChat.role).toBe('owner');
+
+    // 7. Non-allowlisted group -> blocked for normal commands, allowed ONLY for Owner `.group allow`
+    const blockedGroup = evaluateWaBotAccess({
+      config: BASE_CONFIG,
+      chatJid: '12036399999@g.us',
+      senderPhone: '6285701530561',
+      fromMe: false,
+      ownPhone: '6283191853153',
+      ownLid: null,
+      commandName: 'menu',
+      commandArgs: '',
+    });
+    expect(blockedGroup.allowed).toBe(false);
+
+    const bootstrapGroup = evaluateWaBotAccess({
+      config: BASE_CONFIG,
+      chatJid: '12036399999@g.us',
+      senderPhone: '6285701530561',
+      fromMe: false,
+      ownPhone: '6283191853153',
+      ownLid: null,
+      commandName: 'group',
+      commandArgs: 'allow',
+    });
+    expect(bootstrapGroup.allowed).toBe(true);
+    expect(bootstrapGroup.role).toBe('owner');
+
+    // 8. Allowlisted group with allowAllMembers=false vs true
+    const restrictedMember = evaluateWaBotAccess({
+      config: BASE_CONFIG,
+      chatJid: '12036300001@g.us',
+      senderPhone: '628777777777',
+      fromMe: false,
+      ownPhone: '6283191853153',
+      ownLid: null,
+      commandName: 'menu',
+      commandArgs: '',
+    });
+    expect(restrictedMember.allowed).toBe(false);
+
+    const openGroupMember = evaluateWaBotAccess({
+      config: BASE_CONFIG,
+      chatJid: '12036300002@g.us',
+      senderPhone: '628777777777',
+      fromMe: false,
+      ownPhone: '6283191853153',
+      ownLid: null,
+      commandName: 'menu',
+      commandArgs: '',
+    });
+    expect(openGroupMember.allowed).toBe(true);
+    expect(openGroupMember.role).toBe('group_member');
+  });
+
+  it('parses dot-prefix commands and auto-detects TikTok, X, IG, and YouTube URLs', () => {
+    const cmd = parseBotInvocation('.menu stiker', '.', true);
+    expect(cmd.kind).toBe('command');
+    expect(cmd.command).toBe('menu');
+    expect(cmd.args).toBe('stiker');
+
+    const autoTt = parseBotInvocation('nih video lucu https://vt.tiktok.com/ZSYabc123/ cek!', '.', true);
+    expect(autoTt.kind).toBe('auto_url');
+    expect(autoTt.platform).toBe('tiktok');
+    expect(autoTt.url).toBe('https://vt.tiktok.com/ZSYabc123/');
+
+    const autoX = extractSupportedMediaUrl('https://x.com/vercel/status/1899999999999999999');
+    expect(autoX?.platform).toBe('x');
+
+    const disabledAuto = parseBotInvocation('https://youtu.be/dQw4w9WgXcQ', '.', false);
+    expect(disabledAuto.kind).toBe('none');
+
+    expect(normalizeBotPhone('0857-0153-0561')).toBe('6285701530561');
+    expect(normalizeBotPhone('0813 8984 1713')).toBe('6281389841713');
+  });
+
+  it('renders brat text sticker WebP and embeds valid WhatsApp EXIF pack metadata', async () => {
+    const webp = await renderBratSticker('santai dulu ngab', 'RelayHubPack', 'mocasus');
+    expect(webp.subarray(0, 4).toString('ascii')).toBe('RIFF');
+    expect(webp.subarray(8, 12).toString('ascii')).toBe('WEBP');
+    expect(webp.includes(Buffer.from('EXIF'))).toBe(true);
+    expect(webp.includes(Buffer.from('RelayHubPack'))).toBe(true);
+    expect(webp.includes(Buffer.from('mocasus'))).toBe(true);
+
+    // Re-injecting EXIF replaces old EXIF cleanly without duplicating chunks
+    const reinjected = injectWhatsAppStickerExif(webp, 'NewPack', 'Owner');
+    expect(reinjected.includes(Buffer.from('NewPack'))).toBe(true);
+    expect(reinjected.includes(Buffer.from('RelayHubPack'))).toBe(false);
+  });
+});
+
+describe('WhatsApp Command Bot HTTP API & SQLite Config', () => {
+  let baseUrl = '';
+  let closeServer: () => Promise<void>;
+
+  beforeAll(async () => {
+    const { app, db } = createApp({ dbPath: ':memory:', startLoops: false, serveGui: false });
+    const server = app.listen(0);
+    const addr = server.address() as AddressInfo;
+    baseUrl = `http://127.0.0.1:${addr.port}`;
+    closeServer = async () => {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      db.close();
+    };
+  });
+
+  afterAll(async () => {
+    await closeServer();
+  });
+
+  it('seeds default owner IDs (085701530561 & 081389841713) and updates config & logs cleanly', async () => {
+    const initRes = await fetch(`${baseUrl}/api/wa-bot/config`);
+    expect(initRes.status).toBe(200);
+    const initData = (await initRes.json()) as {
+      config: WaBotConfig;
+      capabilities: { sharp: boolean; ffmpeg: boolean; ytDlp: boolean };
+    };
+    expect(initData.config.prefix).toBe('.');
+    expect(initData.config.ownerPhones).toEqual(['6285701530561', '6281389841713']);
+    expect(initData.config.autoDownloadLinks).toBe(true);
+    expect(initData.config.interactiveButtons).toBe(true);
+
+    // Update config: normalize Indonesian 08... numbers, add allowed user & group
+    const putRes = await fetch(`${baseUrl}/api/wa-bot/config`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ownerPhones: ['0857-0153-0561', '081389841713'],
+        allowedUsers: [{ phone: '0812-3456-7890', label: 'Admin Bantu' }],
+        allowedGroups: [{ jid: '12036311111@g.us', name: 'Grup Konten', allowAllMembers: true }],
+        stickerPackName: 'MocasPack',
+      }),
+    });
+    expect(putRes.status).toBe(200);
+    const saved = (await putRes.json()) as { ok: boolean; config: WaBotConfig };
+    expect(saved.ok).toBe(true);
+    expect(saved.config.ownerPhones).toEqual(['6285701530561', '6281389841713']);
+    expect(saved.config.allowedUsers).toEqual([{ phone: '6281234567890', label: 'Admin Bantu' }]);
+    expect(saved.config.allowedGroups).toEqual([
+      { jid: '12036311111@g.us', name: 'Grup Konten', allowAllMembers: true },
+    ]);
+    expect(saved.config.stickerPackName).toBe('MocasPack');
+
+    // Logs endpoints work cleanly
+    const logsRes = await fetch(`${baseUrl}/api/wa-bot/logs`);
+    expect(logsRes.status).toBe(200);
+    const logsBody = (await logsRes.json()) as { logs: unknown[] };
+    expect(Array.isArray(logsBody.logs)).toBe(true);
+
+    const clearRes = await fetch(`${baseUrl}/api/wa-bot/logs`, { method: 'DELETE' });
+    expect(clearRes.status).toBe(200);
+  });
+});

@@ -9,6 +9,7 @@ import { RelayRepository } from './db/repositories.js';
 import { SourcePoller } from './engine/poller.js';
 import { DeliveryWorker } from './engine/worker.js';
 import { BroadcastScheduler } from './engine/broadcast-scheduler.js';
+import { WhatsAppCommandBot } from './engine/wa-bot/index.js';
 import { XTweetCleaner } from './engine/x-cleaner.js';
 import { attachSystemAlertListeners } from './engine/alerts.js';
 import { createApiRouter } from './api/routes.js';
@@ -34,6 +35,7 @@ export function createApp(opts?: {
   const poller = new SourcePoller(repo);
   const worker = new DeliveryWorker(repo, dataDir);
   const scheduler = new BroadcastScheduler(repo, dataDir);
+  const waBot = new WhatsAppCommandBot({ repo, poller, scheduler, dataDir });
 
   const app = express();
   app.use(express.json({ limit: '2mb' }));
@@ -54,6 +56,7 @@ export function createApp(opts?: {
       repo,
       poller,
       scheduler,
+      waBot,
       xCleaner: opts?.xCleaner,
       dataDir,
       autoSeedOnCreate: opts?.startLoops !== false,
@@ -91,6 +94,7 @@ export function createApp(opts?: {
     poller.start();
     worker.start();
     scheduler.start();
+    waBot.start();
 
     // Auto-resume all local Baileys accounts that have saved credentials
     const settings = repo.getSettings();
@@ -106,7 +110,7 @@ export function createApp(opts?: {
     startRuntimeLoops();
   }
 
-  return { app, db, repo, poller, worker, scheduler, startRuntimeLoops };
+  return { app, db, repo, poller, worker, scheduler, waBot, startRuntimeLoops };
 }
 
 const isEntryPoint =
@@ -115,7 +119,7 @@ const isEntryPoint =
 
 if (isEntryPoint) {
   const noGui = process.argv.includes('--no-gui') || process.env.RELAYHUB_NO_GUI === '1';
-  const { app, db, poller, worker, scheduler } = createApp({ serveGui: !noGui });
+  const { app, db, poller, worker, scheduler, waBot } = createApp({ serveGui: !noGui });
   const server = app.listen(envConfig.port, () => {
     logger.info(
       { port: envConfig.port, dataDir: envConfig.dataDir, guiEnabled: !noGui },
@@ -128,6 +132,7 @@ if (isEntryPoint) {
     poller.stop();
     worker.stop();
     scheduler.stop();
+    waBot.stop();
     void localBaileys.disconnectAll(envConfig.dataDir);
     server.closeAllConnections?.();
     server.close(() => {

@@ -1,12 +1,18 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import makeWASocket, {
+  decryptPollVote,
   DisconnectReason,
+  downloadMediaMessage,
   fetchLatestBaileysVersion,
   fetchLatestWaWebVersion,
   getBinaryNodeChild,
   S_WHATSAPP_NET,
   useMultiFileAuthState,
+  type AnyMessageContent,
+  type WAMessage,
+  type WAMessageKey,
   type WASocket,
 } from '@whiskeysockets/baileys';
 import QRCode from 'qrcode';
@@ -135,21 +141,42 @@ interface CachedWaContact {
   name?: string;
   notify?: string;
   verifiedName?: string;
+  phone?: string;
   groups?: string[];
   updatedAt: number;
 }
+
+export interface BaileysInboundEvent {
+  accountId: string;
+  kind: 'message' | 'poll_vote';
+  message: WAMessage;
+  pollVote?: {
+    pollCreationMessageId: string;
+    selectedOptions: string[];
+    voterJid: string;
+    chatJid: string;
+    fromMe: boolean;
+  };
+}
+
+export type BaileysBotListener = (event: BaileysInboundEvent) => void | Promise<void>;
 
 export class BaileysSessionManager {
   private sock: WASocket | null = null;
   private status: WhatsAppSessionStatus['status'] = 'DISCONNECTED';
   private detail = 'Siap dihubungkan (mode lokal tanpa Docker). Klik Scan QR untuk mulai.';
   private phone: string | undefined;
+  private ownLid: string | undefined;
   private latestQrDataUrl: string | null = null;
   private latestQrText: string | null = null;
   private connecting = false;
   private manualDisconnect = false;
   private reconnectTimer: NodeJS.Timeout | null = null;
   private contactCache = new Map<string, CachedWaContact>();
+  private lidToPhone = new Map<string, string>();
+  private sentBotMessageIds = new Set<string>();
+  private pollMessageStore = new Map<string, { message: WAMessage; options: string[]; expiresAt: number }>();
+  private botListeners = new Set<BaileysBotListener>();
   private contactCacheLoaded = false;
   private contactSaveTimer: NodeJS.Timeout | null = null;
   private lastDataDir: string | null = null;
@@ -168,6 +195,9 @@ export class BaileysSessionManager {
         for (const [k, v] of Object.entries(parsed)) {
           if (v && typeof v === 'object') {
             this.contactCache.set(k, v);
+            if (k.startsWith('lid:') && typeof v.phone === 'string' && v.phone.length >= 8) {
+              this.lidToPhone.set(k, v.phone);
+            }
           }
         }
       }
@@ -219,6 +249,8 @@ export class BaileysSessionManager {
     if (lidFromId) keys.push(lidFromId);
     const lidFromProp = extractLidKey(patch.lid, true);
     if (lidFromProp && !keys.includes(lidFromProp)) keys.push(lidFromProp);
+    if (digits && lidFromId) this.lidToPhone.set(lidFromId, digits);
+    if (digits && lidFromProp) this.lidToPhone.set(lidFromProp, digits);
     if (keys.length === 0) return;
 
     const name = patch.name?.trim() || undefined;
@@ -240,6 +272,7 @@ export class BaileysSessionManager {
         name: name ?? prev?.name,
         notify: notify ?? prev?.notify,
         verifiedName: verifiedName ?? prev?.verifiedName,
+        ...(key.startsWith('lid:') && digits ? { phone: digits } : prev?.phone ? { phone: prev.phone } : {}),
         ...(nextGroups.length > 0 ? { groups: nextGroups } : {}),
         updatedAt: Date.now(),
       };
@@ -428,10 +461,9 @@ export class BaileysSessionManager {
         }
       });
 
-      sock.ev.on('messages.upsert', ({ messages }) => {
+      sock.ev.on('messages.upsert', ({ messages, type }) => {
         if (!Array.isArray(messages)) return;
         for (const msg of messages) {
-          if (!msg.pushName) continue;
           const keyObj = msg.key as unknown as Record<string, string | boolean | undefined>;
           const senderJid =
             (typeof keyObj?.participant === 'string' && keyObj.participant) ||
@@ -441,7 +473,82 @@ export class BaileysSessionManager {
             (!keyObj?.fromMe && typeof keyObj?.remoteJidAlt === 'string' ? keyObj.remoteJidAlt : undefined);
           const primary = altJid && !altJid.endsWith('@lid') ? altJid : senderJid;
           const lid = senderJid?.endsWith('@lid') ? senderJid : altJid?.endsWith('@lid') ? altJid : undefined;
-          this.upsertCachedContact(primary ?? lid, { lid, notify: msg.pushName });
+          if (msg.pushName) {
+            this.upsertCachedContact(primary ?? lid, { lid, notify: msg.pushName });
+          } else if (primary && lid) {
+            const pDigits = extractDigitsFromJid(primary);
+            const lidKey = extractLidKey(lid);
+            if (pDigits && lidKey) this.lidToPhone.set(lidKey, pDigits);
+          }
+
+          // Dispatch live messages only (ignore history sync append & bot's own outgoing replies)
+          if (type !== 'notify' || this.botListeners.size === 0) continue;
+          const msgId = msg.key?.id;
+          if (msgId && this.sentBotMessageIds.has(msgId)) continue;
+
+          // Ignore stale messages older than 180s
+          const tsSec = Number(msg.messageTimestamp ?? 0);
+          if (tsSec > 0 && Math.abs(Date.now() / 1000 - tsSec) > 180) continue;
+
+          // Check if this upsert is a Poll vote update
+          const pollUpdate = msg.message?.pollUpdateMessage;
+          if (pollUpdate?.pollCreationMessageKey?.id) {
+            this.handlePollVoteMessage(msg);
+            continue;
+          }
+
+          for (const listener of this.botListeners) {
+            void Promise.resolve(
+              listener({ accountId: this.accountId, kind: 'message', message: msg })
+            ).catch((err) => {
+              logger.warn({ err, accountId: this.accountId }, 'WA bot message listener error');
+            });
+          }
+        }
+      });
+
+      sock.ev.on('messages.update', (updates) => {
+        if (!Array.isArray(updates) || this.botListeners.size === 0) return;
+        for (const item of updates) {
+          const pollUpdates = item.update?.pollUpdates;
+          if (!Array.isArray(pollUpdates) || pollUpdates.length === 0) continue;
+          const pollId = item.key?.id;
+          if (!pollId) continue;
+          const stored = this.pollMessageStore.get(pollId);
+          if (!stored) continue;
+          for (const pu of pollUpdates) {
+            const voterKey = pu.pollUpdateMessageKey;
+            if (!voterKey || !pu.vote) continue;
+            const chatJid = item.key?.remoteJid || voterKey.remoteJid || '';
+            const voterJid = voterKey.participant || (voterKey.fromMe ? `${this.phone ?? ''}@s.whatsapp.net` : chatJid);
+            try {
+              const selectedOptions = this.matchPollSelectedOptions(
+                stored.options,
+                pu.vote.selectedOptions ?? []
+              );
+              if (selectedOptions.length === 0) continue;
+              for (const listener of this.botListeners) {
+                void Promise.resolve(
+                  listener({
+                    accountId: this.accountId,
+                    kind: 'poll_vote',
+                    message: stored.message,
+                    pollVote: {
+                      pollCreationMessageId: pollId,
+                      selectedOptions,
+                      voterJid,
+                      chatJid,
+                      fromMe: Boolean(voterKey.fromMe),
+                    },
+                  })
+                ).catch((err) => {
+                  logger.warn({ err, accountId: this.accountId }, 'WA bot poll update listener error');
+                });
+              }
+            } catch {
+              // ignore un-decryptable external poll votes
+            }
+          }
         }
       });
 
@@ -466,6 +573,12 @@ export class BaileysSessionManager {
           this.latestQrDataUrl = null;
           this.latestQrText = null;
           this.phone = sock.user?.id?.split(':')[0] ?? sock.user?.id;
+          const userAny = sock.user as unknown as { lid?: string } | undefined;
+          this.ownLid = userAny?.lid ? userAny.lid.split(':')[0] : undefined;
+          if (this.phone && this.ownLid) {
+            const ownLidKey = extractLidKey(this.ownLid, true);
+            if (ownLidKey) this.lidToPhone.set(ownLidKey, this.phone.replace(/\D/g, ''));
+          }
           this.detail = 'Terhubung langsung via Baileys lokal.';
           logger.info({ accountId: this.accountId, phone: this.phone }, 'Local Baileys WhatsApp connected');
           hubEvents.publish('whatsapp.updated', {
@@ -895,6 +1008,183 @@ export class BaileysSessionManager {
       };
     }
   }
+
+  private trackSentBotMessage(id: string | null | undefined): void {
+    if (!id) return;
+    this.sentBotMessageIds.add(id);
+    if (this.sentBotMessageIds.size > 500) {
+      const oldest = this.sentBotMessageIds.values().next().value;
+      if (oldest) this.sentBotMessageIds.delete(oldest);
+    }
+  }
+
+  private matchPollSelectedOptions(options: string[], selectedHashes: Uint8Array[]): string[] {
+    if (!selectedHashes || selectedHashes.length === 0) return [];
+    const hashSet = new Set(selectedHashes.map((h) => Buffer.from(h).toString('hex')));
+    const matched: string[] = [];
+    for (const opt of options) {
+      const digest = crypto.createHash('sha256').update(opt, 'utf8').digest('hex');
+      if (hashSet.has(digest)) matched.push(opt);
+    }
+    return matched;
+  }
+
+  private handlePollVoteMessage(msg: WAMessage): void {
+    const pollUpdate = msg.message?.pollUpdateMessage;
+    const pollId = pollUpdate?.pollCreationMessageKey?.id;
+    if (!pollId || !pollUpdate?.vote) return;
+    const stored = this.pollMessageStore.get(pollId);
+    if (!stored) return;
+    const pollEncKey = stored.message.message?.messageContextInfo?.messageSecret;
+    if (!pollEncKey) return;
+
+    const chatJid = msg.key?.remoteJid || pollUpdate.pollCreationMessageKey?.remoteJid || '';
+    const keyObj = msg.key as unknown as Record<string, string | boolean | undefined>;
+    const voterJid =
+      (typeof keyObj?.participant === 'string' && keyObj.participant) ||
+      (msg.key?.fromMe && this.phone ? `${this.phone}@s.whatsapp.net` : chatJid);
+    const creatorJid =
+      stored.message.key?.participant ||
+      (stored.message.key?.fromMe && this.phone ? `${this.phone}@s.whatsapp.net` : chatJid);
+
+    try {
+      const decrypted = decryptPollVote(pollUpdate.vote, {
+        pollCreatorJid: creatorJid,
+        pollMsgId: pollId,
+        pollEncKey,
+        voterJid,
+      });
+      const selectedOptions = this.matchPollSelectedOptions(stored.options, decrypted.selectedOptions ?? []);
+      if (selectedOptions.length === 0) return;
+      for (const listener of this.botListeners) {
+        void Promise.resolve(
+          listener({
+            accountId: this.accountId,
+            kind: 'poll_vote',
+            message: msg,
+            pollVote: {
+              pollCreationMessageId: pollId,
+              selectedOptions,
+              voterJid,
+              chatJid,
+              fromMe: Boolean(msg.key?.fromMe),
+            },
+          })
+        ).catch((err) => {
+          logger.warn({ err, accountId: this.accountId }, 'WA bot poll vote listener error');
+        });
+      }
+    } catch {
+      // ignore un-decryptable poll votes
+    }
+  }
+
+  addBotListener(listener: BaileysBotListener): () => void {
+    this.botListeners.add(listener);
+    return () => {
+      this.botListeners.delete(listener);
+    };
+  }
+
+  getOwnIdentifiers(): { phone: string | null; jid: string | null; lid: string | null } {
+    const digits = this.phone ? this.phone.replace(/\D/g, '') : null;
+    return {
+      phone: digits || null,
+      jid: digits ? `${digits}@s.whatsapp.net` : null,
+      lid: this.ownLid ?? null,
+    };
+  }
+
+  resolveLidToPhone(jidOrLid: string | null | undefined, dataDir?: string): string | null {
+    if (!jidOrLid) return null;
+    if (dataDir) this.loadContactCache(dataDir);
+    const directDigits = extractDigitsFromJid(jidOrLid);
+    if (directDigits) return directDigits;
+    const lidKey = extractLidKey(jidOrLid, true);
+    if (!lidKey) return null;
+    return this.lidToPhone.get(lidKey) ?? this.contactCache.get(lidKey)?.phone ?? null;
+  }
+
+  async sendBotMessage(
+    jid: string,
+    content: AnyMessageContent,
+    quoted?: WAMessage
+  ): Promise<WAMessage | undefined> {
+    if (!this.sock || this.status !== 'CONNECTED') {
+      throw new Error('WhatsApp Baileys belum terhubung.');
+    }
+    const res = await this.sock.sendMessage(jid, content, quoted ? { quoted } : undefined);
+    this.trackSentBotMessage(res?.key?.id);
+
+    // Cache outgoing poll creation message so incoming votes can be decrypted natively
+    const contentAny = content as unknown as { poll?: { values?: string[] } };
+    if (res?.key?.id && contentAny?.poll && Array.isArray(contentAny.poll.values)) {
+      const now = Date.now();
+      for (const [k, v] of this.pollMessageStore.entries()) {
+        if (v.expiresAt <= now) this.pollMessageStore.delete(k);
+      }
+      if (this.pollMessageStore.size >= 120) {
+        const oldest = this.pollMessageStore.keys().next().value;
+        if (oldest) this.pollMessageStore.delete(oldest);
+      }
+      this.pollMessageStore.set(res.key.id, {
+        message: res,
+        options: contentAny.poll.values.map(String),
+        expiresAt: now + 60 * 60 * 1000,
+      });
+    }
+    return res;
+  }
+
+  async sendReaction(jid: string, key: WAMessageKey, emoji: string): Promise<void> {
+    if (!this.sock || this.status !== 'CONNECTED') return;
+    try {
+      const res = await this.sock.sendMessage(jid, { react: { text: emoji, key } });
+      this.trackSentBotMessage(res?.key?.id);
+    } catch {
+      // reactions are best-effort
+    }
+  }
+
+  async downloadMediaBuffer(msg: WAMessage, maxBytes = 25 * 1024 * 1024): Promise<Buffer> {
+    if (!this.sock) {
+      throw new Error('WhatsApp Baileys belum terhubung.');
+    }
+    const buf = (await downloadMediaMessage(
+      msg,
+      'buffer',
+      {},
+      {
+        logger: pino({ level: 'silent' }),
+        reuploadRequest: this.sock.updateMediaMessage,
+      }
+    )) as Buffer;
+    if (!Buffer.isBuffer(buf) || buf.length === 0) {
+      throw new Error('Media kosong atau gagal diunduh dari WhatsApp.');
+    }
+    if (buf.length > maxBytes) {
+      throw new Error(`Ukuran media melebihi batas ${(maxBytes / (1024 * 1024)).toFixed(0)} MB.`);
+    }
+    return buf;
+  }
+
+  async getGroupMetadata(groupJid: string): Promise<{ subject: string; participants: string[] }> {
+    if (!this.sock || this.status !== 'CONNECTED') {
+      throw new Error('WhatsApp Baileys belum terhubung.');
+    }
+    const meta = await withTimeout(
+      this.sock.groupMetadata(groupJid),
+      10_000,
+      'Gagal membaca metadata grup WhatsApp.'
+    );
+    const participants = (meta.participants ?? [])
+      .map((p) => p.id)
+      .filter((id): id is string => typeof id === 'string' && id.length > 0);
+    return {
+      subject: meta.subject || groupJid,
+      participants,
+    };
+  }
 }
 
 class LocalBaileysPool {
@@ -956,6 +1246,39 @@ class LocalBaileysPool {
 
   getCachedContactCount(accountId = 'primary', dataDir?: string): number {
     return this.getSession(accountId).getCachedContactCount(dataDir);
+  }
+
+  addBotListener(listener: BaileysBotListener, accountId = 'primary'): () => void {
+    return this.getSession(accountId).addBotListener(listener);
+  }
+
+  getOwnIdentifiers(accountId = 'primary'): { phone: string | null; jid: string | null; lid: string | null } {
+    return this.getSession(accountId).getOwnIdentifiers();
+  }
+
+  resolveLidToPhone(jidOrLid: string | null | undefined, accountId = 'primary', dataDir?: string): string | null {
+    return this.getSession(accountId).resolveLidToPhone(jidOrLid, dataDir);
+  }
+
+  sendBotMessage(
+    jid: string,
+    content: AnyMessageContent,
+    quoted?: WAMessage,
+    accountId = 'primary'
+  ): Promise<WAMessage | undefined> {
+    return this.getSession(accountId).sendBotMessage(jid, content, quoted);
+  }
+
+  sendReaction(jid: string, key: WAMessageKey, emoji: string, accountId = 'primary'): Promise<void> {
+    return this.getSession(accountId).sendReaction(jid, key, emoji);
+  }
+
+  downloadMediaBuffer(msg: WAMessage, maxBytes?: number, accountId = 'primary'): Promise<Buffer> {
+    return this.getSession(accountId).downloadMediaBuffer(msg, maxBytes);
+  }
+
+  getGroupMetadata(groupJid: string, accountId = 'primary'): Promise<{ subject: string; participants: string[] }> {
+    return this.getSession(accountId).getGroupMetadata(groupJid);
   }
 
   async disconnectAll(dataDir: string): Promise<void> {
