@@ -7,12 +7,14 @@ import makeWASocket, {
   downloadMediaMessage,
   fetchLatestBaileysVersion,
   fetchLatestWaWebVersion,
+  generateMessageIDV2,
   generateWAMessageFromContent,
   getBinaryNodeChild,
   proto,
   S_WHATSAPP_NET,
   useMultiFileAuthState,
   type AnyMessageContent,
+  type BinaryNode,
   type WAMessage,
   type WAMessageKey,
   type WASocket,
@@ -1153,7 +1155,9 @@ export class BaileysSessionManager {
 
   /**
    * Sends a real WhatsApp Interactive Button / List Message (nativeFlowMessage)
-   * using Baileys relayMessage + required WhatsApp <biz>/<interactive>/<native_flow> binary nodes.
+   * matching the 2026 WhatsApp protocol: direct interactiveMessage (no viewOnceMessage),
+   * messageContextInfo with messageSecret + deviceListMetadata (for private chats),
+   * generateMessageIDV2(userJid), and full <biz>/<interactive>/<quality_control> nodes.
    */
   async sendInteractiveButtons(
     jid: string,
@@ -1164,82 +1168,97 @@ export class BaileysSessionManager {
       throw new Error('WhatsApp Baileys belum terhubung.');
     }
     const isGroup = jid.endsWith('@g.us');
-    const waMsg = generateWAMessageFromContent(
-      jid,
-      {
-        viewOnceMessage: {
-          message: {
-            messageContextInfo: {
-              deviceListMetadata: {},
+    const userJid = this.sock.user?.id || `${this.phone ?? ''}@s.whatsapp.net`;
+    const unixSec = Math.floor(Date.now() / 1000);
+    const bodyText = input.title ? `*${input.title}*\n\n${input.body}` : input.body;
+
+    const messageContent: proto.IMessage = {
+      messageContextInfo: {
+        messageSecret: crypto.randomBytes(32),
+        ...(!isGroup
+          ? {
+              deviceListMetadata: {
+                recipientKeyHash: crypto.randomBytes(10),
+                recipientTimestamp: unixSec,
+              },
               deviceListMetadataVersion: 2,
-            },
-            interactiveMessage: proto.Message.InteractiveMessage.fromObject({
-              header: proto.Message.InteractiveMessage.Header.fromObject({
-                title: input.title ?? '',
-                subtitle: input.subtitle ?? '',
-                hasMediaAttachment: false,
-              }),
-              body: proto.Message.InteractiveMessage.Body.fromObject({
-                text: input.body,
-              }),
-              footer: proto.Message.InteractiveMessage.Footer.fromObject({
-                text: input.footer ?? '',
-              }),
-              nativeFlowMessage: proto.Message.InteractiveMessage.NativeFlowMessage.fromObject({
-                buttons: input.buttons.map((b) => ({
-                  name: b.name,
-                  buttonParamsJson: b.buttonParamsJson,
-                })),
-                messageParamsJson: '',
-              }),
-            }),
-          },
-        },
+            }
+          : {}),
       },
-      {
-        userJid: this.sock.user?.id || `${this.phone ?? ''}@s.whatsapp.net`,
-        ...(quoted ? { quoted } : {}),
-      }
-    );
+      interactiveMessage: proto.Message.InteractiveMessage.fromObject({
+        body: proto.Message.InteractiveMessage.Body.fromObject({
+          text: bodyText,
+        }),
+        ...(input.footer
+          ? {
+              footer: proto.Message.InteractiveMessage.Footer.fromObject({
+                text: input.footer,
+              }),
+            }
+          : {}),
+        nativeFlowMessage: proto.Message.InteractiveMessage.NativeFlowMessage.fromObject({
+          buttons: input.buttons.map((b) => ({
+            name: b.name,
+            buttonParamsJson: b.buttonParamsJson,
+          })),
+          messageParamsJson: '{}',
+        }),
+      }),
+    };
+
+    const waMsg = generateWAMessageFromContent(jid, messageContent, {
+      userJid,
+      messageId: generateMessageIDV2(userJid),
+      timestamp: new Date(),
+      ...(quoted ? { quoted } : {}),
+    });
 
     const messageId = waMsg.key?.id;
     if (!messageId || !waMsg.message) {
       throw new Error('Gagal membangun payload Interactive Message.');
     }
 
-    const additionalNodes: Array<{
-      tag: string;
-      attrs: Record<string, string>;
-      content?: Array<{
-        tag: string;
-        attrs: Record<string, string>;
-        content?: Array<{ tag: string; attrs: Record<string, string> }>;
-      }>;
-    }> = [
+    const additionalNodes: BinaryNode[] = [
       {
         tag: 'biz',
-        attrs: {},
+        attrs: {
+          actual_actors: '2',
+          host_storage: '2',
+          privacy_mode_ts: String(unixSec),
+        },
         content: [
           {
             tag: 'interactive',
             attrs: { type: 'native_flow', v: '1' },
             content: [{ tag: 'native_flow', attrs: { v: '9', name: 'mixed' } }],
           },
+          {
+            tag: 'quality_control',
+            attrs: {
+              decision_id: crypto.randomBytes(20).toString('hex'),
+              source_type: 'third_party',
+            },
+            content: [{ tag: 'decision_source', attrs: { value: 'df' } }],
+          },
         ],
       },
     ];
-    if (!isGroup) {
-      additionalNodes.push({
-        tag: 'bot',
-        attrs: { biz_bot: '1' },
-      });
-    }
 
     this.trackSentBotMessage(messageId);
     await this.sock.relayMessage(jid, waMsg.message, {
       messageId,
       additionalNodes,
     });
+    logger.info(
+      {
+        accountId: this.accountId,
+        jid,
+        messageId,
+        isGroup,
+        buttons: input.buttons.map((b) => b.name),
+      },
+      'Sent WhatsApp interactive buttons'
+    );
     return waMsg;
   }
 

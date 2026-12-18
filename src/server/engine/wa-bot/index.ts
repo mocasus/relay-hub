@@ -551,13 +551,14 @@ export class WhatsAppCommandBot {
           const p = config.prefix;
           const sections: Array<{
             title: string;
-            rows: Array<{ title: string; description: string; id: string }>;
+            rows: Array<{ header: string; title: string; description: string; id: string }>;
           }> = [];
 
           if (config.modules.downloader || config.modules.stickers || config.modules.phoneLookup) {
-            const utilRows: Array<{ title: string; description: string; id: string }> = [];
+            const utilRows: Array<{ header: string; title: string; description: string; id: string }> = [];
             if (config.modules.downloader) {
               utilRows.push({
+                header: '',
                 title: '📥 Downloader & MP3',
                 description: 'TikTok No-WM, X, IG, YouTube & Auto-DL',
                 id: `${p}menu dl`,
@@ -565,6 +566,7 @@ export class WhatsAppCommandBot {
             }
             if (config.modules.stickers) {
               utilRows.push({
+                header: '',
                 title: '🎨 Stiker & Media Studio',
                 description: `${p}s (foto/video), ${p}brat, ${p}toimg, ${p}wm`,
                 id: `${p}menu stiker`,
@@ -572,6 +574,7 @@ export class WhatsAppCommandBot {
             }
             if (config.modules.phoneLookup) {
               utilRows.push({
+                header: '',
                 title: '🛡️ Cek Nomor & Intel',
                 description: `${p}cek <nomor> — WA, operator, skor & tag`,
                 id: `${p}menu cek`,
@@ -585,36 +588,43 @@ export class WhatsAppCommandBot {
               title: 'Kendali RelayHub (Owner)',
               rows: [
                 {
+                  header: '',
                   title: '📊 Status Engine',
                   description: 'Ringkasan mode, WA, X Cookie & antrean',
                   id: `${p}status`,
                 },
                 {
+                  header: '',
                   title: '📝 Lihat Draft',
                   description: 'Daftar post menunggu kurasi / approve',
                   id: `${p}draft`,
                 },
                 {
+                  header: '',
                   title: '⚠️ Antrean Gagal',
                   description: 'Cek pengiriman error & retry cepat',
                   id: `${p}queue failed`,
                 },
                 {
+                  header: '',
                   title: '🔀 Ganti Mode Operasi',
                   description: 'Autopilot · Kurasi (Draft) · Standby',
                   id: `${p}mode`,
                 },
                 {
+                  header: '',
                   title: '🔄 Sync Semua Source',
                   description: 'Tarik postingan terbaru sekarang',
                   id: `${p}sync all`,
                 },
                 {
+                  header: '',
                   title: '🩺 Kesehatan & Analitik',
                   description: 'Cek FFmpeg, Sharp, yt-dlp & statistik',
                   id: `${p}health`,
                 },
                 {
+                  header: '',
                   title: '👑 Admin & Allowlist Grup',
                   description: `${p}owner, ${p}user, ${p}group, ${p}hidetag`,
                   id: `${p}menu admin`,
@@ -700,7 +710,19 @@ export class WhatsAppCommandBot {
 
         case 'help': {
           const target = args.trim().replace(/^\./, '').toLowerCase();
-          await reply(formatCategoryGuide(target || 'dl', config.prefix, isOwner));
+          if (!target) {
+            const overview = this.buildOverviewSnapshot(workspaceId, accountId);
+            await reply(
+              formatMainMenu({
+                config,
+                role,
+                senderPhone: ctx.senderPhone,
+                overview,
+              })
+            );
+            break;
+          }
+          await reply(formatCategoryGuide(target, config.prefix, isOwner));
           break;
         }
 
