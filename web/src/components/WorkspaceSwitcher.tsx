@@ -75,8 +75,8 @@ export function WorkspaceSwitcher({
         aria-label={`RelayHub · Workspace ${activeName}`}
         className={
           collapsed
-            ? 'mx-auto flex h-9 w-9 items-center justify-center rounded-xl transition-colors hover:bg-[var(--bg-hover)] data-[popup-open]:bg-[var(--bg-active)]'
-            : 'group flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-xl px-2 py-1 text-left transition-colors hover:bg-[var(--bg-hover)] data-[popup-open]:bg-[var(--bg-active)]'
+            ? 'mx-auto flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/90 shadow-[0_2px_8px_-3px_rgba(0,0,0,0.45)] transition-[transform,border-color,background-color] duration-150 hover:border-[var(--border-strong)] hover:bg-[var(--bg-elevated)] active:scale-95 data-[popup-open]:border-[var(--signal-live-border)]'
+            : 'group flex min-h-9 min-w-0 flex-1 items-center gap-2.5 rounded-xl px-2 py-1 text-left transition-colors hover:bg-[var(--bg-hover)] data-[popup-open]:bg-[var(--bg-active)]'
         }
       >
         <RelayHubLogo size={20} withWordmark={false} mode={relayMode} />

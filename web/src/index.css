@@ -9,8 +9,8 @@
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
-  --ease-spring: cubic-bezier(0.22, 1.24, 0.36, 1);
-  --ease-spring-soft: cubic-bezier(0.34, 1.16, 0.64, 1);
+  --ease-fluid: cubic-bezier(0.19, 1, 0.22, 1);
+  --ease-spring-soft: cubic-bezier(0.22, 1, 0.36, 1);
   --bg-canvas: #08080A;
   --bg-rail: #0C0C0F;
   --bg-surface: #111115;
@@ -895,82 +895,35 @@ html:not(.dark) .vault-canvas {
   z-index: 1;
 }
 
-/* Liquid Glass Active Pills, Gliding Hover Sheen & Springy Sidebar Collapse */
+/* Liquid Glass Active Pills & Silky Sidebar Collapse (zero clumsy overshoot) */
 .sidebar-shell {
   contain: layout style;
-  transition: width 280ms var(--ease-spring-soft);
+  transition: width 260ms var(--ease-spring-soft);
 }
 
 .sidebar-main {
   contain: style;
-  transition: padding-left 280ms var(--ease-spring-soft);
+  transition: padding-left 260ms var(--ease-spring-soft);
 }
 
 .sidebar-label-pop {
-  animation: sidebar-label-in 240ms var(--ease-spring) both;
+  animation: sidebar-label-in 210ms var(--ease-fluid) both;
 }
 
-/* Concentric Water Puddle Droplet Ripple (100% GPU transform + opacity, zero React state) */
-.water-drop-host {
-  position: fixed;
-  transform: translate(-50%, -50%);
-  pointer-events: none;
-  contain: layout style;
-}
-
-.water-drop-ring {
+.sidebar-liquid-rail-edge {
   position: absolute;
-  inset: 0;
-  border-radius: 9999px;
+  left: -12px;
+  top: 9px;
+  bottom: 9px;
+  width: 3px;
+  border-radius: 0 9999px 9999px 0;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--signal-live) 80%, #FFFFFF) 0%,
+    var(--signal-live) 100%
+  );
+  box-shadow: 0 0 10px color-mix(in srgb, var(--signal-live) 70%, transparent);
   pointer-events: none;
-}
-
-.water-drop-ring-outer {
-  border: 1.5px solid color-mix(in srgb, var(--signal-live) 60%, rgba(255, 255, 255, 0.5));
-  background: radial-gradient(
-    circle,
-    transparent 56%,
-    color-mix(in srgb, var(--signal-live) 14%, transparent) 84%,
-    transparent 100%
-  );
-  animation: water-puddle-outer 620ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-
-.water-drop-ring-inner {
-  border: 1.25px solid color-mix(in srgb, var(--signal-live) 46%, rgba(255, 255, 255, 0.42));
-  animation: water-puddle-inner 540ms cubic-bezier(0.16, 1, 0.3, 1) 90ms both;
-}
-
-.water-drop-core {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 12px;
-  height: 12px;
-  margin-left: -6px;
-  margin-top: -6px;
-  border-radius: 9999px;
-  background: radial-gradient(
-    circle at 35% 35%,
-    rgba(255, 255, 255, 0.9),
-    color-mix(in srgb, var(--signal-live) 75%, transparent) 65%,
-    transparent 100%
-  );
-  animation: water-drop-splash 210ms var(--ease-out) forwards;
-}
-
-html:not(.dark) .water-drop-ring-outer {
-  border-color: color-mix(in srgb, var(--signal-live) 52%, rgba(9, 9, 11, 0.16));
-  background: radial-gradient(
-    circle,
-    transparent 58%,
-    color-mix(in srgb, var(--signal-live) 11%, transparent) 86%,
-    transparent 100%
-  );
-}
-
-html:not(.dark) .water-drop-ring-inner {
-  border-color: color-mix(in srgb, var(--signal-live) 38%, rgba(9, 9, 11, 0.12));
 }
 
 /* Off-screen list row virtualization for fast scroll & low layout cost */
@@ -1501,98 +1454,55 @@ html:not(.dark) .base-tooltip {
 @keyframes panel-swap-down {
   from {
     opacity: 0;
-    transform: translateY(14px) scale(0.986);
+    transform: translateY(8px);
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translateY(0);
   }
 }
 
 @keyframes panel-swap-up {
   from {
     opacity: 0;
-    transform: translateY(-14px) scale(0.986);
+    transform: translateY(-8px);
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translateY(0);
   }
 }
 
 @keyframes panel-swap-right {
   from {
     opacity: 0;
-    transform: translateX(20px) scale(0.988);
+    transform: translateX(12px);
   }
   to {
     opacity: 1;
-    transform: translateX(0) scale(1);
+    transform: translateX(0);
   }
 }
 
 @keyframes panel-swap-left {
   from {
     opacity: 0;
-    transform: translateX(-20px) scale(0.988);
+    transform: translateX(-12px);
   }
   to {
     opacity: 1;
-    transform: translateX(0) scale(1);
+    transform: translateX(0);
   }
 }
 
 @keyframes sidebar-label-in {
   from {
     opacity: 0;
-    transform: translateX(-8px) scale(0.97);
+    transform: translateX(-6px);
   }
   to {
     opacity: 1;
-    transform: translateX(0) scale(1);
-  }
-}
-
-@keyframes water-puddle-outer {
-  0% {
-    transform: scale(0.12);
-    opacity: 0.92;
-  }
-  55% {
-    opacity: 0.42;
-  }
-  100% {
-    transform: scale(1.45);
-    opacity: 0;
-  }
-}
-
-@keyframes water-puddle-inner {
-  0% {
-    transform: scale(0.08);
-    opacity: 0.78;
-  }
-  60% {
-    opacity: 0.34;
-  }
-  100% {
-    transform: scale(1.04);
-    opacity: 0;
-  }
-}
-
-@keyframes water-drop-splash {
-  0% {
-    transform: scale(0.35);
-    opacity: 0.95;
-  }
-  45% {
-    transform: scale(1.18);
-    opacity: 0.75;
-  }
-  100% {
-    transform: scale(0.1);
-    opacity: 0;
+    transform: translateX(0);
   }
 }
 
@@ -1785,7 +1695,7 @@ html:not(.dark) .base-tooltip {
 }
 
 .animate-modal {
-  animation: modal-pop 240ms var(--ease-spring) both;
+  animation: modal-pop 210ms var(--ease-fluid) both;
 }
 
 .animate-toast {
@@ -1793,65 +1703,65 @@ html:not(.dark) .base-tooltip {
 }
 
 .animate-panel-down {
-  animation: panel-swap-down 240ms var(--ease-spring) both;
+  animation: panel-swap-down 210ms var(--ease-fluid) both;
 }
 
 .animate-panel-up {
-  animation: panel-swap-up 240ms var(--ease-spring) both;
+  animation: panel-swap-up 210ms var(--ease-fluid) both;
 }
 
 .animate-panel-right {
-  animation: panel-swap-right 250ms var(--ease-spring) both;
+  animation: panel-swap-right 220ms var(--ease-fluid) both;
 }
 
 .animate-panel-left {
-  animation: panel-swap-left 250ms var(--ease-spring) both;
+  animation: panel-swap-left 220ms var(--ease-fluid) both;
 }
 
 .animate-char-rise {
-  animation: char-rise 280ms var(--ease-out) both;
+  animation: char-rise 260ms var(--ease-fluid) both;
 }
 
 .animate-card-reveal {
-  animation: card-reveal 280ms var(--ease-spring) both;
+  animation: card-reveal 240ms var(--ease-fluid) both;
 }
 
 .animate-title-down {
-  animation: title-down 210ms var(--ease-spring) both;
+  animation: title-down 190ms var(--ease-fluid) both;
 }
 
 .animate-title-up {
-  animation: title-up 210ms var(--ease-spring) both;
+  animation: title-up 190ms var(--ease-fluid) both;
 }
 
 .animate-bar-grow {
   transform-origin: left center;
-  animation: bar-grow-x 460ms var(--ease-spring-soft) 60ms both;
+  animation: bar-grow-x 420ms var(--ease-fluid) 50ms both;
 }
 
-/* Non-uniform organic spring wave entrance (shrinking gaps + decreasing travel, <300ms total) */
+/* Non-uniform organic wave entrance (silky exponential settle, zero wobble) */
 .wave-1 {
-  animation: wave-lead 250ms var(--ease-spring) 0ms both;
+  animation: wave-lead 220ms var(--ease-fluid) 0ms both;
 }
 
 .wave-2 {
-  animation: wave-mid 240ms var(--ease-spring) 42ms both;
+  animation: wave-mid 210ms var(--ease-fluid) 36ms both;
 }
 
 .wave-3 {
-  animation: wave-mid 230ms var(--ease-spring) 76ms both;
+  animation: wave-mid 200ms var(--ease-fluid) 66ms both;
 }
 
 .wave-4 {
-  animation: wave-tail 220ms var(--ease-spring) 104ms both;
+  animation: wave-tail 190ms var(--ease-fluid) 92ms both;
 }
 
 @media (hover: hover) and (pointer: fine) {
   .kpi-cell .kpi-icon {
-    transition: transform 220ms var(--ease-spring);
+    transition: transform 200ms var(--ease-fluid);
   }
   .kpi-cell:hover .kpi-icon {
-    transform: scale(1.14) rotate(-6deg) translateY(-1.5px);
+    transform: scale(1.08) translateY(-1px);
   }
 }
 
@@ -2043,8 +1953,7 @@ html:not(.dark) .tg-header-surface {
 
   .liquid-pill-active::after,
   .sidebar-active-pill::after,
-  .animate-bar-grow,
-  .water-drop-host {
+  .animate-bar-grow {
     animation: none !important;
   }
 

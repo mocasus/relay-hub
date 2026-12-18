@@ -10,25 +10,16 @@ import {
   useShouldReduceMotion,
 } from '@animate-ui/react/utils/motion';
 import {
-  Activity,
   AlertTriangle,
-  BarChart3,
   Check,
   CheckCircle2,
   ChevronDown,
   Eye,
   EyeOff,
-  GitBranch,
-  ListChecks,
   LogOut,
   PauseCircle,
-  PenSquare,
-  Phone,
   PlayCircle,
-  Radio,
   Search,
-  Send,
-  Settings,
   ShieldCheck,
   Volume2,
   VolumeX,
@@ -58,6 +49,7 @@ import {
   type SfxVolume,
 } from './utils/sfx';
 import { RelayHubLogo } from './components/RelayHubLogo';
+import { NavIcon } from './components/NavIcons';
 import { Sidebar } from './components/Sidebar';
 import { ThemeIconSwap } from './components/ThemeIconSwap';
 import { PlatformIcon } from './components/PlatformIcon';
@@ -143,16 +135,16 @@ export type ThemeMode = 'dark' | 'light';
 export type DensityMode = 'comfortable' | 'compact';
 export type AccentTheme = 'emerald' | 'blue' | 'amber' | 'violet' | 'mono';
 
-const NAV_ITEMS: Array<{ key: TabKey; label: string; icon: typeof Activity }> = [
-  { key: 'overview', label: 'Overview', icon: Activity },
-  { key: 'compose', label: 'Compose', icon: PenSquare },
-  { key: 'sources', label: 'Sources', icon: Radio },
-  { key: 'destinations', label: 'Destinations', icon: Send },
-  { key: 'routes', label: 'Routes', icon: GitBranch },
-  { key: 'queue', label: 'Queue', icon: ListChecks },
-  { key: 'analytics', label: 'Analytics', icon: BarChart3 },
-  { key: 'lookup', label: 'Cek Nomor', icon: Phone },
-  { key: 'settings', label: 'Settings', icon: Settings },
+const NAV_ITEMS: Array<{ key: TabKey; label: string }> = [
+  { key: 'overview', label: 'Overview' },
+  { key: 'compose', label: 'Compose' },
+  { key: 'sources', label: 'Sources' },
+  { key: 'destinations', label: 'Destinations' },
+  { key: 'routes', label: 'Routes' },
+  { key: 'queue', label: 'Queue' },
+  { key: 'analytics', label: 'Analytics' },
+  { key: 'lookup', label: 'Cek Nomor' },
+  { key: 'settings', label: 'Settings' },
 ];
 
 const ENGINE_MODES: Array<{
@@ -930,7 +922,7 @@ export function App() {
       {/* Inset Workspace Surface (Linear / macOS Desktop Craft) */}
       <div
         className={`sidebar-main flex min-h-dvh min-w-0 flex-1 flex-col lg:py-2 lg:pr-2 ${
-          sidebarCollapsed ? 'lg:pl-[68px]' : 'lg:pl-[244px]'
+          sidebarCollapsed ? 'lg:pl-[72px]' : 'lg:pl-[244px]'
         }`}
       >
         <div className="main-stage flex min-h-dvh flex-1 flex-col bg-[var(--bg-canvas)] lg:min-h-[calc(100dvh-16px)] lg:rounded-2xl lg:border lg:border-[var(--border-hairline)] lg:shadow-[0_1px_3px_rgba(0,0,0,0.22)]">
@@ -947,9 +939,12 @@ export function App() {
               <div className="hidden min-w-0 items-center gap-2.5 lg:flex">
                 <span
                   key={tab}
-                  className={`truncate text-[14px] font-semibold tracking-[-0.015em] text-[var(--fg-primary)] ${titleAnimClass}`}
+                  className={`inline-flex min-w-0 items-center gap-2 ${titleAnimClass}`}
                 >
-                  {activeNav.label}
+                  <NavIcon name={tab} active size={16} className="shrink-0 text-[var(--signal-live)]" />
+                  <span className="truncate text-[14px] font-semibold tracking-[-0.015em] text-[var(--fg-primary)]">
+                    {activeNav.label}
+                  </span>
                 </span>
                 <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-0.5 font-mono text-[10px] text-[var(--fg-secondary)]">
                   <span
@@ -1169,7 +1164,7 @@ export function App() {
             aria-label="Navigasi mobile"
             className="no-scrollbar flex gap-1 overflow-x-auto border-t border-[var(--border-hairline)] px-3 py-2 lg:hidden"
           >
-            {NAV_ITEMS.map(({ key, label, icon: Icon }) => {
+            {NAV_ITEMS.map(({ key, label }) => {
               const active = tab === key;
               return (
                 <div key={key} className="relative shrink-0">
@@ -1202,11 +1197,13 @@ export function App() {
                     }`}
                   >
                     <RippleButtonRipples scale={8} className="liquid-ripple-wave" />
-                    <Icon
-                      className={`relative z-10 h-3.5 w-3.5 ${
+                    <NavIcon
+                      name={key}
+                      active={active}
+                      size={15}
+                      className={`relative z-10 ${
                         active ? 'text-[var(--signal-live)]' : ''
                       }`}
-                      strokeWidth={active ? 2 : 1.7}
                     />
                     <span className="relative z-10">{label}</span>
                   </RippleButton>
