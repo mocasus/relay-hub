@@ -940,3 +940,51 @@ export interface WaInboxChatSummary {
   unreadCount: number;
   messageCount: number;
 }
+
+export interface XDmParticipant {
+  id: string;
+  screenName: string;
+  name: string;
+  avatarUrl: string | null;
+  verified: boolean;
+}
+
+export interface XDmMessage {
+  id: string;
+  conversationId: string;
+  senderId: string;
+  senderName: string;
+  senderHandle: string;
+  isMine: boolean;
+  text: string;
+  mediaType: 'photo' | 'video' | 'gif' | 'tweet' | null;
+  mediaUrl: string | null;
+  createdAt: string;
+}
+
+export interface XDmConversation {
+  conversationId: string;
+  type: 'ONE_TO_ONE' | 'GROUP_DM';
+  title: string;
+  handle: string | null;
+  avatarUrl: string | null;
+  participants: XDmParticipant[];
+  lastMessage: string;
+  lastMessageId: string | null;
+  lastSenderId: string | null;
+  lastDirection: 'in' | 'out';
+  lastAt: string;
+  unread: boolean;
+  trusted: boolean;
+}
+
+export interface XDmInboxResponse {
+  configured: boolean;
+  selfUserId: string | null;
+  selfHandle: string | null;
+  selfName: string | null;
+  conversations: XDmConversation[];
+  unreadCount: number;
+  fetchedAt: string;
+  error?: string;
+}

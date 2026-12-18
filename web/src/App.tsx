@@ -150,7 +150,7 @@ const NAV_ITEMS: Array<{ key: TabKey; label: string }> = [
   { key: 'analytics', label: 'Analytics' },
   { key: 'lookup', label: 'Cek Nomor' },
   { key: 'settings', label: 'Settings' },
-  { key: 'inbox', label: 'Inbox WA' },
+  { key: 'inbox', label: 'DM X' },
 ];
 
 const ENGINE_MODES: Array<{
@@ -612,12 +612,8 @@ export function App() {
         eventType = '*';
       }
       sseQueuedEventsRef.current.add(eventType);
-      if (eventType === 'wa_inbox.updated') {
+      if (eventType === 'x_dm.updated' || eventType === 'wa_inbox.updated') {
         setInboxVersion((v) => v + 1);
-        void api
-          .listWaInboxChats('all', 1)
-          .then((r) => setInboxUnread(r.unreadTotal))
-          .catch(() => {});
         playSfx('notify');
       }
       if (eventType === 'delivery.delivered' || eventType === 'delivery.queued') {

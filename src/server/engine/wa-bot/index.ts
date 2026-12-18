@@ -25,6 +25,12 @@ import {
 import { hubEvents } from '../events.js';
 import { logger } from '../../logger.js';
 import {
+  fetchXDmConversation,
+  fetchXDmInbox,
+  markXDmConversationRead,
+  sendXDmReply,
+} from '../x-dm.js';
+import {
   detectChatType,
   evaluateWaBotAccess,
   extractSupportedMediaUrl,
@@ -195,6 +201,13 @@ export class WhatsAppCommandBot {
   private checkingReminders = false;
   private readonly replyContext = new Map<string, ReplyContextEntry>();
   private readonly pollBindings = new Map<string, PollBindingEntry>();
+  private readonly xDmInboxCache = new Map<
+    string,
+    {
+      expiresAt: number;
+      items: Array<{ conversationId: string; title: string; handle: string | null }>;
+    }
+  >();
   private readonly startedAt = Date.now();
 
   constructor(
@@ -653,6 +666,8 @@ export class WhatsAppCommandBot {
       'bot',
       'dm',
       'balas',
+      'wadm',
+      'wabalas',
     ]);
     if (ownerOnlyCommands.has(cmdAlias) && !isOwner) {
       await reply('🔒 Perintah ini khusus untuk *Owner* RelayHub.');
@@ -798,8 +813,8 @@ export class WhatsAppCommandBot {
                 },
                 {
                   header: '',
-                  title: '💬 Inbox & Balas DM',
-                  description: `${p}dm (lihat inbox), ${p}balas <no/hp> <pesan>`,
+                  title: '✉️ Inbox & Balas DM X',
+                  description: `${p}dm (inbox X), ${p}dm 1 (baca), ${p}balas 1/@user <pesan>`,
                   id: `${p}dm`,
                 },
                 {
@@ -1842,24 +1857,87 @@ export class WhatsAppCommandBot {
         }
 
         case 'dm': {
-          const chats = this.deps.repo.listWaInboxChats({ type: 'dm', limit: 8 });
-          if (chats.length === 0) {
+          const argTrim = args.trim();
+          // `.dm 1` -> inspect last 6 messages of X DM conversation #1
+          if (/^\d{1,2}$/.test(argTrim)) {
+            const idx = Number(argTrim) - 1;
+            const cached = this.xDmInboxCache.get(workspaceId);
+            let list = cached && cached.expiresAt > Date.now() ? cached.items : null;
+            if (!list) {
+              const inbox = await fetchXDmInbox(this.deps.repo, workspaceId);
+              if (!inbox.configured) {
+                throw new Error(inbox.error || 'Cookie X belum diatur di Settings → Koneksi X.');
+              }
+              list = inbox.conversations.slice(0, 12).map((c) => ({
+                conversationId: c.conversationId,
+                title: c.title,
+                handle: c.handle,
+              }));
+              this.xDmInboxCache.set(workspaceId, { expiresAt: Date.now() + 30 * 60_000, items: list });
+            }
+            const chosen = list[idx];
+            if (!chosen) {
+              throw new Error(`DM X #${idx + 1} tidak ditemukan. Ketik \`${config.prefix}dm\` untuk daftar terbaru.`);
+            }
+            const thread = await fetchXDmConversation(this.deps.repo, chosen.conversationId, workspaceId);
+            if (thread.lastMessageId) {
+              void markXDmConversationRead(this.deps.repo, chosen.conversationId, thread.lastMessageId, workspaceId);
+            }
+            const recent = thread.messages.slice(-7);
+            const heading = `*✉️ DM X — ${chosen.title}${chosen.handle ? ` (@${chosen.handle})` : ''}*`;
+            if (recent.length === 0) {
+              await reply(`${heading}\n\n_Belum ada pesan teks di percakapan ini._`);
+              break;
+            }
+            const lines = [heading, ''];
+            for (const m of recent) {
+              const who = m.isMine ? 'Anda' : m.senderName;
+              const t = new Date(m.createdAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+              lines.push(`${m.isMine ? '↩️' : '💬'} *${who}* (\`${t}\`):`);
+              lines.push(`   ${m.text.slice(0, 320)}`);
+            }
+            lines.push('');
+            lines.push(`_Balas langsung: \`${config.prefix}balas ${idx + 1} <pesan>\`_`);
+            await reply(lines.join('\n'));
+            break;
+          }
+
+          const inbox = await fetchXDmInbox(this.deps.repo, workspaceId);
+          if (!inbox.configured) {
+            throw new Error(inbox.error || 'Cookie X belum diatur di Settings → Koneksi X.');
+          }
+          const top = inbox.conversations.slice(0, 10);
+          this.xDmInboxCache.set(workspaceId, {
+            expiresAt: Date.now() + 30 * 60_000,
+            items: top.map((c) => ({
+              conversationId: c.conversationId,
+              title: c.title,
+              handle: c.handle,
+            })),
+          });
+          if (top.length === 0) {
             await reply(
-              `💬 *Inbox DM masih kosong.*\nDM masuk akan otomatis tercatat di sini dan di Web Dashboard → *Inbox WA*.\n\nKirim DM baru: \`${config.prefix}balas 08123456789 Halo!\``
+              `✉️ *Inbox DM X${inbox.selfHandle ? ` (@${inbox.selfHandle})` : ''} masih kosong.*\nKirim DM baru: \`${config.prefix}balas @username Halo!\``
             );
             break;
           }
-          const lines = [`*💬 Inbox DM Terbaru (${chats.length})*`, ''];
-          chats.forEach((c, idx) => {
-            const phoneLabel = c.senderPhone ? `+${c.senderPhone}` : c.chatJid.split('@')[0];
-            const unread = c.unreadCount > 0 ? ` · 🔴 *${c.unreadCount} baru*` : '';
+          const shown = top.slice(0, 8);
+          const lines = [
+            `*✉️ Inbox DM X${inbox.selfHandle ? ` (@${inbox.selfHandle})` : ''}* (${shown.length})`,
+            '',
+          ];
+          shown.forEach((c, idx) => {
+            const handleTag = c.handle ? ` (\`@${c.handle}\`)` : c.type === 'GROUP_DM' ? ' _(Grup)_' : '';
+            const unread = c.unread ? ' · 🔴 *Baru*' : '';
             const dir = c.lastDirection === 'out' ? '↩️ ' : '';
             const preview = c.lastMessage.replace(/\s+/g, ' ').slice(0, 72);
-            lines.push(`*${idx + 1}.* *${c.senderName}* (\`${phoneLabel}\`)${unread}`);
+            lines.push(`*${idx + 1}.* *${c.title}*${handleTag}${unread}`);
             lines.push(`   ${dir}_${preview}${c.lastMessage.length > 72 ? '…' : ''}_`);
           });
           lines.push('');
-          lines.push(`_Balas cepat: \`${config.prefix}balas 1 <pesan>\` atau \`${config.prefix}balas 08xxx <pesan>\`_`);
+          lines.push(
+            `_Baca chat: \`${config.prefix}dm 1\` · Balas: \`${config.prefix}balas 1 <pesan>\` atau \`${config.prefix}balas @username <pesan>\`_`
+          );
           await reply(lines.join('\n'));
           break;
         }
@@ -1869,14 +1947,90 @@ export class WhatsAppCommandBot {
           const firstSpace = trimmed.indexOf(' ');
           if (firstSpace < 1) {
             throw new Error(
-              `Format: \`${config.prefix}balas <no_inbox | nomor_hp> <pesan>\`\nContoh: \`${config.prefix}balas 1 Halo kak, siap!\` atau \`${config.prefix}balas 08123456789 Halo!\``
+              `Format balas DM X: \`${config.prefix}balas <no_dm | @username> <pesan>\`\nContoh: \`${config.prefix}balas 1 Halo kak, siap!\` atau \`${config.prefix}balas @elonmusk Halo!\``
             );
           }
           const targetToken = trimmed.slice(0, firstSpace).trim();
           const messageBody = trimmed.slice(firstSpace + 1).trim();
           if (!messageBody) {
-            throw new Error('Pesan balasan tidak boleh kosong.');
+            throw new Error('Pesan balasan DM X tidak boleh kosong.');
           }
+
+          let conversationId: string | undefined;
+          let recipientHandle: string | undefined;
+          let targetDisplay = targetToken;
+
+          if (/^\d{1,2}$/.test(targetToken)) {
+            const idx = Number(targetToken) - 1;
+            const cached = this.xDmInboxCache.get(workspaceId);
+            let list = cached && cached.expiresAt > Date.now() ? cached.items : null;
+            if (!list) {
+              const inbox = await fetchXDmInbox(this.deps.repo, workspaceId);
+              if (!inbox.configured) {
+                throw new Error(inbox.error || 'Cookie X belum diatur di Settings → Koneksi X.');
+              }
+              list = inbox.conversations.slice(0, 12).map((c) => ({
+                conversationId: c.conversationId,
+                title: c.title,
+                handle: c.handle,
+              }));
+              this.xDmInboxCache.set(workspaceId, { expiresAt: Date.now() + 30 * 60_000, items: list });
+            }
+            const chosen = list[idx];
+            if (!chosen) {
+              throw new Error(`DM X #${idx + 1} tidak ditemukan. Cek daftar dulu pakai \`${config.prefix}dm\`.`);
+            }
+            conversationId = chosen.conversationId;
+            targetDisplay = chosen.handle ? `${chosen.title} (@${chosen.handle})` : chosen.title;
+          } else {
+            recipientHandle = targetToken.replace(/^@+/, '');
+            targetDisplay = `@${recipientHandle}`;
+          }
+
+          const sent = await sendXDmReply(this.deps.repo, {
+            conversationId,
+            recipientHandle,
+            text: messageBody,
+            workspaceId,
+          });
+          await reply(`✅ *DM X terkirim* ke *${targetDisplay || sent.recipientLabel}*:\n_${messageBody}_`);
+          break;
+        }
+
+        case 'wadm': {
+          const chats = this.deps.repo.listWaInboxChats({ type: 'dm', limit: 8 });
+          if (chats.length === 0) {
+            await reply(
+              `💬 *Inbox DM WA masih kosong.*\nKirim DM WA baru: \`${config.prefix}wabalas 08123456789 Halo!\``
+            );
+            break;
+          }
+          const lines = [`*💬 Inbox DM WhatsApp (${chats.length})*`, ''];
+          chats.forEach((c, idx) => {
+            const phoneLabel = c.senderPhone ? `+${c.senderPhone}` : c.chatJid.split('@')[0];
+            const unread = c.unreadCount > 0 ? ` · 🔴 *${c.unreadCount} baru*` : '';
+            const dir = c.lastDirection === 'out' ? '↩️ ' : '';
+            const preview = c.lastMessage.replace(/\s+/g, ' ').slice(0, 72);
+            lines.push(`*${idx + 1}.* *${c.senderName}* (\`${phoneLabel}\`)${unread}`);
+            lines.push(`   ${dir}_${preview}${c.lastMessage.length > 72 ? '…' : ''}_`);
+          });
+          lines.push('');
+          lines.push(`_Balas WA: \`${config.prefix}wabalas 1 <pesan>\` atau \`${config.prefix}wabalas 08xxx <pesan>\`_`);
+          await reply(lines.join('\n'));
+          break;
+        }
+
+        case 'wabalas': {
+          const trimmed = args.trim();
+          const firstSpace = trimmed.indexOf(' ');
+          if (firstSpace < 1) {
+            throw new Error(
+              `Format: \`${config.prefix}wabalas <no_inbox | nomor_hp> <pesan>\`\nContoh: \`${config.prefix}wabalas 1 Halo!\``
+            );
+          }
+          const targetToken = trimmed.slice(0, firstSpace).trim();
+          const messageBody = trimmed.slice(firstSpace + 1).trim();
+          if (!messageBody) throw new Error('Pesan balasan tidak boleh kosong.');
 
           let targetJid = '';
           let targetName = targetToken;
@@ -1887,9 +2041,7 @@ export class WhatsAppCommandBot {
             const idx = Number(targetToken) - 1;
             const chats = this.deps.repo.listWaInboxChats({ type: 'dm', limit: 12 });
             const chosen = chats[idx];
-            if (!chosen) {
-              throw new Error(`Inbox #${idx + 1} tidak ditemukan. Cek daftar dengan \`${config.prefix}dm\`.`);
-            }
+            if (!chosen) throw new Error(`Inbox WA #${idx + 1} tidak ditemukan. Cek dengan \`${config.prefix}wadm\`.`);
             targetJid = chosen.chatJid;
             targetName = chosen.senderName;
             targetPhone = chosen.senderPhone;
@@ -1897,19 +2049,14 @@ export class WhatsAppCommandBot {
           } else {
             const normalized = normalizeBotPhone(targetToken);
             if (!normalized || normalized.length < 8) {
-              throw new Error('Nomor tujuan tidak valid. Gunakan nomor inbox (`1..8`) atau nomor HP (`08xxx`).');
+              throw new Error('Nomor tujuan tidak valid.');
             }
             targetJid = `${normalized}@s.whatsapp.net`;
             targetPhone = normalized;
             targetName = `+${normalized}`;
           }
 
-          const sent = await localBaileys.sendBotMessage(
-            targetJid,
-            { text: messageBody },
-            undefined,
-            targetAccountId
-          );
+          const sent = await localBaileys.sendBotMessage(targetJid, { text: messageBody }, undefined, targetAccountId);
           this.deps.repo.markWaInboxChatRead(targetJid);
           this.deps.repo.recordWaInboxMessage({
             id: sent?.key?.id ?? undefined,
@@ -1922,12 +2069,8 @@ export class WhatsAppCommandBot {
             body: messageBody,
             isRead: true,
           });
-          hubEvents.publish('wa_inbox.updated', {
-            accountId: targetAccountId,
-            chatJid: targetJid,
-            direction: 'out',
-          });
-          await reply(`✅ Balasan terkirim ke *${targetName}*:\n_${messageBody}_`);
+          hubEvents.publish('wa_inbox.updated', { accountId: targetAccountId, chatJid: targetJid, direction: 'out' });
+          await reply(`✅ Balasan WA terkirim ke *${targetName}*:\n_${messageBody}_`);
           break;
         }
 
@@ -2580,12 +2723,21 @@ function normalizeCommandAlias(raw: string): string | null {
     case 'ddg':
       return 'cari';
     case 'dm':
+    case 'xdm':
+    case 'dmx':
     case 'inbox':
       return 'dm';
     case 'balas':
     case 'reply':
+    case 'xbalas':
+    case 'balasx':
+    case 'replyx':
     case 'senddm':
       return 'balas';
+    case 'wadm':
+      return 'wadm';
+    case 'wabalas':
+      return 'wabalas';
     case 'calc':
     case 'hitung':
     case 'math':

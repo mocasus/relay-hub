@@ -95,6 +95,12 @@ import {
 import type { WhatsAppCommandBot } from '../engine/wa-bot/index.js';
 import { normalizeBotPhone } from '../engine/wa-bot/access.js';
 import { hasYtDlp } from '../engine/wa-bot/downloader.js';
+import {
+  fetchXDmConversation,
+  fetchXDmInbox,
+  markXDmConversationRead,
+  sendXDmReply,
+} from '../engine/x-dm.js';
 
 const ALLOWED_UPLOAD_MIME_EXT: Record<string, string> = {
   'image/jpeg': '.jpg',
@@ -3547,6 +3553,69 @@ export function createApiRouter(deps: {
     repo.clearWaInbox();
     hubEvents.publish('wa_inbox.updated', { cleared: true });
     res.json({ ok: true, unreadTotal: 0 });
+  });
+
+  // Live X (Twitter) DM Inbox & Direct Reply API (uses configured X Cookie session)
+  router.get('/x-dm/inbox', async (req: Request, res: Response) => {
+    try {
+      const workspaceId = getWorkspaceId(req);
+      const inbox = await fetchXDmInbox(repo, workspaceId);
+      res.json(inbox);
+    } catch (err) {
+      res.status(400).json({ error: errorMessage(err) });
+    }
+  });
+
+  router.get('/x-dm/conversation/:conversationId', async (req: Request, res: Response) => {
+    try {
+      const workspaceId = getWorkspaceId(req);
+      const conversationId = String(req.params.conversationId ?? '').trim();
+      if (!conversationId) {
+        res.status(400).json({ error: 'conversationId wajib diisi.' });
+        return;
+      }
+      const data = await fetchXDmConversation(repo, conversationId, workspaceId);
+      if (data.lastMessageId && String(req.query.markRead ?? 'true') !== 'false') {
+        void markXDmConversationRead(repo, conversationId, data.lastMessageId, workspaceId);
+      }
+      res.json(data);
+    } catch (err) {
+      res.status(400).json({ error: errorMessage(err) });
+    }
+  });
+
+  const xDmSendSchema = z.object({
+    conversationId: z.string().trim().min(1).max(160).optional(),
+    recipientHandle: z.string().trim().min(1).max(60).optional(),
+    text: z.string().trim().min(1).max(10_000),
+  });
+
+  router.post('/x-dm/send', async (req: Request, res: Response) => {
+    try {
+      const workspaceId = getWorkspaceId(req);
+      const parsed = xDmSendSchema.parse(req.body ?? {});
+      const sent = await sendXDmReply(repo, {
+        conversationId: parsed.conversationId,
+        recipientHandle: parsed.recipientHandle,
+        text: parsed.text,
+        workspaceId,
+      });
+      res.json({ ok: true, ...sent });
+    } catch (err) {
+      res.status(400).json({ error: errorMessage(err) });
+    }
+  });
+
+  router.post('/x-dm/mark-read', async (req: Request, res: Response) => {
+    const workspaceId = getWorkspaceId(req);
+    const conversationId = typeof req.body?.conversationId === 'string' ? req.body.conversationId.trim() : '';
+    const lastReadEventId = typeof req.body?.lastReadEventId === 'string' ? req.body.lastReadEventId.trim() : '';
+    if (!conversationId || !lastReadEventId) {
+      res.status(400).json({ error: 'conversationId dan lastReadEventId wajib diisi.' });
+      return;
+    }
+    await markXDmConversationRead(repo, conversationId, lastReadEventId, workspaceId);
+    res.json({ ok: true });
   });
 
   return router;

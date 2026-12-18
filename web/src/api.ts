@@ -28,6 +28,9 @@ import type {
   WaBotLogRecord,
   WaInboxChatSummary,
   WaInboxMessageRecord,
+  XDmInboxResponse,
+  XDmMessage,
+  XDmParticipant,
   RouteFilters,
   RoutePreviewRequest,
   RoutePreviewResponse,
@@ -872,6 +875,30 @@ export const api = {
   clearWaInbox: () =>
     apiRequest<{ ok: boolean; unreadTotal: number }>('/api/wa-inbox/chats', {
       method: 'DELETE',
+    }),
+
+  getXDmInbox: () => apiRequest<XDmInboxResponse>('/api/x-dm/inbox'),
+  getXDmConversation: (conversationId: string) =>
+    apiRequest<{
+      conversationId: string;
+      selfUserId: string | null;
+      messages: XDmMessage[];
+      participants: XDmParticipant[];
+      lastMessageId: string | null;
+    }>(`/api/x-dm/conversation/${encodeURIComponent(conversationId)}`),
+  sendXDmReply: (payload: {
+    conversationId?: string;
+    recipientHandle?: string;
+    text: string;
+  }) =>
+    apiRequest<{
+      ok: boolean;
+      conversationId: string;
+      recipientLabel: string;
+      message: XDmMessage;
+    }>('/api/x-dm/send', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     }),
 };
 

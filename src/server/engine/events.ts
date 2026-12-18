@@ -7,7 +7,8 @@ export interface HubEvent {
     | 'whatsapp.updated'
     | 'settings.updated'
     | 'x-cleaner.updated'
-    | 'wa_inbox.updated';
+    | 'wa_inbox.updated'
+    | 'x_dm.updated';
   payload: Record<string, unknown>;
   at: string;
 }

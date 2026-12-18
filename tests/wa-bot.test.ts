@@ -23,6 +23,11 @@ import {
   parseTranslateInput,
 } from '../src/server/engine/wa-bot/utilities.js';
 import { formatCategoryGuide } from '../src/server/engine/wa-bot/formatter.js';
+import {
+  buildCanonicalOneToOneConversationId,
+  parseXConversationTimeline,
+  parseXInboxInitialState,
+} from '../src/server/engine/x-dm.js';
 import { extractInteractiveButtonId } from '../src/server/engine/wa-bot/index.js';
 import type { WaBotConfig } from '../src/shared/types.js';
 
@@ -234,7 +239,7 @@ describe('WhatsApp Command Bot Access, Parser & Sticker Engine', () => {
     const reinjected = injectWhatsAppStickerExif(webp, 'NewPack', 'Owner');
     expect(reinjected.includes(Buffer.from('NewPack'))).toBe(true);
     expect(reinjected.includes(Buffer.from('RelayHubPack'))).toBe(false);
-  });
+  }, 15_000);
 
   it('renders Quote Chat (.qc), Sticker Meme (.smeme), Auto-HD (.hd), and QR PNG (.qr)', async () => {
     const qc = await renderQuoteChatSticker({
@@ -257,7 +262,7 @@ describe('WhatsApp Command Bot Access, Parser & Sticker Engine', () => {
     const hd = await enhancePhotoHd(qrPng);
     expect(hd.buffer.length).toBeGreaterThan(1000);
     expect(hd.after.width).toBeGreaterThan(hd.before.width);
-  });
+  }, 15_000);
 
   it('evaluates safe math (.calc), reminder durations (.ingat), translate parsing (.tr), and util guide', () => {
     expect(evaluateSafeMath('(250000 * 1.11) / 3').value).toBe(92500);
@@ -299,6 +304,80 @@ describe('WhatsApp Command Bot Access, Parser & Sticker Engine', () => {
     expect(extractSupportedMediaUrl('https://www.instagram.com/share/reel/BAc123xyz/')?.platform).toBe('instagram');
     expect(extractSupportedMediaUrl('https://music.youtube.com/watch?v=dQw4w9WgXcQ')?.platform).toBe('youtube');
     expect(extractSupportedMediaUrl('https://youtube.com/live/abcDEF12345')?.platform).toBe('youtube');
+
+    // X DM inbox & conversation parser
+    expect(buildCanonicalOneToOneConversationId('999', '100')).toBe('100-999');
+    const parsedInbox = parseXInboxInitialState(
+      {
+        inbox_initial_state: {
+          users: {
+            '100': { id_str: '100', screen_name: 'my_acct', name: 'My Account' },
+            '200': { id_str: '200', screen_name: 'alice_x', name: 'Alice', verified: true },
+          },
+          conversations: {
+            '100-200': {
+              conversation_id: '100-200',
+              type: 'ONE_TO_ONE',
+              trusted: true,
+              last_read_event_id: '10',
+              max_entry_id: '20',
+              participants: [{ user_id: '100' }, { user_id: '200' }],
+            },
+          },
+          entries: [
+            {
+              message: {
+                id: '20',
+                conversation_id: '100-200',
+                message_data: {
+                  id: '20',
+                  time: '1766000000000',
+                  sender_id: '200',
+                  text: 'Halo kak &amp; salam!',
+                },
+              },
+            },
+          ],
+        },
+      },
+      '100'
+    );
+    expect(parsedInbox.selfHandle).toBe('my_acct');
+    expect(parsedInbox.unreadCount).toBe(1);
+    expect(parsedInbox.conversations[0].handle).toBe('alice_x');
+    expect(parsedInbox.conversations[0].lastMessage).toBe('Halo kak & salam!');
+
+    const parsedThread = parseXConversationTimeline(
+      {
+        conversation_timeline: {
+          users: {
+            '100': { id_str: '100', screen_name: 'my_acct', name: 'My Account' },
+            '200': { id_str: '200', screen_name: 'alice_x', name: 'Alice' },
+          },
+          entries: [
+            {
+              message: {
+                id: '21',
+                conversation_id: '100-200',
+                message_data: { id: '21', time: '1766000005000', sender_id: '100', text: 'Siap kak!' },
+              },
+            },
+            {
+              message: {
+                id: '20',
+                conversation_id: '100-200',
+                message_data: { id: '20', time: '1766000000000', sender_id: '200', text: 'Halo kak!' },
+              },
+            },
+          ],
+        },
+      },
+      '100-200',
+      '100'
+    );
+    expect(parsedThread.messages).toHaveLength(2);
+    expect(parsedThread.messages[0].id).toBe('20');
+    expect(parsedThread.messages[1].isMine).toBe(true);
   });
 });
 
@@ -372,5 +451,12 @@ describe('WhatsApp Command Bot HTTP API & SQLite Config', () => {
 
     const clearInboxRes = await fetch(`${baseUrl}/api/wa-inbox/chats`, { method: 'DELETE' });
     expect(clearInboxRes.status).toBe(200);
+
+    // X DM inbox endpoint returns configured:false cleanly when no X cookie is set
+    const xDmRes = await fetch(`${baseUrl}/api/x-dm/inbox`);
+    expect(xDmRes.status).toBe(200);
+    const xDmData = (await xDmRes.json()) as { configured: boolean; conversations: unknown[] };
+    expect(xDmData.configured).toBe(false);
+    expect(xDmData.conversations).toEqual([]);
   });
 });

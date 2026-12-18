@@ -116,8 +116,8 @@ export function formatMainMenu(params: {
   }
 
   if (isOwner) {
-    lines.push(`*👑 Admin, Inbox DM & Grup*`);
-    lines.push(`• \`${p}dm\` · \`${p}balas <no/hp> <pesan>\` — Lihat & balas DM masuk`);
+    lines.push(`*👑 Admin, DM X & Grup*`);
+    lines.push(`• \`${p}dm\` · \`${p}dm 1\` · \`${p}balas 1/@user <pesan>\` — Baca & balas DM X`);
     lines.push(`• \`${p}owner\` · \`${p}user\` · \`${p}group\` · \`${p}hidetag\``);
     lines.push(`• \`${p}bot on|off\` · \`${p}ping\``);
     lines.push('');
@@ -235,10 +235,12 @@ export function formatCategoryGuide(category: string, prefix: string, isOwner: b
     case 'group':
       if (!isOwner) return '🔒 Menu ini khusus Owner RelayHub.';
       return [
-        `*👑 Admin, Inbox DM & Allowlist Grup*`,
+        `*👑 Admin, DM X & Allowlist Grup*`,
         '',
-        `• \`${p}dm\` — Lihat daftar DM masuk terbaru`,
-        `• \`${p}balas <no_inbox | 08xxx> <pesan>\` — Balas DM langsung dari WA`,
+        `• \`${p}dm\` — Lihat 8 inbox DM X terbaru`,
+        `• \`${p}dm <1-8>\` — Baca isi percakapan DM X #N`,
+        `• \`${p}balas <1-8 | @username> <pesan>\` — Balas DM X langsung dari WA`,
+        `• \`${p}wadm\` / \`${p}wabalas <no|08xxx> <pesan>\` — Inbox & balas DM WA`,
         `• \`${p}owner list\` / \`${p}owner add 08xxx\` / \`${p}owner del 08xxx\``,
         `• \`${p}user list\` / \`${p}user add 08xxx Nama\` / \`${p}user del 08xxx\``,
         `• \`${p}group allow\` — Izinkan bot aktif di grup ini`,
