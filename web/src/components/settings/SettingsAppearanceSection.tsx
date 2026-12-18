@@ -7,6 +7,7 @@ import {
 import {
   Check,
   ChevronDown,
+  Droplets,
   Eye,
   EyeOff,
   HelpCircle,
@@ -23,6 +24,7 @@ import {
 } from 'lucide-react';
 import { api } from '../../api';
 import { playSfx, type SfxVolume } from '../../utils/sfx';
+import { spawnWaterRipple } from '../WaterRippleLayer';
 import { ThemeIconSwap } from '../ThemeIconSwap';
 import { ACCENT_CHOICES, type AccentChoiceId } from './shared';
 
@@ -34,6 +36,7 @@ export interface SettingsAppearanceSectionProps {
   accent: AccentChoiceId;
   sfxEnabled: boolean;
   sfxVolume: SfxVolume;
+  waterRippleEnabled: boolean;
   authEnabled: boolean;
   authSource: 'env' | 'settings' | 'none';
   onAuthChanged: (next: { enabled: boolean; source: 'env' | 'settings' | 'none' }) => void;
@@ -43,6 +46,7 @@ export interface SettingsAppearanceSectionProps {
   onToggleAutoPrivacy: () => void;
   onToggleSfx: () => void;
   onChangeSfxVolume: (v: SfxVolume) => void;
+  onToggleWaterRipple: () => void;
   onChangeDensity: (d: 'comfortable' | 'compact') => void;
   onChangeAccent: (a: AccentChoiceId) => void;
   onNotify: (msg: string, isError?: boolean) => void;
@@ -56,6 +60,7 @@ export function SettingsAppearanceSection({
   accent,
   sfxEnabled,
   sfxVolume,
+  waterRippleEnabled,
   authEnabled,
   authSource,
   onAuthChanged,
@@ -65,6 +70,7 @@ export function SettingsAppearanceSection({
   onToggleAutoPrivacy,
   onToggleSfx,
   onChangeSfxVolume,
+  onToggleWaterRipple,
   onChangeDensity,
   onChangeAccent,
   onNotify,
@@ -602,7 +608,8 @@ export function SettingsAppearanceSection({
                   </span>
                   {(
                     [
-                      { id: 'water', label: 'Air / Tab' },
+                      { id: 'water', label: 'Tetes Air' },
+                      { id: 'whooshIn', label: 'Woosh' },
                       { id: 'click', label: 'Klik' },
                       { id: 'pop', label: 'Pop' },
                       { id: 'success', label: 'Sukses' },
@@ -613,8 +620,13 @@ export function SettingsAppearanceSection({
                       key={sample.id}
                       type="button"
                       data-sfx="none"
-                      onClick={() => playSfx(sample.id, { force: true })}
-                      className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--fg-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]"
+                      onClick={(e) => {
+                        playSfx(sample.id, { force: true });
+                        if (sample.id === 'water') {
+                          spawnWaterRipple(e.clientX, e.clientY, 'lg');
+                        }
+                      }}
+                      className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--fg-secondary)] transition-[transform,color,border-color] duration-150 hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)] active:scale-95"
                     >
                       {sample.label}
                     </button>
@@ -655,6 +667,50 @@ export function SettingsAppearanceSection({
                 </div>
               </div>
             )}
+          </div>
+
+          <div className="flex items-center justify-between gap-4 px-4 py-4">
+            <div className="flex min-w-0 items-start gap-3">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--fg-primary)]">
+                <Droplets className={`h-4 w-4 ${waterRippleEnabled ? 'text-[var(--signal-live)]' : ''}`} />
+              </div>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="text-sm font-medium text-[var(--fg-primary)]">
+                    Efek Genangan &amp; Tetesan Air (Water Ripple)
+                  </p>
+                  <span
+                    style={
+                      waterRippleEnabled
+                        ? {
+                            color: 'var(--signal-live)',
+                            backgroundColor: 'var(--signal-live-bg)',
+                            borderColor: 'var(--signal-live-border)',
+                          }
+                        : undefined
+                    }
+                    className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2 py-0.5 font-mono text-[10px] text-[var(--fg-secondary)]"
+                  >
+                    {waterRippleEnabled ? 'Aktif' : 'Nonaktif'}
+                  </span>
+                </div>
+                <p className="mt-0.5 text-xs text-[var(--fg-secondary)]">
+                  Riak air 2-lapis + percikan lembut di posisi kursor setiap kali kamu klik di halaman (GPU-only, 0 re-render).
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              data-sfx="none"
+              aria-checked={waterRippleEnabled}
+              data-checked={waterRippleEnabled}
+              aria-label="Aktifkan efek genangan air"
+              onClick={onToggleWaterRipple}
+              className="toggle-switch"
+            >
+              <span className="toggle-switch-knob" />
+            </button>
           </div>
         </div>
       </div>

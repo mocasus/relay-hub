@@ -236,10 +236,11 @@ export const Sidebar = memo(function Sidebar({
                 <Tooltip.Root>
                   <Tooltip.Trigger
                     aria-label="Ciutkan sidebar"
+                    data-sfx="none"
                     onClick={onToggleCollapse}
-                    className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]"
+                    className="group flex h-7 w-7 items-center justify-center rounded-lg text-[var(--fg-secondary)] transition-[transform,color,background-color] duration-150 hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] active:scale-90"
                   >
-                    <PanelLeftClose className="h-3.5 w-3.5" strokeWidth={1.8} />
+                    <PanelLeftClose className="h-3.5 w-3.5 transition-transform duration-150 group-hover:-translate-x-0.5" strokeWidth={1.8} />
                   </Tooltip.Trigger>
                   <Tooltip.Portal>
                     <Tooltip.Positioner side="bottom" sideOffset={6} className="z-50">
@@ -360,12 +361,15 @@ export const Sidebar = memo(function Sidebar({
                               >
                                 <motion.span
                                   aria-hidden="true"
-                                  animate={{
-                                    transform:
-                                      active && !prefersReducedMotion ? 'scale(1.08)' : 'scale(1)',
-                                  }}
+                                  animate={
+                                    active && !prefersReducedMotion
+                                      ? { scale: [1, 1.24, 1.08], rotate: [0, -8, 0] }
+                                      : { scale: 1, rotate: 0 }
+                                  }
                                   transition={
-                                    prefersReducedMotion ? transition.instant : spring.checkPop
+                                    prefersReducedMotion
+                                      ? transition.instant
+                                      : { duration: 0.34, ease: [0.22, 1.24, 0.36, 1] }
                                   }
                                   className="inline-flex shrink-0 items-center justify-center"
                                 >
@@ -386,7 +390,9 @@ export const Sidebar = memo(function Sidebar({
                                     strokeWidth={active ? 2.05 : 1.7}
                                   />
                                 </motion.span>
-                                {!collapsed && <span className="truncate">{label}</span>}
+                                {!collapsed && (
+                                  <span className="sidebar-label-pop truncate">{label}</span>
+                                )}
                               </span>
 
                               {!collapsed && badge && (
@@ -530,11 +536,12 @@ export const Sidebar = memo(function Sidebar({
                   <RailTooltip label="Perluas sidebar" shortcut="[" enabled>
                     <button
                       type="button"
+                      data-sfx="none"
                       onClick={onToggleCollapse}
                       aria-label="Perluas sidebar"
-                      className="mx-auto flex h-8 w-9 items-center justify-center rounded-lg text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]"
+                      className="group mx-auto flex h-8 w-9 items-center justify-center rounded-lg text-[var(--fg-secondary)] transition-[transform,color,background-color] duration-150 hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] active:scale-90"
                     >
-                      <PanelLeftOpen className="h-3.5 w-3.5" />
+                      <PanelLeftOpen className="h-3.5 w-3.5 transition-transform duration-150 group-hover:translate-x-0.5" />
                     </button>
                   </RailTooltip>
                   <RailTooltip label="Dukung di Trakteer" enabled>

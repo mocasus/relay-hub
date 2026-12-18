@@ -1,6 +1,9 @@
 export type SfxName =
   | 'click'
   | 'water'
+  | 'ripple'
+  | 'whooshIn'
+  | 'whooshOut'
   | 'toggleOn'
   | 'toggleOff'
   | 'pop'
@@ -20,6 +23,7 @@ const VOLUME_SCALE: Record<SfxVolume, number> = {
 };
 
 let audioCtx: AudioContext | null = null;
+let noiseBuffer: AudioBuffer | null = null;
 let sfxEnabled = readInitialEnabled();
 let sfxVolume: SfxVolume = readInitialVolume();
 let lastExplicitAt = 0;
@@ -80,6 +84,25 @@ function getContext(): AudioContext | null {
   return audioCtx;
 }
 
+/** Cached tiny 180ms white-noise buffer for organic keycap clicks & silky air whooshes */
+function getNoiseBuffer(ctx: AudioContext): AudioBuffer {
+  if (noiseBuffer && noiseBuffer.sampleRate === ctx.sampleRate) {
+    return noiseBuffer;
+  }
+  const length = Math.floor(ctx.sampleRate * 0.18);
+  const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < length; i += 1) {
+    data[i] = Math.random() * 2 - 1;
+  }
+  noiseBuffer = buffer;
+  return buffer;
+}
+
+function jitter(pct = 0.035): number {
+  return 1 + (Math.random() * 2 - 1) * pct;
+}
+
 function playTone(
   ctx: AudioContext,
   opts: {
@@ -90,6 +113,7 @@ function playTone(
     duration: number;
     peakGain: number;
     attack?: number;
+    filterFreq?: number;
   }
 ): void {
   const osc = ctx.createOscillator();
@@ -109,10 +133,56 @@ function playTone(
   gain.gain.linearRampToValueAtTime(Math.max(0.0002, opts.peakGain), t0 + attack);
   gain.gain.exponentialRampToValueAtTime(0.0001, end);
 
-  osc.connect(gain);
+  if (opts.filterFreq) {
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(opts.filterFreq, t0);
+    osc.connect(filter);
+    filter.connect(gain);
+  } else {
+    osc.connect(gain);
+  }
+
   gain.connect(ctx.destination);
   osc.start(t0);
-  osc.stop(end + 0.01);
+  osc.stop(end + 0.012);
+}
+
+function playFilteredNoise(
+  ctx: AudioContext,
+  opts: {
+    startFreq: number;
+    endFreq: number;
+    q: number;
+    startTime: number;
+    duration: number;
+    peakGain: number;
+    attack?: number;
+  }
+): void {
+  const src = ctx.createBufferSource();
+  src.buffer = getNoiseBuffer(ctx);
+
+  const filter = ctx.createBiquadFilter();
+  filter.type = 'bandpass';
+  filter.Q.setValueAtTime(opts.q, opts.startTime);
+  filter.frequency.setValueAtTime(opts.startFreq, opts.startTime);
+  filter.frequency.exponentialRampToValueAtTime(
+    Math.max(40, opts.endFreq),
+    opts.startTime + opts.duration
+  );
+
+  const gain = ctx.createGain();
+  const attack = opts.attack ?? 0.008;
+  gain.gain.setValueAtTime(0.0001, opts.startTime);
+  gain.gain.linearRampToValueAtTime(opts.peakGain, opts.startTime + attack);
+  gain.gain.exponentialRampToValueAtTime(0.0001, opts.startTime + opts.duration);
+
+  src.connect(filter);
+  filter.connect(gain);
+  gain.connect(ctx.destination);
+  src.start(opts.startTime);
+  src.stop(opts.startTime + opts.duration + 0.01);
 }
 
 export function playSfx(name: SfxName, opts?: { force?: boolean; delegated?: boolean }): void {
@@ -120,14 +190,14 @@ export function playSfx(name: SfxName, opts?: { force?: boolean; delegated?: boo
   if (typeof window === 'undefined') return;
 
   const nowMs = performance.now();
-  if (opts?.delegated && nowMs - lastExplicitAt < 80) {
+  if (opts?.delegated && nowMs - lastExplicitAt < 85) {
     return;
   }
   if (!opts?.delegated) {
     lastExplicitAt = nowMs;
   }
 
-  const minCooldown = name === 'notify' ? 2400 : 32;
+  const minCooldown = name === 'notify' ? 2400 : name === 'ripple' ? 55 : 32;
   const prev = lastByType.get(name) ?? 0;
   if (nowMs - prev < minCooldown) return;
   if (name === 'notify') {
@@ -141,140 +211,251 @@ export function playSfx(name: SfxName, opts?: { force?: boolean; delegated?: boo
 
   const vol = VOLUME_SCALE[sfxVolume];
   const t = ctx.currentTime;
+  const j = jitter(0.04);
 
   switch (name) {
     case 'click': {
-      // Crisp micro-tactile click (Apple/Linear keycap tap)
+      // Mechanical keycap snap: tiny high-pass air transient + warm wooden body
+      playFilteredNoise(ctx, {
+        startFreq: 2600 * j,
+        endFreq: 1400 * j,
+        q: 1.8,
+        startTime: t,
+        duration: 0.012,
+        peakGain: 0.036 * vol,
+        attack: 0.0015,
+      });
       playTone(ctx, {
         type: 'triangle',
-        startFreq: 720,
-        endFreq: 420,
+        startFreq: 620 * j,
+        endFreq: 310 * j,
         startTime: t,
-        duration: 0.026,
+        duration: 0.028,
         peakGain: 0.042 * vol,
         attack: 0.002,
+        filterFreq: 1800,
       });
       break;
     }
 
     case 'water': {
-      // Liquid-glass water droplet blip for fluid tab/category switches
+      // Authentic resonant water-droplet "bloop!" with secondary puddle echo
+      const base = 360 * j;
       playTone(ctx, {
         type: 'sine',
-        startFreq: 430,
-        endFreq: 980,
+        startFreq: base,
+        endFreq: base * 3.15,
         startTime: t,
-        duration: 0.062,
-        peakGain: 0.052 * vol,
+        duration: 0.072,
+        peakGain: 0.058 * vol,
         attack: 0.004,
       });
+      // Delicate shimmering overtone droplet tail
       playTone(ctx, {
         type: 'sine',
-        startFreq: 860,
-        endFreq: 1380,
-        startTime: t + 0.012,
-        duration: 0.045,
-        peakGain: 0.02 * vol,
+        startFreq: base * 2.1,
+        endFreq: base * 4.4,
+        startTime: t + 0.024,
+        duration: 0.068,
+        peakGain: 0.024 * vol,
+        attack: 0.005,
+      });
+      break;
+    }
+
+    case 'ripple': {
+      // Soft puddle surface tap when clicking canvas (lighter, glassy droplet)
+      const base = 520 * jitter(0.07);
+      playTone(ctx, {
+        type: 'sine',
+        startFreq: base,
+        endFreq: base * 2.15,
+        startTime: t,
+        duration: 0.052,
+        peakGain: 0.026 * vol,
         attack: 0.003,
       });
       break;
     }
 
-    case 'toggleOn': {
-      // Rising crisp switch snap
+    case 'whooshIn': {
+      // Silky air swoop when expanding sidebar or opening drawer
+      playFilteredNoise(ctx, {
+        startFreq: 280,
+        endFreq: 1150,
+        q: 1.4,
+        startTime: t,
+        duration: 0.13,
+        peakGain: 0.05 * vol,
+        attack: 0.018,
+      });
       playTone(ctx, {
         type: 'sine',
-        startFreq: 460,
-        endFreq: 760,
+        startFreq: 290,
+        endFreq: 520,
+        startTime: t + 0.01,
+        duration: 0.095,
+        peakGain: 0.026 * vol,
+        attack: 0.012,
+      });
+      break;
+    }
+
+    case 'whooshOut': {
+      // Silky air tuck when collapsing sidebar
+      playFilteredNoise(ctx, {
+        startFreq: 1050,
+        endFreq: 240,
+        q: 1.4,
         startTime: t,
-        duration: 0.042,
-        peakGain: 0.05 * vol,
+        duration: 0.12,
+        peakGain: 0.048 * vol,
+        attack: 0.014,
+      });
+      playTone(ctx, {
+        type: 'sine',
+        startFreq: 480,
+        endFreq: 250,
+        startTime: t,
+        duration: 0.09,
+        peakGain: 0.024 * vol,
+        attack: 0.01,
+      });
+      break;
+    }
+
+    case 'toggleOn': {
+      // Playful rising bubble-switch ON
+      playTone(ctx, {
+        type: 'sine',
+        startFreq: 420 * j,
+        endFreq: 840 * j,
+        startTime: t,
+        duration: 0.05,
+        peakGain: 0.052 * vol,
+        attack: 0.003,
+      });
+      playTone(ctx, {
+        type: 'triangle',
+        startFreq: 840 * j,
+        endFreq: 1120 * j,
+        startTime: t + 0.022,
+        duration: 0.045,
+        peakGain: 0.022 * vol,
         attack: 0.003,
       });
       break;
     }
 
     case 'toggleOff': {
-      // Soft descending switch snap
+      // Gentle falling switch OFF
       playTone(ctx, {
         type: 'sine',
-        startFreq: 560,
-        endFreq: 330,
+        startFreq: 620 * j,
+        endFreq: 310 * j,
         startTime: t,
-        duration: 0.044,
-        peakGain: 0.045 * vol,
+        duration: 0.055,
+        peakGain: 0.048 * vol,
         attack: 0.003,
       });
       break;
     }
 
     case 'pop': {
-      // Soft airy modal / palette pop
+      // Plucky marimba-bubble pop for Command Palette / Modals
       playTone(ctx, {
         type: 'sine',
-        startFreq: 320,
-        endFreq: 620,
+        startFreq: 290 * j,
+        endFreq: 690 * j,
         startTime: t,
-        duration: 0.048,
-        peakGain: 0.045 * vol,
+        duration: 0.054,
+        peakGain: 0.054 * vol,
+        attack: 0.003,
+      });
+      playTone(ctx, {
+        type: 'triangle',
+        startFreq: 980 * j,
+        endFreq: 1240 * j,
+        startTime: t + 0.018,
+        duration: 0.04,
+        peakGain: 0.018 * vol,
         attack: 0.003,
       });
       break;
     }
 
     case 'success': {
-      // Warm harmonic 2-note chime (C6 -> G6)
+      // Lush 3-note warm major9 chime (C6 -> E6 -> G6)
       playTone(ctx, {
         type: 'sine',
         startFreq: 1046.5,
         startTime: t,
-        duration: 0.13,
-        peakGain: 0.048 * vol,
+        duration: 0.14,
+        peakGain: 0.046 * vol,
+        attack: 0.005,
+      });
+      playTone(ctx, {
+        type: 'sine',
+        startFreq: 1318.51,
+        startTime: t + 0.048,
+        duration: 0.16,
+        peakGain: 0.042 * vol,
         attack: 0.005,
       });
       playTone(ctx, {
         type: 'triangle',
         startFreq: 1567.98,
-        startTime: t + 0.062,
-        duration: 0.17,
-        peakGain: 0.042 * vol,
+        startTime: t + 0.096,
+        duration: 0.22,
+        peakGain: 0.038 * vol,
         attack: 0.006,
+        filterFreq: 4200,
       });
       break;
     }
 
     case 'error': {
-      // Soft muted double low thud
+      // Warm damped marimba descending thud
       playTone(ctx, {
         type: 'triangle',
-        startFreq: 210,
-        endFreq: 150,
+        startFreq: 235,
+        endFreq: 170,
         startTime: t,
-        duration: 0.085,
-        peakGain: 0.06 * vol,
+        duration: 0.09,
+        peakGain: 0.062 * vol,
         attack: 0.004,
+        filterFreq: 750,
       });
       playTone(ctx, {
         type: 'triangle',
-        startFreq: 175,
-        endFreq: 128,
-        startTime: t + 0.09,
-        duration: 0.1,
-        peakGain: 0.055 * vol,
+        startFreq: 185,
+        endFreq: 132,
+        startTime: t + 0.092,
+        duration: 0.115,
+        peakGain: 0.058 * vol,
         attack: 0.004,
+        filterFreq: 680,
       });
       break;
     }
 
     case 'notify': {
-      // Subtle live event droplet ping
+      // Crystal water-bell ping for live SSE events
       playTone(ctx, {
         type: 'sine',
         startFreq: 880,
         endFreq: 1318.5,
         startTime: t,
-        duration: 0.095,
-        peakGain: 0.032 * vol,
+        duration: 0.11,
+        peakGain: 0.034 * vol,
+        attack: 0.004,
+      });
+      playTone(ctx, {
+        type: 'sine',
+        startFreq: 1760,
+        startTime: t + 0.035,
+        duration: 0.13,
+        peakGain: 0.016 * vol,
         attack: 0.004,
       });
       break;
@@ -303,6 +484,9 @@ export function installGlobalSfxListener(): () => void {
     if (
       custom === 'click' ||
       custom === 'water' ||
+      custom === 'ripple' ||
+      custom === 'whooshIn' ||
+      custom === 'whooshOut' ||
       custom === 'toggleOn' ||
       custom === 'toggleOff' ||
       custom === 'pop' ||

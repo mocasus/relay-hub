@@ -67,6 +67,11 @@ import { OverviewTab } from './components/OverviewTab';
 import { LoginGate } from './components/LoginGate';
 import { TabSkeleton } from './components/TabSkeleton';
 import { TrakteerMark } from './components/trakteer-shared';
+import {
+  WaterRippleLayer,
+  getWaterRippleEnabled,
+  setWaterRippleEnabled,
+} from './components/WaterRippleLayer';
 
 const loadComposeTab = () =>
   import('./components/ComposeTab').then((m) => ({ default: m.ComposeTab }));
@@ -221,6 +226,7 @@ export function App() {
   });
   const [sfxEnabled, setSfxEnabledState] = useState<boolean>(() => getSfxEnabled());
   const [sfxVolume, setSfxVolumeState] = useState<SfxVolume>(() => getSfxVolume());
+  const [waterRippleEnabled, setWaterRippleState] = useState<boolean>(() => getWaterRippleEnabled());
   const [workspaces, setWorkspaces] = useState<WorkspaceRecord[]>([]);
   const [workspaceId, setWorkspaceId] = useState<string>(() => getActiveWorkspaceId());
   const [waAccounts, setWaAccounts] = useState<WhatsAppAccountRecord[]>([]);
@@ -694,7 +700,10 @@ export function App() {
       }
       if (e.key === '[') {
         e.preventDefault();
-        setSidebarCollapsed((v) => !v);
+        setSidebarCollapsed((v) => {
+          playSfx(v ? 'whooshIn' : 'whooshOut');
+          return !v;
+        });
         return;
       }
       if (e.key.toLowerCase() === 'p') {
@@ -768,8 +777,16 @@ export function App() {
 
   const handleToggleSidebar = useCallback(() => {
     setSidebarCollapsed((v) => {
-      playSfx(v ? 'toggleOn' : 'toggleOff');
+      playSfx(v ? 'whooshIn' : 'whooshOut');
       return !v;
+    });
+  }, []);
+  const handleToggleWaterRipple = useCallback(() => {
+    setWaterRippleState((prev) => {
+      const next = !prev;
+      setWaterRippleEnabled(next);
+      playSfx(next ? 'water' : 'toggleOff');
+      return next;
     });
   }, []);
   const handleTogglePrivacy = useCallback(() => {
@@ -1316,6 +1333,7 @@ export function App() {
                   accent={accent}
                   sfxEnabled={sfxEnabled}
                   sfxVolume={sfxVolume}
+                  waterRippleEnabled={waterRippleEnabled}
                   authEnabled={authStatus.enabled}
                   authSource={authStatus.source}
                   onAuthChanged={handleAuthChanged}
@@ -1325,6 +1343,7 @@ export function App() {
                   onToggleAutoPrivacy={handleToggleAutoPrivacy}
                   onToggleSfx={handleToggleSfx}
                   onChangeSfxVolume={handleChangeSfxVolume}
+                  onToggleWaterRipple={handleToggleWaterRipple}
                   onChangeDensity={setDensity}
                   onChangeAccent={setAccent}
                   onOpenQr={openQrFor}
@@ -1346,10 +1365,14 @@ export function App() {
             <motion.div
               key={notice.id}
               role="status"
-              initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 16, scale: 0.97 }}
+              initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 20, scale: 0.94 }}
               animate={prefersReducedMotion ? { opacity: 1 } : { opacity: 1, y: 0, scale: 1 }}
-              exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 10, scale: 0.97 }}
-              transition={{ duration: 0.22, ease: [0.23, 1, 0.32, 1] }}
+              exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 12, scale: 0.95 }}
+              transition={
+                prefersReducedMotion
+                  ? { duration: 0.14 }
+                  : { type: 'spring', stiffness: 420, damping: 26, mass: 0.85 }
+              }
               style={{
                 borderColor: notice.isError ? 'var(--signal-err-border)' : 'var(--signal-live-border)',
                 backgroundColor: 'var(--bg-surface)',
@@ -1448,6 +1471,8 @@ export function App() {
           />
         </Suspense>
       )}
+
+      <WaterRippleLayer enabled={waterRippleEnabled} />
     </div>
         );
       }}

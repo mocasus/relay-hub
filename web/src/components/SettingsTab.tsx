@@ -39,6 +39,7 @@ interface SettingsTabProps {
   accent: 'emerald' | 'blue' | 'amber' | 'violet' | 'mono';
   sfxEnabled: boolean;
   sfxVolume: SfxVolume;
+  waterRippleEnabled: boolean;
   authEnabled: boolean;
   authSource: 'env' | 'settings' | 'none';
   onAuthChanged: (next: { enabled: boolean; source: 'env' | 'settings' | 'none' }) => void;
@@ -48,6 +49,7 @@ interface SettingsTabProps {
   onToggleAutoPrivacy: () => void;
   onToggleSfx: () => void;
   onChangeSfxVolume: (v: SfxVolume) => void;
+  onToggleWaterRipple: () => void;
   onChangeDensity: (d: 'comfortable' | 'compact') => void;
   onChangeAccent: (a: 'emerald' | 'blue' | 'amber' | 'violet' | 'mono') => void;
   onOpenQr: (accountId?: string) => void;
@@ -65,6 +67,7 @@ export const SettingsTab = memo(function SettingsTab({
   accent,
   sfxEnabled,
   sfxVolume,
+  waterRippleEnabled,
   authEnabled,
   authSource,
   onAuthChanged,
@@ -74,6 +77,7 @@ export const SettingsTab = memo(function SettingsTab({
   onToggleAutoPrivacy,
   onToggleSfx,
   onChangeSfxVolume,
+  onToggleWaterRipple,
   onChangeDensity,
   onChangeAccent,
   onOpenQr,
@@ -353,6 +357,7 @@ export const SettingsTab = memo(function SettingsTab({
                 accent={accent}
                 sfxEnabled={sfxEnabled}
                 sfxVolume={sfxVolume}
+                waterRippleEnabled={waterRippleEnabled}
                 authEnabled={authEnabled}
                 authSource={authSource}
                 onAuthChanged={onAuthChanged}
@@ -362,6 +367,7 @@ export const SettingsTab = memo(function SettingsTab({
                 onToggleAutoPrivacy={onToggleAutoPrivacy}
                 onToggleSfx={onToggleSfx}
                 onChangeSfxVolume={onChangeSfxVolume}
+                onToggleWaterRipple={onToggleWaterRipple}
                 onChangeDensity={onChangeDensity}
                 onChangeAccent={onChangeAccent}
                 onNotify={onNotify}
