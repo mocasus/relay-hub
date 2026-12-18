@@ -178,6 +178,26 @@ CREATE TABLE IF NOT EXISTS wa_bot_logs (
 
 CREATE INDEX IF NOT EXISTS idx_wa_bot_logs_created
   ON wa_bot_logs(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS wa_inbox_messages (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL DEFAULT 'primary',
+  chat_jid TEXT NOT NULL,
+  chat_type TEXT NOT NULL DEFAULT 'dm',
+  sender_phone TEXT,
+  sender_name TEXT NOT NULL DEFAULT '',
+  direction TEXT NOT NULL DEFAULT 'in',
+  body TEXT NOT NULL DEFAULT '',
+  media_type TEXT,
+  is_read INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_wa_inbox_chat_created
+  ON wa_inbox_messages(chat_jid, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_wa_inbox_type_created
+  ON wa_inbox_messages(chat_type, created_at DESC);
 `;
 
 function ensureColumn(db: DatabaseSync, table: string, column: string, definition: string): void {

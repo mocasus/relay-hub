@@ -23,6 +23,8 @@ import type {
   PhoneTagRecord,
   WaBotConfig,
   WaBotLogRecord,
+  WaInboxChatSummary,
+  WaInboxMessageRecord,
   RelayMode,
   RouteFilters,
   RouteRecord,
@@ -2687,5 +2689,162 @@ export class RelayRepository {
 
   clearWaBotLogs(): void {
     this.db.prepare('DELETE FROM wa_bot_logs').run();
+  }
+
+  recordWaInboxMessage(entry: {
+    id?: string;
+    accountId?: string;
+    chatJid: string;
+    chatType: 'dm' | 'group' | 'self';
+    senderPhone?: string | null;
+    senderName?: string | null;
+    direction: 'in' | 'out';
+    body: string;
+    mediaType?: WaInboxMessageRecord['mediaType'];
+    isRead?: boolean;
+  }): WaInboxMessageRecord {
+    const id = entry.id?.trim() || crypto.randomUUID();
+    const accountId = entry.accountId || 'primary';
+    const isReadInt = entry.isRead || entry.direction === 'out' ? 1 : 0;
+    this.db
+      .prepare(
+        `INSERT OR REPLACE INTO wa_inbox_messages (
+           id, account_id, chat_jid, chat_type, sender_phone, sender_name, direction, body, media_type, is_read
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        id,
+        accountId,
+        entry.chatJid,
+        entry.chatType,
+        entry.senderPhone ? entry.senderPhone.replace(/\D/g, '').slice(0, 24) : null,
+        (entry.senderName ?? '').trim().slice(0, 100),
+        entry.direction,
+        entry.body.slice(0, 4000),
+        entry.mediaType ?? null,
+        isReadInt
+      );
+    // Keep inbox bounded to latest 1,500 messages
+    this.db
+      .prepare(
+        `DELETE FROM wa_inbox_messages
+         WHERE id NOT IN (
+           SELECT id FROM wa_inbox_messages ORDER BY created_at DESC, rowid DESC LIMIT 1500
+         )`
+      )
+      .run();
+    const row = this.db
+      .prepare('SELECT * FROM wa_inbox_messages WHERE id = ?')
+      .get(id) as Record<string, unknown>;
+    return this.mapInboxRow(row);
+  }
+
+  private mapInboxRow(row: Record<string, unknown>): WaInboxMessageRecord {
+    const mt = row.media_type ? String(row.media_type) : null;
+    const validMt =
+      mt === 'image' || mt === 'video' || mt === 'audio' || mt === 'sticker' || mt === 'document'
+        ? mt
+        : null;
+    return {
+      id: String(row.id),
+      accountId: String(row.account_id ?? 'primary'),
+      chatJid: String(row.chat_jid),
+      chatType: (String(row.chat_type) === 'group'
+        ? 'group'
+        : String(row.chat_type) === 'self'
+          ? 'self'
+          : 'dm') as WaInboxMessageRecord['chatType'],
+      senderPhone: row.sender_phone ? String(row.sender_phone) : null,
+      senderName: String(row.sender_name ?? ''),
+      direction: String(row.direction) === 'out' ? 'out' : 'in',
+      body: String(row.body ?? ''),
+      mediaType: validMt,
+      isRead: Number(row.is_read ?? 0) === 1,
+      createdAt: String(row.created_at),
+    };
+  }
+
+  listWaInboxChats(opts?: { type?: 'all' | 'dm' | 'group'; limit?: number }): WaInboxChatSummary[] {
+    const type = opts?.type ?? 'all';
+    const limit = Math.min(100, Math.max(1, Math.floor(opts?.limit ?? 50)));
+    const whereClause =
+      type === 'dm'
+        ? "WHERE chat_type = 'dm'"
+        : type === 'group'
+          ? "WHERE chat_type = 'group'"
+          : "WHERE chat_type IN ('dm', 'group')";
+
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM wa_inbox_messages ${whereClause} ORDER BY created_at DESC, rowid DESC LIMIT 1500`
+      )
+      .all() as Array<Record<string, unknown>>;
+
+    const byChat = new Map<string, WaInboxChatSummary>();
+    for (const raw of rows) {
+      const msg = this.mapInboxRow(raw);
+      const existing = byChat.get(msg.chatJid);
+      if (!existing) {
+        byChat.set(msg.chatJid, {
+          accountId: msg.accountId,
+          chatJid: msg.chatJid,
+          chatType: msg.chatType,
+          senderPhone: msg.senderPhone,
+          senderName: msg.senderName || msg.senderPhone || msg.chatJid.split('@')[0],
+          lastMessage: msg.body || (msg.mediaType ? `[${msg.mediaType}]` : ''),
+          lastDirection: msg.direction,
+          lastMediaType: msg.mediaType,
+          lastAt: msg.createdAt,
+          unreadCount: msg.direction === 'in' && !msg.isRead ? 1 : 0,
+          messageCount: 1,
+        });
+      } else {
+        existing.messageCount += 1;
+        if (msg.direction === 'in' && !msg.isRead) {
+          existing.unreadCount += 1;
+        }
+        if (!existing.senderPhone && msg.senderPhone) {
+          existing.senderPhone = msg.senderPhone;
+        }
+        if (
+          msg.direction === 'in' &&
+          msg.senderName &&
+          (existing.senderName === existing.senderPhone || existing.senderName === existing.chatJid.split('@')[0])
+        ) {
+          existing.senderName = msg.senderName;
+        }
+      }
+    }
+    return Array.from(byChat.values()).slice(0, limit);
+  }
+
+  listWaInboxMessages(chatJid: string, limit = 80): WaInboxMessageRecord[] {
+    const safeLimit = Math.min(200, Math.max(1, Math.floor(limit)));
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM wa_inbox_messages
+         WHERE chat_jid = ?
+         ORDER BY created_at DESC, rowid DESC
+         LIMIT ?`
+      )
+      .all(chatJid, safeLimit) as Array<Record<string, unknown>>;
+    return rows.map((r) => this.mapInboxRow(r)).reverse();
+  }
+
+  markWaInboxChatRead(chatJid: string): void {
+    this.db
+      .prepare("UPDATE wa_inbox_messages SET is_read = 1 WHERE chat_jid = ? AND direction = 'in' AND is_read = 0")
+      .run(chatJid);
+  }
+
+  getWaInboxUnreadTotal(): number {
+    const row = this.db
+      .prepare("SELECT COUNT(*) AS cnt FROM wa_inbox_messages WHERE direction = 'in' AND is_read = 0 AND chat_type IN ('dm', 'group')")
+      .get() as { cnt?: number } | undefined;
+    return Number(row?.cnt ?? 0);
+  }
+
+  clearWaInbox(): void {
+    this.db.prepare('DELETE FROM wa_inbox_messages').run();
   }
 }

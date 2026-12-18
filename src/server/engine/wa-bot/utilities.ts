@@ -541,3 +541,108 @@ export async function shortenUrl(rawUrl: string): Promise<string> {
   }
   return shortened;
 }
+
+export interface WebSearchHit {
+  title: string;
+  url: string;
+  snippet: string;
+}
+
+function decodeHtmlEntities(input: string): string {
+  return input
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&#x27;/g, "'")
+    .replace(/&nbsp;/g, ' ')
+    .replace(/<[^>]+>/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function parseDuckDuckGoHtmlResults(html: string, limit = 5): WebSearchHit[] {
+  const hits: WebSearchHit[] = [];
+  const blocks = html.split(/class="result\s+results_links/i).slice(1);
+  for (const block of blocks) {
+    if (hits.length >= limit) break;
+    const linkMatch = block.match(/class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i);
+    if (!linkMatch) continue;
+    let href = decodeHtmlEntities(linkMatch[1]);
+    if (href.startsWith('//')) href = `https:${href}`;
+    try {
+      const parsed = new URL(href);
+      const uddg = parsed.searchParams.get('uddg');
+      if (uddg && /^https?:\/\//i.test(uddg)) {
+        href = uddg;
+      }
+    } catch {
+      // keep href as-is
+    }
+    if (!/^https?:\/\//i.test(href)) continue;
+    const title = decodeHtmlEntities(linkMatch[2]).slice(0, 120);
+    const snippetMatch = block.match(/class="result__snippet"[^>]*>([\s\S]*?)<\/(?:a|div|span)>/i);
+    const snippet = snippetMatch ? decodeHtmlEntities(snippetMatch[1]).slice(0, 220) : '';
+    if (!title) continue;
+    hits.push({ title, url: href, snippet });
+  }
+  return hits;
+}
+
+export async function searchWeb(query: string, limit = 5): Promise<WebSearchHit[]> {
+  const q = query.trim();
+  if (!q) {
+    throw new Error('Masukkan kata kunci pencarian. Contoh: .cari harga emas hari ini');
+  }
+
+  // Primary: DuckDuckGo HTML endpoint (no API key, real web results)
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+    try {
+      const res = await fetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}&kl=id-id`, {
+        signal: controller.signal,
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+          'Accept-Language': 'id-ID,id;q=0.9,en-US;q=0.8',
+        },
+      });
+      if (res.ok) {
+        const html = await res.text();
+        const hits = parseDuckDuckGoHtmlResults(html, limit);
+        if (hits.length > 0) return hits;
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch {
+    // fall through to Wikipedia search fallback
+  }
+
+  // Fallback: Wikipedia multi-result search (ID then EN)
+  for (const lang of ['id', 'en'] as const) {
+    try {
+      const data = await fetchJson<{
+        query?: { search?: Array<{ title: string; snippet?: string }> };
+      }>(
+        `https://${lang}.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
+          q
+        )}&srlimit=${limit}&format=json&utf8=1`
+      );
+      const items = data.query?.search ?? [];
+      if (items.length > 0) {
+        return items.map((it) => ({
+          title: it.title,
+          snippet: decodeHtmlEntities(it.snippet ?? ''),
+          url: `https://${lang}.wikipedia.org/wiki/${encodeURIComponent(it.title.replace(/\s+/g, '_'))}`,
+        }));
+      }
+    } catch {
+      // try next lang
+    }
+  }
+
+  throw new Error(`Tidak ditemukan hasil untuk "${q}".`);
+}

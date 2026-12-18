@@ -18,6 +18,7 @@ import {
 import {
   evaluateSafeMath,
   formatDurationId,
+  parseDuckDuckGoHtmlResults,
   parseReminderDuration,
   parseTranslateInput,
 } from '../src/server/engine/wa-bot/utilities.js';
@@ -275,9 +276,29 @@ describe('WhatsApp Command Bot Access, Parser & Sticker Engine', () => {
     expect(parseTranslateInput('', 'Good morning')).toEqual({ targetLang: 'id', text: 'Good morning' });
 
     const utilGuide = formatCategoryGuide('util', '.', true);
+    expect(utilGuide).toContain('.cari');
     expect(utilGuide).toContain('.tr');
     expect(utilGuide).toContain('.gempa');
     expect(utilGuide).toContain('.ingat');
+
+    // .cari DuckDuckGo HTML parser & redirect unwrapping
+    const fakeDdgHtml = `
+      <div class="result results_links">
+        <a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fgithub.com%2Fmocasus%2Frelay-hub">RelayHub GitHub</a>
+        <a class="result__snippet">Automasi <b>WhatsApp</b> &amp; X</a>
+      </div>
+    `;
+    const hits = parseDuckDuckGoHtmlResults(fakeDdgHtml, 5);
+    expect(hits).toHaveLength(1);
+    expect(hits[0].title).toBe('RelayHub GitHub');
+    expect(hits[0].url).toBe('https://github.com/mocasus/relay-hub');
+    expect(hits[0].snippet).toBe('Automasi WhatsApp & X');
+
+    // Extended IG / YT / X URL patterns
+    expect(extractSupportedMediaUrl('https://x.com/i/status/189000111222333')?.platform).toBe('x');
+    expect(extractSupportedMediaUrl('https://www.instagram.com/share/reel/BAc123xyz/')?.platform).toBe('instagram');
+    expect(extractSupportedMediaUrl('https://music.youtube.com/watch?v=dQw4w9WgXcQ')?.platform).toBe('youtube');
+    expect(extractSupportedMediaUrl('https://youtube.com/live/abcDEF12345')?.platform).toBe('youtube');
   });
 });
 
@@ -341,5 +362,15 @@ describe('WhatsApp Command Bot HTTP API & SQLite Config', () => {
 
     const clearRes = await fetch(`${baseUrl}/api/wa-bot/logs`, { method: 'DELETE' });
     expect(clearRes.status).toBe(200);
+
+    // WA Inbox HTTP endpoints
+    const inboxChatsRes = await fetch(`${baseUrl}/api/wa-inbox/chats?type=dm`);
+    expect(inboxChatsRes.status).toBe(200);
+    const inboxData = (await inboxChatsRes.json()) as { chats: unknown[]; unreadTotal: number };
+    expect(Array.isArray(inboxData.chats)).toBe(true);
+    expect(inboxData.unreadTotal).toBe(0);
+
+    const clearInboxRes = await fetch(`${baseUrl}/api/wa-inbox/chats`, { method: 'DELETE' });
+    expect(clearInboxRes.status).toBe(200);
   });
 });

@@ -88,12 +88,12 @@ export function formatMainMenu(params: {
     lines.push('');
   }
 
-  lines.push(`*🧰 Utilitas, Info & Pengingat*`);
+  lines.push(`*🧰 Utilitas, Cari & Pengingat*`);
+  lines.push(`• \`${p}cari <kata kunci>\` · \`${p}wiki <topik>\` — Pencarian web & Wikipedia`);
   lines.push(`• \`${p}tr [kode] <teks>\` — Terjemah cepat (bisa reply pesan)`);
   lines.push(`• \`${p}cuaca <kota>\` · \`${p}gempa\` — Cuaca & info gempa BMKG`);
   lines.push(`• \`${p}kurs 100 USD IDR\` · \`${p}calc <hitung>\` — Kurs & kalkulator`);
-  lines.push(`• \`${p}wiki <topik>\` · \`${p}qr <teks>\` · \`${p}short <url>\``);
-  lines.push(`• \`${p}ingat 15m <pesan>\` · \`${p}note <catatan>\` — Pengingat & catatan`);
+  lines.push(`• \`${p}qr <teks>\` · \`${p}short <url>\` · \`${p}ingat 15m <pesan>\` · \`${p}note\``);
   lines.push('');
 
   if (config.modules.phoneLookup) {
@@ -116,7 +116,8 @@ export function formatMainMenu(params: {
   }
 
   if (isOwner) {
-    lines.push(`*👑 Admin & Grup*`);
+    lines.push(`*👑 Admin, Inbox DM & Grup*`);
+    lines.push(`• \`${p}dm\` · \`${p}balas <no/hp> <pesan>\` — Lihat & balas DM masuk`);
     lines.push(`• \`${p}owner\` · \`${p}user\` · \`${p}group\` · \`${p}hidetag\``);
     lines.push(`• \`${p}bot on|off\` · \`${p}ping\``);
     lines.push('');
@@ -177,7 +178,8 @@ export function formatCategoryGuide(category: string, prefix: string, isOwner: b
       return [
         `*🧰 Utilitas, Info & Pengingat*`,
         '',
-        `*1. Bahasa & Pengetahuan*`,
+        `*1. Pencarian, Bahasa & Pengetahuan*`,
+        `• \`${p}cari <kata kunci>\` — Cari info & link di web langsung dari WA`,
         `• \`${p}tr [kode] <teks>\` — Terjemah (default ke ID, contoh \`${p}tr en Halo\` atau reply pesan)`,
         `• \`${p}wiki <topik>\` — Ringkasan Wikipedia instan`,
         '',
@@ -233,8 +235,10 @@ export function formatCategoryGuide(category: string, prefix: string, isOwner: b
     case 'group':
       if (!isOwner) return '🔒 Menu ini khusus Owner RelayHub.';
       return [
-        `*👑 Admin & Allowlist Grup*`,
+        `*👑 Admin, Inbox DM & Allowlist Grup*`,
         '',
+        `• \`${p}dm\` — Lihat daftar DM masuk terbaru`,
+        `• \`${p}balas <no_inbox | 08xxx> <pesan>\` — Balas DM langsung dari WA`,
         `• \`${p}owner list\` / \`${p}owner add 08xxx\` / \`${p}owner del 08xxx\``,
         `• \`${p}user list\` / \`${p}user add 08xxx Nama\` / \`${p}user del 08xxx\``,
         `• \`${p}group allow\` — Izinkan bot aktif di grup ini`,

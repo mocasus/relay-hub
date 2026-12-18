@@ -332,6 +332,33 @@ export function NavIcon({ name, active = false, size = 18, className = '' }: Nav
         </svg>
       );
 
+    case 'inbox':
+      return (
+        <svg
+          width={size}
+          height={size}
+          viewBox="0 0 20 20"
+          fill="none"
+          aria-hidden="true"
+          className={className}
+        >
+          <path
+            d="M3.25 6.25A2.75 2.75 0 0 1 6 3.5h8a2.75 2.75 0 0 1 2.75 2.75v5.5A2.75 2.75 0 0 1 14 14.5H8.6L5.1 17v-2.5H6a2.75 2.75 0 0 1-2.75-2.75v-5.5Z"
+            fill="currentColor"
+            fillOpacity={fillOpacity}
+            stroke="currentColor"
+            strokeWidth={strokeWidth}
+            strokeLinejoin="round"
+          />
+          <path
+            d="M6.75 7.75h6.5M6.75 10.5h4.25"
+            stroke="currentColor"
+            strokeWidth={strokeWidth}
+            strokeLinecap="round"
+          />
+        </svg>
+      );
+
     case 'settings':
       return (
         <svg

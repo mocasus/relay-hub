@@ -3369,7 +3369,7 @@ export function createApiRouter(deps: {
 
   router.get('/wa-bot/config', async (_req: Request, res: Response) => {
     const config = repo.getWaBotConfig();
-    const [wmCaps, ytDlp] = await Promise.all([getWatermarkCapabilities(), hasYtDlp()]);
+    const [wmCaps, ytDlp] = await Promise.all([getWatermarkCapabilities(), hasYtDlp(dataDir)]);
     res.json({
       config,
       whatsapp: localBaileys.getStatus(config.accountId),
@@ -3424,7 +3424,7 @@ export function createApiRouter(deps: {
           : current.modules,
       });
       waBot?.rebind();
-      const [wmCaps, ytDlp] = await Promise.all([getWatermarkCapabilities(), hasYtDlp()]);
+      const [wmCaps, ytDlp] = await Promise.all([getWatermarkCapabilities(), hasYtDlp(dataDir)]);
       res.json({
         ok: true,
         config: saved,
@@ -3448,6 +3448,105 @@ export function createApiRouter(deps: {
   router.delete('/wa-bot/logs', (_req: Request, res: Response) => {
     repo.clearWaBotLogs();
     res.json({ ok: true });
+  });
+
+  // Live WhatsApp DM / Group Inbox & Direct Reply API
+  router.get('/wa-inbox/chats', (req: Request, res: Response) => {
+    const rawType = String(req.query.type ?? 'all');
+    const type: 'all' | 'dm' | 'group' =
+      rawType === 'dm' ? 'dm' : rawType === 'group' ? 'group' : 'all';
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit ?? 50) || 50));
+    const config = repo.getWaBotConfig();
+    res.json({
+      chats: repo.listWaInboxChats({ type, limit }),
+      unreadTotal: repo.getWaInboxUnreadTotal(),
+      whatsapp: localBaileys.getStatus(config.accountId || 'primary'),
+    });
+  });
+
+  router.get('/wa-inbox/messages', (req: Request, res: Response) => {
+    const chatJid = String(req.query.chatJid ?? '').trim();
+    if (!chatJid) {
+      res.status(400).json({ error: 'chatJid wajib diisi.' });
+      return;
+    }
+    const limit = Math.min(200, Math.max(1, Number(req.query.limit ?? 80) || 80));
+    const markRead = String(req.query.markRead ?? 'true') !== 'false';
+    if (markRead) {
+      repo.markWaInboxChatRead(chatJid);
+    }
+    res.json({
+      messages: repo.listWaInboxMessages(chatJid, limit),
+      unreadTotal: repo.getWaInboxUnreadTotal(),
+    });
+  });
+
+  const waInboxReplySchema = z.object({
+    chatJid: z.string().trim().min(3).max(160),
+    text: z.string().trim().min(1).max(4000),
+    accountId: z.string().trim().min(1).max(64).optional(),
+    senderName: z.string().trim().max(100).optional(),
+  });
+
+  router.post('/wa-inbox/reply', async (req: Request, res: Response) => {
+    try {
+      const parsed = waInboxReplySchema.parse(req.body ?? {});
+      const config = repo.getWaBotConfig();
+      const accountId = parsed.accountId || config.accountId || 'primary';
+
+      let targetJid = parsed.chatJid;
+      let targetPhone: string | null = null;
+      if (!targetJid.includes('@')) {
+        const normalized = normalizeBotPhone(targetJid);
+        if (!normalized || normalized.length < 8) {
+          res.status(400).json({ error: 'Nomor WhatsApp tujuan tidak valid (contoh: 08123456789).' });
+          return;
+        }
+        targetJid = `${normalized}@s.whatsapp.net`;
+        targetPhone = normalized;
+      } else if (targetJid.endsWith('@s.whatsapp.net')) {
+        targetPhone = targetJid.split('@')[0]?.replace(/\D/g, '') || null;
+      }
+
+      const sent = await localBaileys.sendBotMessage(targetJid, { text: parsed.text }, undefined, accountId);
+      repo.markWaInboxChatRead(targetJid);
+      const saved = repo.recordWaInboxMessage({
+        id: sent?.key?.id ?? undefined,
+        accountId,
+        chatJid: targetJid,
+        chatType: targetJid.endsWith('@g.us') ? 'group' : 'dm',
+        senderPhone: targetPhone,
+        senderName: parsed.senderName || (targetPhone ? `+${targetPhone}` : targetJid.split('@')[0]),
+        direction: 'out',
+        body: parsed.text,
+        isRead: true,
+      });
+      hubEvents.publish('wa_inbox.updated', {
+        accountId,
+        chatJid: targetJid,
+        direction: 'out',
+      });
+      res.json({ ok: true, message: saved, unreadTotal: repo.getWaInboxUnreadTotal() });
+    } catch (err) {
+      res.status(400).json({ error: errorMessage(err) });
+    }
+  });
+
+  router.post('/wa-inbox/mark-read', (req: Request, res: Response) => {
+    const chatJid = typeof req.body?.chatJid === 'string' ? req.body.chatJid.trim() : '';
+    if (!chatJid) {
+      res.status(400).json({ error: 'chatJid wajib diisi.' });
+      return;
+    }
+    repo.markWaInboxChatRead(chatJid);
+    hubEvents.publish('wa_inbox.updated', { chatJid, direction: 'read' });
+    res.json({ ok: true, unreadTotal: repo.getWaInboxUnreadTotal() });
+  });
+
+  router.delete('/wa-inbox/chats', (_req: Request, res: Response) => {
+    repo.clearWaInbox();
+    hubEvents.publish('wa_inbox.updated', { cleared: true });
+    res.json({ ok: true, unreadTotal: 0 });
   });
 
   return router;

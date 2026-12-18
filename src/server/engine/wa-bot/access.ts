@@ -146,15 +146,15 @@ const SUPPORTED_URL_PATTERNS: Array<{
   },
   {
     platform: 'x',
-    regex: /https?:\/\/(?:(?:www|mobile)\.)?(?:x\.com|twitter\.com|fxtwitter\.com|vxtwitter\.com)\/[A-Za-z0-9_]+\/status\/\d+[^\s<>"]*/i,
+    regex: /https?:\/\/(?:(?:www|mobile)\.)?(?:x\.com|twitter\.com|fxtwitter\.com|vxtwitter\.com)\/(?:i\/web\/|[A-Za-z0-9_]+\/)?status\/\d+[^\s<>"]*/i,
   },
   {
     platform: 'instagram',
-    regex: /https?:\/\/(?:www\.)?instagram\.com\/(?:p|reel|reels|tv)\/[A-Za-z0-9_-]+[^\s<>"]*/i,
+    regex: /https?:\/\/(?:(?:www|m)\.)?(?:instagram\.com|instagr\.am)\/(?:(?:p|reel|reels|tv)\/[A-Za-z0-9_-]+|share\/(?:reel|p)\/[A-Za-z0-9_-]+)[^\s<>"]*/i,
   },
   {
     platform: 'youtube',
-    regex: /https?:\/\/(?:(?:www|m)\.)?(?:youtube\.com\/(?:watch\?[^\s<>"]+|shorts\/[A-Za-z0-9_-]+)|youtu\.be\/[A-Za-z0-9_-]+)[^\s<>"]*/i,
+    regex: /https?:\/\/(?:(?:www|m|music)\.)?(?:youtube\.com\/(?:watch\?[^\s<>"]+|shorts\/[A-Za-z0-9_-]+|live\/[A-Za-z0-9_-]+)|youtu\.be\/[A-Za-z0-9_-]+)[^\s<>"]*/i,
   },
 ];
 

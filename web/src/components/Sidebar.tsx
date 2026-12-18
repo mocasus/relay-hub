@@ -68,6 +68,7 @@ const NAV_GROUPS: Array<{
     items: [
       { key: 'overview', label: 'Overview', shortcut: '1' },
       { key: 'compose', label: 'Compose', shortcut: '2' },
+      { key: 'inbox', label: 'Inbox WA', shortcut: '0' },
     ],
   },
   {

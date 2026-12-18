@@ -912,3 +912,31 @@ export interface WaBotConfigResponse {
     ytDlp: boolean;
   };
 }
+
+export interface WaInboxMessageRecord {
+  id: string;
+  accountId: string;
+  chatJid: string;
+  chatType: 'dm' | 'group' | 'self';
+  senderPhone: string | null;
+  senderName: string;
+  direction: 'in' | 'out';
+  body: string;
+  mediaType: 'image' | 'video' | 'audio' | 'sticker' | 'document' | null;
+  isRead: boolean;
+  createdAt: string;
+}
+
+export interface WaInboxChatSummary {
+  accountId: string;
+  chatJid: string;
+  chatType: 'dm' | 'group' | 'self';
+  senderPhone: string | null;
+  senderName: string;
+  lastMessage: string;
+  lastDirection: 'in' | 'out';
+  lastMediaType: WaInboxMessageRecord['mediaType'];
+  lastAt: string;
+  unreadCount: number;
+  messageCount: number;
+}

@@ -67,6 +67,8 @@ import {
 
 const loadComposeTab = () =>
   import('./components/ComposeTab').then((m) => ({ default: m.ComposeTab }));
+const loadInboxTab = () =>
+  import('./components/InboxTab').then((m) => ({ default: m.InboxTab }));
 const loadSourcesTab = () =>
   import('./components/SourcesTab').then((m) => ({ default: m.SourcesTab }));
 const loadDestinationsTab = () =>
@@ -83,6 +85,7 @@ const loadSettingsTab = () =>
   import('./components/SettingsTab').then((m) => ({ default: m.SettingsTab }));
 
 const ComposeTab = lazy(loadComposeTab);
+const InboxTab = lazy(loadInboxTab);
 const SourcesTab = lazy(loadSourcesTab);
 const DestinationsTab = lazy(loadDestinationsTab);
 const RoutesTab = lazy(loadRoutesTab);
@@ -102,6 +105,7 @@ const TrakteerModal = lazy(() =>
 
 const TAB_PREFETCHERS: Partial<Record<TabKey, () => Promise<unknown>>> = {
   compose: loadComposeTab,
+  inbox: loadInboxTab,
   sources: loadSourcesTab,
   destinations: loadDestinationsTab,
   routes: loadRoutesTab,
@@ -124,6 +128,7 @@ function prefetchTabChunk(key: TabKey): void {
 export type TabKey =
   | 'overview'
   | 'compose'
+  | 'inbox'
   | 'sources'
   | 'destinations'
   | 'routes'
@@ -145,6 +150,7 @@ const NAV_ITEMS: Array<{ key: TabKey; label: string }> = [
   { key: 'analytics', label: 'Analytics' },
   { key: 'lookup', label: 'Cek Nomor' },
   { key: 'settings', label: 'Settings' },
+  { key: 'inbox', label: 'Inbox WA' },
 ];
 
 const ENGINE_MODES: Array<{
@@ -268,6 +274,8 @@ export function App() {
   const sseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const sseQueuedEventsRef = useRef<Set<string>>(new Set());
   const sseSkippedWhileHiddenRef = useRef(false);
+  const [inboxUnread, setInboxUnread] = useState(0);
+  const [inboxVersion, setInboxVersion] = useState(0);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -604,6 +612,14 @@ export function App() {
         eventType = '*';
       }
       sseQueuedEventsRef.current.add(eventType);
+      if (eventType === 'wa_inbox.updated') {
+        setInboxVersion((v) => v + 1);
+        void api
+          .listWaInboxChats('all', 1)
+          .then((r) => setInboxUnread(r.unreadTotal))
+          .catch(() => {});
+        playSfx('notify');
+      }
       if (eventType === 'delivery.delivered' || eventType === 'delivery.queued') {
         playSfx('notify');
       }
@@ -684,8 +700,13 @@ export function App() {
       }
       if (document.querySelector('[role="dialog"]')) return;
 
+      if (e.key === '0') {
+        e.preventDefault();
+        selectTab('inbox');
+        return;
+      }
       const idx = Number(e.key) - 1;
-      if (e.key >= '1' && e.key <= '8' && NAV_ITEMS[idx]) {
+      if (e.key >= '1' && e.key <= '9' && NAV_ITEMS[idx]) {
         e.preventDefault();
         selectTab(NAV_ITEMS[idx].key);
         return;
@@ -751,6 +772,9 @@ export function App() {
 
   const getCount = useCallback(
     (key: TabKey): { text: string; danger?: boolean } | null => {
+      if (key === 'inbox' && inboxUnread > 0) {
+        return { text: String(inboxUnread) };
+      }
       if (!overview) return null;
       if (key === 'sources' && overview.counts.sources > 0) return { text: String(overview.counts.sources) };
       if (key === 'destinations' && overview.counts.destinations > 0) {
@@ -764,7 +788,7 @@ export function App() {
       }
       return null;
     },
-    [overview]
+    [overview, inboxUnread]
   );
 
   const handleToggleSidebar = useCallback(() => {
@@ -1309,6 +1333,14 @@ export function App() {
               )}
 
               {tab === 'analytics' && <AnalyticsTab key={workspaceId} onNotify={notify} />}
+
+              {tab === 'inbox' && (
+                <InboxTab
+                  inboxVersion={inboxVersion}
+                  onUnreadChange={setInboxUnread}
+                  onNotify={notify}
+                />
+              )}
 
               {tab === 'lookup' && (
                 <PhoneLookupTab

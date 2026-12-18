@@ -25,6 +25,7 @@ import {
 import { hubEvents } from '../events.js';
 import { logger } from '../../logger.js';
 import {
+  detectChatType,
   evaluateWaBotAccess,
   extractSupportedMediaUrl,
   normalizeBotPhone,
@@ -66,6 +67,7 @@ import {
   formatDurationId,
   parseReminderDuration,
   parseTranslateInput,
+  searchWeb,
   shortenUrl,
   translateText,
 } from './utilities.js';
@@ -485,12 +487,62 @@ export class WhatsAppCommandBot {
     if (!chatJid) return;
 
     const rawText = extractMessageText(msg);
+    const own = localBaileys.getOwnIdentifiers(accountId);
+    const senderPhone = this.resolveSenderPhone(msg, accountId);
+
+    // Record every real DM/Group message into the live WhatsApp Inbox (so Owner can read & reply from Web or Bot!)
+    if (chatJid !== 'status@broadcast' && !chatJid.endsWith('@newsletter')) {
+      const unwrapped = unwrapMessageContent(msg.message);
+      const mediaType: 'image' | 'video' | 'audio' | 'sticker' | 'document' | null = unwrapped?.imageMessage
+        ? 'image'
+        : unwrapped?.videoMessage
+          ? 'video'
+          : unwrapped?.audioMessage
+            ? 'audio'
+            : unwrapped?.stickerMessage
+              ? 'sticker'
+              : unwrapped?.documentMessage
+                ? 'document'
+                : null;
+      if (rawText || mediaType) {
+        const chatType = detectChatType(chatJid, own.phone, own.lid);
+        if (chatType === 'dm' || chatType === 'group') {
+          const cached = localBaileys.getCachedContact(senderPhone || chatJid, accountId, this.deps.dataDir);
+          const displayName =
+            (msg.key?.fromMe ? '' : msg.pushName?.trim()) ||
+            cached?.name ||
+            cached?.notify ||
+            senderPhone ||
+            chatJid.split('@')[0];
+          try {
+            this.deps.repo.recordWaInboxMessage({
+              id: msg.key?.id ?? undefined,
+              accountId,
+              chatJid,
+              chatType,
+              senderPhone: senderPhone || null,
+              senderName: displayName,
+              direction: msg.key?.fromMe ? 'out' : 'in',
+              body: rawText || (mediaType ? `[${mediaType}]` : ''),
+              mediaType,
+              isRead: Boolean(msg.key?.fromMe),
+            });
+            hubEvents.publish('wa_inbox.updated', {
+              accountId,
+              chatJid,
+              chatType,
+              direction: msg.key?.fromMe ? 'out' : 'in',
+            });
+          } catch {
+            // inbox capture is best-effort and must never block bot commands
+          }
+        }
+      }
+    }
+
     const config = this.deps.repo.getWaBotConfig();
     const invocation = parseBotInvocation(rawText, config.prefix, config.autoDownloadLinks && config.modules.downloader);
     if (invocation.kind === 'none') return;
-
-    const own = localBaileys.getOwnIdentifiers(accountId);
-    const senderPhone = this.resolveSenderPhone(msg, accountId);
 
     const access = evaluateWaBotAccess({
       config,
@@ -599,6 +651,8 @@ export class WhatsAppCommandBot {
       'group',
       'hidetag',
       'bot',
+      'dm',
+      'balas',
     ]);
     if (ownerOnlyCommands.has(cmdAlias) && !isOwner) {
       await reply('🔒 Perintah ini khusus untuk *Owner* RelayHub.');
@@ -687,8 +741,8 @@ export class WhatsAppCommandBot {
             }
             utilRows.push({
               header: '',
-              title: '🧰 Utilitas, Info & Pengingat',
-              description: `${p}tr, ${p}cuaca, ${p}gempa, ${p}kurs, ${p}wiki, ${p}calc, ${p}qr, ${p}ingat, ${p}note`,
+              title: '🧰 Utilitas, Cari & Pengingat',
+              description: `${p}cari, ${p}tr, ${p}cuaca, ${p}gempa, ${p}kurs, ${p}wiki, ${p}calc, ${p}qr, ${p}ingat`,
               id: `${p}menu util`,
             });
             if (config.modules.phoneLookup) {
@@ -741,6 +795,12 @@ export class WhatsAppCommandBot {
                   title: '🩺 Kesehatan & Analitik',
                   description: 'Cek FFmpeg, Sharp, yt-dlp & statistik',
                   id: `${p}health`,
+                },
+                {
+                  header: '',
+                  title: '💬 Inbox & Balas DM',
+                  description: `${p}dm (lihat inbox), ${p}balas <no/hp> <pesan>`,
+                  id: `${p}dm`,
                 },
                 {
                   header: '',
@@ -904,7 +964,7 @@ export class WhatsAppCommandBot {
 
         case 'health': {
           if (!config.modules.relayControl) throw new Error('Modul Kendali RelayHub sedang nonaktif.');
-          const [wmCaps, ytOk] = await Promise.all([getWatermarkCapabilities(), hasYtDlp()]);
+          const [wmCaps, ytOk] = await Promise.all([getWatermarkCapabilities(), hasYtDlp(this.deps.dataDir)]);
           const wa = localBaileys.getStatus(accountId);
           const settings = this.deps.repo.getSettings(workspaceId);
           const hasX = Boolean(settings.xAuthToken && settings.xCt0);
@@ -1300,7 +1360,7 @@ export class WhatsAppCommandBot {
           }
 
           const downloaded = await withMediaJobSlot(() =>
-            downloadSocialMedia(found.url, found.platform)
+            downloadSocialMedia(found.url, found.platform, this.deps.dataDir)
           );
           if (downloaded.kind === 'video') {
             await localBaileys.sendBotMessage(
@@ -1357,7 +1417,7 @@ export class WhatsAppCommandBot {
             );
           }
           const audio = await withMediaJobSlot(() =>
-            downloadSocialAudioMp3(found.url, found.platform)
+            downloadSocialAudioMp3(found.url, found.platform, this.deps.dataDir)
           );
           await localBaileys.sendBotMessage(
             chatJid,
@@ -1761,6 +1821,113 @@ export class WhatsAppCommandBot {
               `🔗 ${w.url}`,
             ].join('\n')
           );
+          break;
+        }
+
+        case 'cari': {
+          const quoted = extractQuotedContext(msg);
+          const fallbackText =
+            quoted.quotedMessage?.conversation || quoted.quotedMessage?.extendedTextMessage?.text || '';
+          const query = args.trim() || fallbackText.trim();
+          const hits = await searchWeb(query, 5);
+          const lines = [`*🔍 Hasil Pencarian:* _${query}_`, ''];
+          hits.forEach((h, idx) => {
+            lines.push(`*${idx + 1}. ${h.title}*`);
+            if (h.snippet) lines.push(`_${h.snippet}_`);
+            lines.push(`🔗 ${h.url}`);
+            lines.push('');
+          });
+          await reply(lines.join('\n').trim());
+          break;
+        }
+
+        case 'dm': {
+          const chats = this.deps.repo.listWaInboxChats({ type: 'dm', limit: 8 });
+          if (chats.length === 0) {
+            await reply(
+              `💬 *Inbox DM masih kosong.*\nDM masuk akan otomatis tercatat di sini dan di Web Dashboard → *Inbox WA*.\n\nKirim DM baru: \`${config.prefix}balas 08123456789 Halo!\``
+            );
+            break;
+          }
+          const lines = [`*💬 Inbox DM Terbaru (${chats.length})*`, ''];
+          chats.forEach((c, idx) => {
+            const phoneLabel = c.senderPhone ? `+${c.senderPhone}` : c.chatJid.split('@')[0];
+            const unread = c.unreadCount > 0 ? ` · 🔴 *${c.unreadCount} baru*` : '';
+            const dir = c.lastDirection === 'out' ? '↩️ ' : '';
+            const preview = c.lastMessage.replace(/\s+/g, ' ').slice(0, 72);
+            lines.push(`*${idx + 1}.* *${c.senderName}* (\`${phoneLabel}\`)${unread}`);
+            lines.push(`   ${dir}_${preview}${c.lastMessage.length > 72 ? '…' : ''}_`);
+          });
+          lines.push('');
+          lines.push(`_Balas cepat: \`${config.prefix}balas 1 <pesan>\` atau \`${config.prefix}balas 08xxx <pesan>\`_`);
+          await reply(lines.join('\n'));
+          break;
+        }
+
+        case 'balas': {
+          const trimmed = args.trim();
+          const firstSpace = trimmed.indexOf(' ');
+          if (firstSpace < 1) {
+            throw new Error(
+              `Format: \`${config.prefix}balas <no_inbox | nomor_hp> <pesan>\`\nContoh: \`${config.prefix}balas 1 Halo kak, siap!\` atau \`${config.prefix}balas 08123456789 Halo!\``
+            );
+          }
+          const targetToken = trimmed.slice(0, firstSpace).trim();
+          const messageBody = trimmed.slice(firstSpace + 1).trim();
+          if (!messageBody) {
+            throw new Error('Pesan balasan tidak boleh kosong.');
+          }
+
+          let targetJid = '';
+          let targetName = targetToken;
+          let targetPhone: string | null = null;
+          let targetAccountId = accountId;
+
+          if (/^\d{1,2}$/.test(targetToken)) {
+            const idx = Number(targetToken) - 1;
+            const chats = this.deps.repo.listWaInboxChats({ type: 'dm', limit: 12 });
+            const chosen = chats[idx];
+            if (!chosen) {
+              throw new Error(`Inbox #${idx + 1} tidak ditemukan. Cek daftar dengan \`${config.prefix}dm\`.`);
+            }
+            targetJid = chosen.chatJid;
+            targetName = chosen.senderName;
+            targetPhone = chosen.senderPhone;
+            targetAccountId = chosen.accountId || accountId;
+          } else {
+            const normalized = normalizeBotPhone(targetToken);
+            if (!normalized || normalized.length < 8) {
+              throw new Error('Nomor tujuan tidak valid. Gunakan nomor inbox (`1..8`) atau nomor HP (`08xxx`).');
+            }
+            targetJid = `${normalized}@s.whatsapp.net`;
+            targetPhone = normalized;
+            targetName = `+${normalized}`;
+          }
+
+          const sent = await localBaileys.sendBotMessage(
+            targetJid,
+            { text: messageBody },
+            undefined,
+            targetAccountId
+          );
+          this.deps.repo.markWaInboxChatRead(targetJid);
+          this.deps.repo.recordWaInboxMessage({
+            id: sent?.key?.id ?? undefined,
+            accountId: targetAccountId,
+            chatJid: targetJid,
+            chatType: targetJid.endsWith('@g.us') ? 'group' : 'dm',
+            senderPhone: targetPhone,
+            senderName: targetName,
+            direction: 'out',
+            body: messageBody,
+            isRead: true,
+          });
+          hubEvents.publish('wa_inbox.updated', {
+            accountId: targetAccountId,
+            chatJid: targetJid,
+            direction: 'out',
+          });
+          await reply(`✅ Balasan terkirim ke *${targetName}*:\n_${messageBody}_`);
           break;
         }
 
@@ -2406,6 +2573,19 @@ function normalizeCommandAlias(raw: string): string | null {
     case 'wiki':
     case 'wikipedia':
       return 'wiki';
+    case 'cari':
+    case 'search':
+    case 'google':
+    case 'web':
+    case 'ddg':
+      return 'cari';
+    case 'dm':
+    case 'inbox':
+      return 'dm';
+    case 'balas':
+    case 'reply':
+    case 'senddm':
+      return 'balas';
     case 'calc':
     case 'hitung':
     case 'math':

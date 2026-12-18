@@ -26,6 +26,8 @@ import type {
   WaBotConfig,
   WaBotConfigResponse,
   WaBotLogRecord,
+  WaInboxChatSummary,
+  WaInboxMessageRecord,
   RouteFilters,
   RoutePreviewRequest,
   RoutePreviewResponse,
@@ -843,6 +845,34 @@ export const api = {
     apiRequest<{ logs: WaBotLogRecord[] }>(`/api/wa-bot/logs?limit=${limit}`),
   clearWaBotLogs: () =>
     apiRequest<{ ok: boolean }>('/api/wa-bot/logs', { method: 'DELETE' }),
+
+  listWaInboxChats: (type: 'all' | 'dm' | 'group' = 'all', limit = 50) =>
+    apiRequest<{
+      chats: WaInboxChatSummary[];
+      unreadTotal: number;
+      whatsapp: WhatsAppSessionStatus;
+    }>(`/api/wa-inbox/chats?type=${type}&limit=${limit}`),
+  listWaInboxMessages: (chatJid: string, limit = 80) =>
+    apiRequest<{ messages: WaInboxMessageRecord[]; unreadTotal: number }>(
+      `/api/wa-inbox/messages?chatJid=${encodeURIComponent(chatJid)}&limit=${limit}`
+    ),
+  replyWaInbox: (payload: {
+    chatJid: string;
+    text: string;
+    accountId?: string;
+    senderName?: string;
+  }) =>
+    apiRequest<{ ok: boolean; message: WaInboxMessageRecord; unreadTotal: number }>(
+      '/api/wa-inbox/reply',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+  clearWaInbox: () =>
+    apiRequest<{ ok: boolean; unreadTotal: number }>('/api/wa-inbox/chats', {
+      method: 'DELETE',
+    }),
 };
 
 export function formatTime(iso: string | null | undefined): string {
