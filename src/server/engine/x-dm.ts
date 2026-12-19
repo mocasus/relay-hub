@@ -1101,12 +1101,9 @@ export async function sendXDmReply(
             }
           }
         } catch (xchatErr) {
-          logger.warn({ err: xchatErr, conversationId }, 'XChat primary send failed, falling back to legacy check');
-          // If XChat failed with an explicit server/policy message, bubble it if legacy also fails
-          const xchatMsg = xchatErr instanceof Error ? xchatErr.message : String(xchatErr);
-          if (/Batas harian|anti-spam|Penerima belum menerima/i.test(xchatMsg)) {
-            throw xchatErr;
-          }
+          logger.warn({ err: xchatErr, conversationId }, 'XChat send failed');
+          // XChat was explicitly selected & unlocked — bubble the real XChat error instead of misleading legacy 349!
+          throw xchatErr;
         }
       }
 

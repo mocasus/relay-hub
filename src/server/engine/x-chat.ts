@@ -324,13 +324,14 @@ export async function unlockXChatSession(
     },
   });
 
-  chat.setIdentity({ userId: selfUserId, signingKeyVersion: backupRecord.version });
   chat.setCacheKeys(true);
   chat.setRejectUnverified(false);
   chat.setSigningKeys(toSigningKeys(infos.values()));
 
   try {
     await chat.unlock(cleanPin);
+    // In @xdevplatform/chat-xdk v0.8+, setIdentity must be applied AFTER unlock() so signingKeyVersion stays bound!
+    chat.setIdentity({ userId: selfUserId, signingKeyVersion: backupRecord.version });
   } catch (err) {
     try {
       chat.free();
@@ -847,6 +848,8 @@ export async function sendXChatMessage(
     const prepared = session.chat.prepareConversationKeyChange({
       publicKeys: pubKeys,
       conversationId: colonId,
+      senderId: opts.selfUserId,
+      signingKeyVersion: session.signingKeyVersion,
     });
     const doFetch = createXSessionFetch(repo, 'x-chat:add-key', fetch);
     const keyRes = await doFetch(
@@ -887,10 +890,12 @@ export async function sendXChatMessage(
     convKeyVersion = prepared.conversationKeyVersion;
   }
 
-  // 3. Encrypt & sign the message payload (v0.8.4 SendPayload)
+  // 3. Encrypt & sign the message payload (v0.8.4 SendPayload) — pass senderId & signingKeyVersion explicitly!
   const encrypted = session.chat.encryptMessage({
     conversationId: colonId,
     text: opts.text,
+    senderId: opts.selfUserId,
+    signingKeyVersion: session.signingKeyVersion,
     ...(convKey && convKeyVersion
       ? { conversationKey: convKey, conversationKeyVersion: convKeyVersion }
       : {}),
