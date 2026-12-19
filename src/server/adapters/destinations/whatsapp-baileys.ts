@@ -1122,6 +1122,23 @@ export class BaileysSessionManager {
     return this.lidToPhone.get(lidKey) ?? this.contactCache.get(lidKey)?.phone ?? null;
   }
 
+  resolvePhoneToPreferredJid(phoneOrJid: string, dataDir?: string): string {
+    const trimmed = phoneOrJid.trim();
+    if (!trimmed) return trimmed;
+    if (trimmed.endsWith('@g.us') || trimmed.endsWith('@lid') || trimmed.endsWith('@newsletter')) {
+      return trimmed;
+    }
+    if (dataDir) this.loadContactCache(dataDir);
+    const digits = trimmed.replace(/@.*$/, '').replace(/\D/g, '');
+    if (!digits) return trimmed;
+    for (const [lidKey, mappedPhone] of this.lidToPhone.entries()) {
+      if (mappedPhone === digits && lidKey) {
+        return `${lidKey}@lid`;
+      }
+    }
+    return `${digits}@s.whatsapp.net`;
+  }
+
   async sendBotMessage(
     jid: string,
     content: AnyMessageContent,
@@ -1130,7 +1147,23 @@ export class BaileysSessionManager {
     if (!this.sock || this.status !== 'CONNECTED') {
       throw new Error('WhatsApp Baileys belum terhubung.');
     }
-    const res = await this.sock.sendMessage(jid, content, quoted ? { quoted } : undefined);
+    let res: WAMessage | undefined;
+    try {
+      res = await this.sock.sendMessage(jid, content, quoted ? { quoted } : undefined);
+    } catch (err) {
+      // Baileys v7 LID migration fallback: if @s.whatsapp.net throws bad-request in assertSessions, retry via resolved @lid
+      const msgStr = err instanceof Error ? err.message : String(err);
+      if (jid.endsWith('@s.whatsapp.net') && /bad-request/i.test(msgStr)) {
+        const altJid = this.resolvePhoneToPreferredJid(jid);
+        if (altJid && altJid !== jid) {
+          res = await this.sock.sendMessage(altJid, content, quoted ? { quoted } : undefined);
+        } else {
+          throw err;
+        }
+      } else {
+        throw err;
+      }
+    }
     this.trackSentBotMessage(res?.key?.id);
 
     // Cache outgoing poll creation message so incoming votes can be decrypted natively
@@ -1388,6 +1421,10 @@ class LocalBaileysPool {
 
   resolveLidToPhone(jidOrLid: string | null | undefined, accountId = 'primary', dataDir?: string): string | null {
     return this.getSession(accountId).resolveLidToPhone(jidOrLid, dataDir);
+  }
+
+  resolvePhoneToPreferredJid(phoneOrJid: string, accountId = 'primary', dataDir?: string): string {
+    return this.getSession(accountId).resolvePhoneToPreferredJid(phoneOrJid, dataDir);
   }
 
   sendBotMessage(

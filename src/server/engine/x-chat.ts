@@ -1,5 +1,5 @@
 import type { ChatWithJuicebox, PublicKeyInput, SigningKeyEntry } from '@xdevplatform/chat-xdk';
-import type { XChatStatus, XDmMessage, XDmParticipant } from '../../shared/types.js';
+import type { XChatStatus, XDmConversation, XDmMessage, XDmParticipant } from '../../shared/types.js';
 import type { RelayRepository } from '../db/repositories.js';
 import { createXSessionFetch } from './x-session.js';
 import { logger } from '../logger.js';
@@ -10,6 +10,7 @@ const X_WEB_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
 const XCHAT_GET_PUBLIC_KEYS_ID = 'RQAjOoIX9dIsHoVjuVV0Iw';
+const XCHAT_GET_INITIAL_PAGE_ID = 'm1gzpOV8JFOTaFH0Xq7lMQ';
 const XCHAT_GET_CONVERSATION_PAGE_ID = 'IVlXls9JTnbgQ1gxsGAfJA';
 const XCHAT_SEND_MESSAGE_CREATE_ID = 'TWRPP7gnKwV_R8-tE-Dd3Q';
 const XCHAT_ADD_CONVERSATION_KEYS_ID = '4V1KC8ue2tHHvRuIzeczdg';
@@ -85,6 +86,7 @@ const publicKeyCache = new Map<string, { expiresAt: number; info: XChatUserInfo 
 let activeSession: CachedSession | null = null;
 let lastUnlockError: string | null = null;
 let selfHasKeysCache: { userId: string; hasKeys: boolean; checkedAt: number } | null = null;
+let inFlightAutoUnlock: Promise<CachedSession | null> | null = null;
 
 function buildXChatHeaders(creds: XChatAuthCreds): Record<string, string> {
   const twidDigits = creds.twid.match(/\d{4,25}/)?.[0];
@@ -102,6 +104,11 @@ function buildXChatHeaders(creds: XChatAuthCreds): Record<string, string> {
     origin: 'https://x.com',
     'user-agent': X_WEB_UA,
   };
+}
+
+function upgradeAvatar(url?: string | null): string | null {
+  if (!url || typeof url !== 'string') return null;
+  return url.replace(/_normal(\.[a-zA-Z0-9]+)$/, '_bigger$1');
 }
 
 export function toXChatConversationId(conversationId: string): string {
@@ -148,70 +155,74 @@ export async function fetchXChatPublicKeys(
   if (missingIds.length === 0) return out;
 
   const doFetch = createXSessionFetch(repo, 'x-chat:public-keys', fetch);
-  const vars = encodeURIComponent(
-    JSON.stringify({
-      ids: missingIds,
-      include_juicebox_tokens: includeJuiceboxTokens,
-    })
-  );
-  const res = await doFetch(
-    `https://api.x.com/graphql/${XCHAT_GET_PUBLIC_KEYS_ID}/GetPublicKeys?variables=${vars}`,
-    {
-      headers: buildXChatHeaders(creds),
-      signal: AbortSignal.timeout(12_000),
-    }
-  );
-  if (!res.ok) {
-    const body = await res.text().catch(() => '');
-    throw new Error(`XChat GetPublicKeys HTTP ${res.status}: ${body.slice(0, 140)}`);
-  }
-
-  const json = (await res.json()) as RawGetPublicKeysResponse;
-  for (const item of json.data?.user_results_by_rest_ids ?? []) {
-    const uid = String(item?.rest_id ?? '').trim();
-    if (!uid) continue;
-    const result = item.result;
-    const keys: XChatUserKeyRecord[] = [];
-    for (const rec of result?.get_public_keys?.public_keys_with_token_map ?? []) {
-      const meta = rec.public_key_with_metadata;
-      const pk = meta?.public_key;
-      if (!meta?.version || !pk?.public_key || !pk?.signing_public_key || !pk?.identity_public_key_signature) {
-        continue;
+  // Batch in chunks of 40 so GraphQL URL stays concise
+  for (let i = 0; i < missingIds.length; i += 40) {
+    const chunk = missingIds.slice(i, i + 40);
+    const vars = encodeURIComponent(
+      JSON.stringify({
+        ids: chunk,
+        include_juicebox_tokens: includeJuiceboxTokens,
+      })
+    );
+    const res = await doFetch(
+      `https://api.x.com/graphql/${XCHAT_GET_PUBLIC_KEYS_ID}/GetPublicKeys?variables=${vars}`,
+      {
+        headers: buildXChatHeaders(creds),
+        signal: AbortSignal.timeout(12_000),
       }
-      const realmTokens = (rec.token_map?.token_map ?? [])
-        .filter((entry): entry is { key: string; value: { token: string } } =>
-          Boolean(entry?.key && entry?.value?.token)
-        )
-        .map((entry) => ({
-          realm: entry.key.toLowerCase(),
-          token: entry.value.token,
-        }));
-
-      keys.push({
-        version: String(meta.version),
-        publicKey: pk.public_key,
-        signingPublicKey: pk.signing_public_key,
-        identityPublicKeySignature: pk.identity_public_key_signature,
-        registrationMethod: pk.registration_method,
-        keyStoreTokenMapJson: rec.token_map?.key_store_token_map_json,
-        realmTokens: realmTokens.length > 0 ? realmTokens : undefined,
-      });
+    );
+    if (!res.ok) {
+      const body = await res.text().catch(() => '');
+      throw new Error(`XChat GetPublicKeys HTTP ${res.status}: ${body.slice(0, 140)}`);
     }
-    keys.sort((a, b) => compareVersionDesc(a.version, b.version));
 
-    const info: XChatUserInfo = {
-      userId: uid,
-      canDm: typeof result?.dm_permissions?.can_dm === 'boolean' ? result.dm_permissions.can_dm : null,
-      canDmOnXChat:
-        typeof result?.chat_permissions?.can_dm_on_xchat === 'boolean'
-          ? result.chat_permissions.can_dm_on_xchat
-          : null,
-      hasXChatKeys: keys.length > 0,
-      keys,
-    };
-    out.set(uid, info);
-    if (!includeJuiceboxTokens) {
-      publicKeyCache.set(uid, { expiresAt: now + PUBLIC_KEY_CACHE_TTL_MS, info });
+    const json = (await res.json()) as RawGetPublicKeysResponse;
+    for (const item of json.data?.user_results_by_rest_ids ?? []) {
+      const uid = String(item?.rest_id ?? '').trim();
+      if (!uid) continue;
+      const result = item.result;
+      const keys: XChatUserKeyRecord[] = [];
+      for (const rec of result?.get_public_keys?.public_keys_with_token_map ?? []) {
+        const meta = rec.public_key_with_metadata;
+        const pk = meta?.public_key;
+        if (!meta?.version || !pk?.public_key || !pk?.signing_public_key || !pk?.identity_public_key_signature) {
+          continue;
+        }
+        const realmTokens = (rec.token_map?.token_map ?? [])
+          .filter((entry): entry is { key: string; value: { token: string } } =>
+            Boolean(entry?.key && entry?.value?.token)
+          )
+          .map((entry) => ({
+            realm: entry.key.toLowerCase(),
+            token: entry.value.token,
+          }));
+
+        keys.push({
+          version: String(meta.version),
+          publicKey: pk.public_key,
+          signingPublicKey: pk.signing_public_key,
+          identityPublicKeySignature: pk.identity_public_key_signature,
+          registrationMethod: pk.registration_method,
+          keyStoreTokenMapJson: rec.token_map?.key_store_token_map_json,
+          realmTokens: realmTokens.length > 0 ? realmTokens : undefined,
+        });
+      }
+      keys.sort((a, b) => compareVersionDesc(a.version, b.version));
+
+      const info: XChatUserInfo = {
+        userId: uid,
+        canDm: typeof result?.dm_permissions?.can_dm === 'boolean' ? result.dm_permissions.can_dm : null,
+        canDmOnXChat:
+          typeof result?.chat_permissions?.can_dm_on_xchat === 'boolean'
+            ? result.chat_permissions.can_dm_on_xchat
+            : null,
+        hasXChatKeys: keys.length > 0,
+        keys,
+      };
+      out.set(uid, info);
+      if (!includeJuiceboxTokens) {
+        publicKeyCache.set(uid, { expiresAt: now + PUBLIC_KEY_CACHE_TTL_MS, info });
+      }
     }
   }
 
@@ -241,7 +252,9 @@ export function getSavedXChatPin(repo: RelayRepository): string {
 export function getXChatStatus(repo: RelayRepository, selfUserId?: string | null): XChatStatus {
   const pinSaved = getSavedXChatPin(repo).length > 0;
   const uid = activeSession?.userId ?? selfUserId ?? selfHasKeysCache?.userId ?? null;
-  const unlocked = Boolean(activeSession && activeSession.chat.isUnlocked() && (!selfUserId || activeSession.userId === selfUserId));
+  const unlocked = Boolean(
+    activeSession && activeSession.chat.isUnlocked() && (!selfUserId || activeSession.userId === selfUserId)
+  );
   const selfHasXChatKeys =
     unlocked || Boolean(selfHasKeysCache && (!uid || selfHasKeysCache.userId === uid) && selfHasKeysCache.hasKeys);
   return {
@@ -299,7 +312,7 @@ export async function unlockXChatSession(
   }
 
   const realmTokenMap = new Map(backupRecord.realmTokens.map((r) => [r.realm.toLowerCase(), r.token]));
-  const { createChat, guessesRemaining } = await import('@xdevplatform/chat-xdk');
+  const { createChat } = await import('@xdevplatform/chat-xdk');
   const chat = await createChat({
     juiceboxConfig: backupRecord.keyStoreTokenMapJson,
     getAuthToken: async (realmId: string) => {
@@ -311,7 +324,7 @@ export async function unlockXChatSession(
     },
   });
 
-  chat.setIdentity(selfUserId, backupRecord.version);
+  chat.setIdentity({ userId: selfUserId, signingKeyVersion: backupRecord.version });
   chat.setCacheKeys(true);
   chat.setRejectUnverified(false);
   chat.setSigningKeys(toSigningKeys(infos.values()));
@@ -324,7 +337,8 @@ export async function unlockXChatSession(
     } catch {
       // ignore
     }
-    const left = guessesRemaining(err);
+    const leftRaw = (err as { guessesRemaining?: unknown } | null | undefined)?.guessesRemaining;
+    const left = typeof leftRaw === 'number' && Number.isFinite(leftRaw) ? leftRaw : null;
     const detail =
       left !== null
         ? `PIN XChat salah (sisa percobaan: ${left}).`
@@ -366,13 +380,20 @@ export async function ensureXChatSession(
   }
   const savedPin = getSavedXChatPin(repo);
   if (!savedPin) return null;
-  try {
-    await unlockXChatSession(repo, creds, selfUserId, savedPin, false);
-    return activeSession;
-  } catch (err) {
-    logger.warn({ err, selfUserId }, 'Auto-unlock XChat with saved PIN failed');
-    return null;
-  }
+  if (inFlightAutoUnlock) return inFlightAutoUnlock;
+
+  inFlightAutoUnlock = (async () => {
+    try {
+      await unlockXChatSession(repo, creds, selfUserId, savedPin, false);
+      return activeSession;
+    } catch (err) {
+      logger.warn({ err, selfUserId }, 'Auto-unlock XChat with saved PIN failed');
+      return null;
+    } finally {
+      inFlightAutoUnlock = null;
+    }
+  })();
+  return inFlightAutoUnlock;
 }
 
 export async function checkSelfXChatEnabled(
@@ -380,7 +401,11 @@ export async function checkSelfXChatEnabled(
   creds: XChatAuthCreds,
   selfUserId: string
 ): Promise<boolean> {
-  if (selfHasKeysCache && selfHasKeysCache.userId === selfUserId && Date.now() - selfHasKeysCache.checkedAt < PUBLIC_KEY_CACHE_TTL_MS) {
+  if (
+    selfHasKeysCache &&
+    selfHasKeysCache.userId === selfUserId &&
+    Date.now() - selfHasKeysCache.checkedAt < PUBLIC_KEY_CACHE_TTL_MS
+  ) {
     return selfHasKeysCache.hasKeys;
   }
   try {
@@ -391,6 +416,257 @@ export async function checkSelfXChatEnabled(
   } catch {
     return selfHasKeysCache?.hasKeys ?? false;
   }
+}
+
+function mapDecryptedEventToXDmMessage(
+  ev: {
+    type: string;
+    id?: string;
+    sequenceId?: string;
+    senderId?: string;
+    createdAtMsec?: number;
+    content?: { contentType?: string; text?: string; newText?: string };
+    attachments?: Array<{
+      attachmentType?: string;
+      mediaType?: string;
+      postUrl?: string;
+      legacyMediaUrlHttps?: string;
+      legacyMediaPreviewUrl?: string;
+      url?: string;
+    }>;
+  },
+  legacyConvId: string,
+  selfUserId: string,
+  participantsMap?: Map<string, XDmParticipant>
+): XDmMessage | null {
+  if (ev.type !== 'message') return null;
+  const contentType = ev.content?.contentType;
+  if (contentType && contentType !== 'text' && contentType !== 'edit') return null;
+  const msgId = String(ev.id ?? ev.sequenceId ?? '').trim();
+  if (!msgId) return null;
+
+  const senderId = String(ev.senderId ?? '').trim();
+  const sender = participantsMap?.get(senderId);
+  const firstAttachment = ev.attachments?.[0];
+  let mediaType: XDmMessage['mediaType'] = null;
+  let mediaUrl: string | null = null;
+  if (firstAttachment) {
+    const mt = String(firstAttachment.mediaType ?? '').toLowerCase();
+    if (firstAttachment.attachmentType === 'post') {
+      mediaType = 'tweet';
+      mediaUrl = firstAttachment.postUrl ?? null;
+    } else if (mt.includes('video')) {
+      mediaType = 'video';
+      mediaUrl =
+        firstAttachment.legacyMediaUrlHttps ?? firstAttachment.legacyMediaPreviewUrl ?? firstAttachment.url ?? null;
+    } else if (mt.includes('gif')) {
+      mediaType = 'gif';
+      mediaUrl =
+        firstAttachment.legacyMediaUrlHttps ?? firstAttachment.legacyMediaPreviewUrl ?? firstAttachment.url ?? null;
+    } else if (firstAttachment.legacyMediaUrlHttps || firstAttachment.url) {
+      mediaType = 'photo';
+      mediaUrl = firstAttachment.legacyMediaUrlHttps ?? firstAttachment.url ?? null;
+    }
+  }
+
+  const rawText = (ev.content?.text ?? ev.content?.newText ?? '').trim();
+  const text =
+    rawText ||
+    (mediaType === 'photo'
+      ? '[Foto XChat]'
+      : mediaType === 'video'
+        ? '[Video XChat]'
+        : mediaType === 'gif'
+          ? '[GIF XChat]'
+          : mediaType === 'tweet'
+            ? `[Tweet] ${mediaUrl ?? ''}`.trim()
+            : '');
+  if (!text) return null;
+
+  const createdMs = Number(ev.createdAtMsec ?? 0);
+  return {
+    id: msgId,
+    conversationId: legacyConvId,
+    senderId,
+    senderName: sender?.name || (senderId === selfUserId ? 'Anda' : senderId),
+    senderHandle: sender?.screenName || senderId,
+    isMine: senderId === selfUserId,
+    text,
+    mediaType,
+    mediaUrl,
+    createdAt:
+      Number.isFinite(createdMs) && createdMs > 1_000_000_000_000
+        ? new Date(createdMs).toISOString()
+        : new Date().toISOString(),
+  };
+}
+
+interface RawXChatInboxUserResult {
+  rest_id?: string;
+  result?: {
+    is_blue_verified?: boolean;
+    avatar?: { image_url?: string };
+    core?: { name?: string; screen_name?: string };
+    legacy?: { name?: string; screen_name?: string; profile_image_url_https?: string; verified?: boolean };
+    chat_permissions?: { is_trusted?: boolean; can_dm_on_xchat?: boolean };
+  };
+}
+
+interface RawXChatInitialPageResponse {
+  data?: {
+    get_initial_chat_page?: {
+      items?: Array<{
+        is_deleted_by_viewer?: boolean;
+        conversation_detail?: {
+          __typename?: string;
+          conversation_id?: string;
+          name?: string;
+          avatar_image_https?: string;
+          participants_results?: RawXChatInboxUserResult[];
+        };
+        latest_conversation_key_change_events?: string[];
+        latest_message_events?: string[];
+      }>;
+    };
+  };
+}
+
+/**
+ * Fetches XChat's own E2EE inbox (`GetInitialXChatPageQuery`) and decrypts the latest
+ * message preview for each conversation when the XChat PIN session is unlocked!
+ */
+export async function fetchXChatInboxConversations(
+  repo: RelayRepository,
+  creds: XChatAuthCreds,
+  selfUserId: string
+): Promise<XDmConversation[]> {
+  const session = await ensureXChatSession(repo, creds, selfUserId);
+  const doFetch = createXSessionFetch(repo, 'x-chat:inbox', fetch);
+  const vars = encodeURIComponent(
+    JSON.stringify({
+      query_settings: {
+        conversation_event_limit: 5,
+        inbox_conversation_event_limit: 8,
+        inbox_conversation_limit: 30,
+        user_event_limit: 50,
+      },
+    })
+  );
+  const res = await doFetch(
+    `https://api.x.com/graphql/${XCHAT_GET_INITIAL_PAGE_ID}/GetInitialXChatPageQuery?variables=${vars}`,
+    {
+      headers: buildXChatHeaders(creds),
+      signal: AbortSignal.timeout(15_000),
+    }
+  );
+  if (!res.ok) return [];
+
+  const json = (await res.json()) as RawXChatInitialPageResponse;
+  const items = json.data?.get_initial_chat_page?.items ?? [];
+  if (items.length === 0) return [];
+
+  // Collect all participant IDs across all XChat conversations so we fetch signing keys in 1 batch!
+  const allUserIds = new Set<string>([selfUserId]);
+  for (const item of items) {
+    for (const p of item.conversation_detail?.participants_results ?? []) {
+      const uid = String(p?.rest_id ?? '').trim();
+      if (uid) allUserIds.add(uid);
+    }
+  }
+
+  let signingKeys: SigningKeyEntry[] = [];
+  if (session) {
+    try {
+      const keyInfos = await fetchXChatPublicKeys(repo, creds, [...allUserIds], false);
+      signingKeys = toSigningKeys(keyInfos.values());
+      if (signingKeys.length > 0) {
+        session.chat.addSigningKeys(signingKeys);
+      }
+    } catch (err) {
+      logger.debug({ err }, 'XChat inbox signing keys batch lookup failed');
+    }
+  }
+
+  const out: XDmConversation[] = [];
+  for (const item of items) {
+    if (item.is_deleted_by_viewer) continue;
+    const detail = item.conversation_detail;
+    const rawConvId = String(detail?.conversation_id ?? '').trim();
+    if (!rawConvId) continue;
+
+    // Skip empty self-chat metadata thread (`me:me`)
+    if (rawConvId === `${selfUserId}:${selfUserId}` || rawConvId === `${selfUserId}-${selfUserId}`) {
+      continue;
+    }
+
+    const legacyConvId = toLegacyConversationId(rawConvId);
+    const participants: XDmParticipant[] = [];
+    let peerTrusted = true;
+    for (const p of detail?.participants_results ?? []) {
+      const uid = String(p?.rest_id ?? '').trim();
+      if (!uid) continue;
+      const u = p.result;
+      const screenName = String(u?.core?.screen_name ?? u?.legacy?.screen_name ?? uid);
+      const name = String(u?.core?.name ?? u?.legacy?.name ?? screenName);
+      const avatar = upgradeAvatar(u?.avatar?.image_url ?? u?.legacy?.profile_image_url_https);
+      const verified = Boolean(u?.is_blue_verified || u?.legacy?.verified);
+      if (uid !== selfUserId && typeof u?.chat_permissions?.is_trusted === 'boolean') {
+        peerTrusted = u.chat_permissions.is_trusted;
+      }
+      participants.push({ id: uid, screenName, name, avatarUrl: avatar, verified });
+    }
+
+    const participantsMap = new Map(participants.map((p) => [p.id, p]));
+    const isGroup = detail?.__typename === 'XChatGroupConversationDetail' || rawConvId.startsWith('g');
+    const others = participants.filter((p) => p.id !== selfUserId);
+    const peer = others[0] ?? participants[0];
+
+    const keyEvs = item.latest_conversation_key_change_events ?? [];
+    const msgEvs = item.latest_message_events ?? [];
+    let latestMsg: XDmMessage | null = null;
+    if (session && (keyEvs.length > 0 || msgEvs.length > 0)) {
+      try {
+        const dec = session.chat.decryptEvents({
+          events: [...keyEvs, ...msgEvs],
+          signingKeys,
+        });
+        const decodedMsgs: XDmMessage[] = [];
+        for (const wrapped of dec.events ?? []) {
+          const mapped = mapDecryptedEventToXDmMessage(wrapped.event, legacyConvId, selfUserId, participantsMap);
+          if (mapped) decodedMsgs.push(mapped);
+        }
+        decodedMsgs.sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+        latestMsg = decodedMsgs.length > 0 ? decodedMsgs[decodedMsgs.length - 1] : null;
+      } catch {
+        // leave latestMsg null
+      }
+    }
+
+    const title = isGroup
+      ? detail?.name?.trim() || others.map((p) => p.name).slice(0, 3).join(', ') || 'Grup XChat'
+      : peer?.name || peer?.screenName || legacyConvId;
+
+    out.push({
+      conversationId: legacyConvId,
+      type: isGroup ? 'GROUP_DM' : 'ONE_TO_ONE',
+      title,
+      handle: !isGroup && peer ? peer.screenName : null,
+      avatarUrl: upgradeAvatar(detail?.avatar_image_https) ?? peer?.avatarUrl ?? null,
+      participants,
+      lastMessage:
+        latestMsg?.text ??
+        (msgEvs.length > 0 && !session ? '🔐 Pesan XChat terenkripsi (buka PIN XChat)' : '(belum ada pesan teks)'),
+      lastMessageId: latestMsg?.id ?? null,
+      lastSenderId: latestMsg?.senderId ?? null,
+      lastDirection: latestMsg?.isMine ? 'out' : 'in',
+      lastAt: latestMsg?.createdAt ?? new Date(0).toISOString(),
+      unread: false,
+      trusted: peerTrusted,
+      isXChat: true,
+    });
+  }
+
+  return out;
 }
 
 interface RawConversationPageResponse {
@@ -415,6 +691,7 @@ export async function fetchXChatConversationPage(
   latestKeyVersion: string | null;
 }> {
   const colonId = toXChatConversationId(conversationId);
+  const legacyConvId = toLegacyConversationId(conversationId);
   const doFetch = createXSessionFetch(repo, 'x-chat:conversation', fetch);
   const vars = encodeURIComponent(
     JSON.stringify({
@@ -422,7 +699,7 @@ export async function fetchXChatConversationPage(
       min_conversation_key_version: INITIAL_SEQ_ID,
       min_local_sequence_id: INITIAL_SEQ_ID,
       query_settings: {
-        conversation_event_limit: 80,
+        conversation_event_limit: 120,
         inbox_conversation_event_limit: 5,
         inbox_conversation_limit: 20,
         user_event_limit: 200,
@@ -455,7 +732,7 @@ export async function fetchXChatConversationPage(
     return { messages: [], hasEncryptedEvents: true, decrypted: false, latestKeyVersion: null };
   }
 
-  // Load signing keys for participants so signature checks succeed cleanly
+  // Load signing keys for self + all participants so key-change signature verification succeeds 100%!
   const participantIds = new Set<string>([selfUserId]);
   if (colonId.includes(':')) {
     for (const p of colonId.split(':')) {
@@ -465,78 +742,52 @@ export async function fetchXChatConversationPage(
   if (participantsMap) {
     for (const id of participantsMap.keys()) participantIds.add(id);
   }
+
+  let signingKeys: SigningKeyEntry[] = [];
   try {
     const keyInfos = await fetchXChatPublicKeys(repo, creds, [...participantIds], false);
-    session.chat.setSigningKeys(toSigningKeys(keyInfos.values()));
-  } catch {
-    // non-fatal since setRejectUnverified(false) allows decryption even if a signing key lookup fails
+    signingKeys = toSigningKeys(keyInfos.values());
+    if (signingKeys.length > 0) {
+      session.chat.addSigningKeys(signingKeys);
+    }
+  } catch (err) {
+    logger.debug({ err, colonId }, 'XChat signing keys fetch warning');
   }
 
-  const decrypted = session.chat.decryptEvents([...keyChangeEvents, ...encodedEvents]);
+  const batch = [...keyChangeEvents, ...encodedEvents];
+  let decrypted = session.chat.decryptEvents({ events: batch, signingKeys });
+
+  // Second pass: if any extra sender ID (e.g. group member / key rotator) was missing signing keys, fetch & retry once!
+  const missingSenderIds = new Set<string>();
+  for (const miss of Object.values(decrypted.missingSigningKeys ?? {})) {
+    const uid = (miss as { userId?: string })?.userId;
+    if (uid && !participantIds.has(uid)) missingSenderIds.add(uid);
+  }
+  for (const unv of Object.values(decrypted.unverifiedKeyChanges ?? {})) {
+    const uid = (unv as { senderId?: string })?.senderId;
+    if (uid && !participantIds.has(uid)) missingSenderIds.add(uid);
+  }
+  if (missingSenderIds.size > 0) {
+    try {
+      const extraInfos = await fetchXChatPublicKeys(repo, creds, [...missingSenderIds], false);
+      const extraKeys = toSigningKeys(extraInfos.values());
+      if (extraKeys.length > 0) {
+        signingKeys = [...signingKeys, ...extraKeys];
+        session.chat.addSigningKeys(extraKeys);
+        decrypted = session.chat.decryptEvents({ events: batch, signingKeys });
+      }
+    } catch {
+      // keep first pass result
+    }
+  }
+
   const messages: XDmMessage[] = [];
   const seenIds = new Set<string>();
-
-  for (const item of decrypted.messages) {
-    const ev = item.event;
-    if (ev.type !== 'message') continue;
-    const contentType = ev.content?.contentType;
-    if (contentType && contentType !== 'text' && contentType !== 'edit') continue;
-    const msgId = String(ev.id ?? ev.sequenceId ?? '').trim();
-    if (!msgId || seenIds.has(msgId)) continue;
-    seenIds.add(msgId);
-
-    const senderId = String(ev.senderId ?? '').trim();
-    const sender = participantsMap?.get(senderId);
-    const firstAttachment = ev.attachments?.[0];
-    let mediaType: XDmMessage['mediaType'] = null;
-    let mediaUrl: string | null = null;
-    if (firstAttachment) {
-      const mt = String(firstAttachment.mediaType ?? '').toLowerCase();
-      if (firstAttachment.attachmentType === 'post') {
-        mediaType = 'tweet';
-        mediaUrl = firstAttachment.postUrl ?? null;
-      } else if (mt.includes('video')) {
-        mediaType = 'video';
-        mediaUrl = firstAttachment.legacyMediaUrlHttps ?? firstAttachment.legacyMediaPreviewUrl ?? firstAttachment.url ?? null;
-      } else if (mt.includes('gif')) {
-        mediaType = 'gif';
-        mediaUrl = firstAttachment.legacyMediaUrlHttps ?? firstAttachment.legacyMediaPreviewUrl ?? firstAttachment.url ?? null;
-      } else if (firstAttachment.legacyMediaUrlHttps || firstAttachment.url) {
-        mediaType = 'photo';
-        mediaUrl = firstAttachment.legacyMediaUrlHttps ?? firstAttachment.url ?? null;
-      }
-    }
-
-    const rawText = (ev.content?.text ?? ev.content?.newText ?? '').trim();
-    const text =
-      rawText ||
-      (mediaType === 'photo'
-        ? '[Foto XChat]'
-        : mediaType === 'video'
-          ? '[Video XChat]'
-          : mediaType === 'gif'
-            ? '[GIF XChat]'
-            : mediaType === 'tweet'
-              ? `[Tweet] ${mediaUrl ?? ''}`.trim()
-              : '');
-    if (!text) continue;
-
-    const createdMs = Number(ev.createdAtMsec ?? 0);
-    messages.push({
-      id: msgId,
-      conversationId: toLegacyConversationId(conversationId),
-      senderId,
-      senderName: sender?.name || (senderId === selfUserId ? 'Anda' : senderId),
-      senderHandle: sender?.screenName || senderId,
-      isMine: senderId === selfUserId,
-      text,
-      mediaType,
-      mediaUrl,
-      createdAt:
-        Number.isFinite(createdMs) && createdMs > 1_000_000_000_000
-          ? new Date(createdMs).toISOString()
-          : new Date().toISOString(),
-    });
+  for (const item of decrypted.events ?? []) {
+    const mapped = mapDecryptedEventToXDmMessage(item.event, legacyConvId, selfUserId, participantsMap);
+    if (!mapped || seenIds.has(mapped.id)) continue;
+    seenIds.add(mapped.id);
+    messages.push(mapped);
   }
 
   messages.sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
@@ -570,7 +821,7 @@ export async function sendXChatMessage(
 
   const colonId = toXChatConversationId(opts.conversationId);
 
-  // 1. Prime conversation key cache from XChat history
+  // 1. Prime conversation key cache from XChat history (with verified signing keys!)
   const page = await fetchXChatConversationPage(repo, creds, opts.selfUserId, colonId);
 
   let convKey: Uint8Array | null = null;
@@ -584,8 +835,8 @@ export async function sendXChatMessage(
       for (const k of info.keys) {
         pubKeys.push({
           userId: info.userId,
-          publicKey: k.publicKey,
-          keyVersion: k.version,
+          identityPublicKey: k.publicKey,
+          publicKeyVersion: k.version,
         });
       }
     }
@@ -611,17 +862,17 @@ export async function sendXChatMessage(
           variables: {
             conversation_id: prepared.conversationId || colonId,
             conversation_key_version: prepared.conversationKeyVersion,
-            conversation_participant_keys: prepared.participantKeys.map((pk) => ({
+            conversation_participant_keys: prepared.conversationParticipantKeys.map((pk) => ({
               user_id: pk.userId,
-              encrypted_conversation_key: pk.encryptedKey,
+              encrypted_conversation_key: pk.encryptedConversationKey,
               public_key_version: pk.publicKeyVersion,
             })),
             action_signatures: prepared.actionSignatures.map((sig) => ({
               message_id: sig.messageId,
               encoded_message_event_detail: sig.encodedMessageEventDetail,
-              signature: sig.signature,
-              signature_version: sig.signatureVersion,
-              public_key_version: sig.publicKeyVersion,
+              signature: sig.messageEventSignature?.signature,
+              signature_version: sig.messageEventSignature?.signatureVersion,
+              public_key_version: sig.messageEventSignature?.publicKeyVersion,
             })),
           },
         }),
@@ -636,7 +887,7 @@ export async function sendXChatMessage(
     convKeyVersion = prepared.conversationKeyVersion;
   }
 
-  // 3. Encrypt & sign the message payload
+  // 3. Encrypt & sign the message payload (v0.8.4 SendPayload)
   const encrypted = session.chat.encryptMessage({
     conversationId: colonId,
     text: opts.text,
@@ -660,8 +911,8 @@ export async function sendXChatMessage(
         variables: {
           conversation_id: colonId,
           message_id: encrypted.messageId,
-          encoded_message_create_event: encrypted.encryptedContent,
-          encoded_message_event_signature: encrypted.encodedEventSignature,
+          encoded_message_create_event: encrypted.encodedMessageCreateEvent,
+          encoded_message_event_signature: encrypted.encodedMessageEventSignature,
         },
       }),
       signal: AbortSignal.timeout(15_000),
@@ -689,9 +940,8 @@ export async function sendXChatMessage(
     }
     const respEvent = parsed.data?.xchat_send_create_message_event?.encoded_message_event;
     if (respEvent) {
-      // Check if server returned a failure event (e.g. flaggedAsSpam / recipientNotTrusted)
-      const check = session.chat.decryptEvents([respEvent]);
-      const failEv = check.messages.find((m) => m.event.type === 'failure');
+      const check = session.chat.decryptEvents({ events: [respEvent] });
+      const failEv = (check.events ?? []).find((m) => m.event.type === 'failure');
       if (failEv?.event.failure) {
         const reasonMap: Record<string, string> = {
           recipientNotTrusted: 'Penerima belum menerima permintaan DM atau membatasi pesan.',
@@ -704,7 +954,10 @@ export async function sendXChatMessage(
       }
     }
   } catch (err) {
-    if (err instanceof Error && (err.message.startsWith('XChat') || err.message.includes('Penerima') || err.message.includes('Pesan ditahan') || err.message.includes('Batas harian'))) {
+    if (
+      err instanceof Error &&
+      /XChat|Penerima|Pesan ditahan|Batas harian|Versi kunci|Obrolan ini/.test(err.message)
+    ) {
       throw err;
     }
   }

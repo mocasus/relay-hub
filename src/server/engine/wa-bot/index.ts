@@ -426,7 +426,7 @@ export class WhatsAppCommandBot {
 
     let delivered = 0;
     for (const phone of recipients) {
-      const targetJid = `${phone}@s.whatsapp.net`;
+      const targetJid = localBaileys.resolvePhoneToPreferredJid(phone, accountId, this.deps.dataDir);
       try {
         let sent: WAMessage | undefined;
         if (mediaPhotoBuffer) {
@@ -437,21 +437,26 @@ export class WhatsAppCommandBot {
             accountId
           );
         } else if (bridge.interactiveButtons && waConfig.interactiveButtons) {
-          sent = await localBaileys.sendInteractiveButtons(
-            targetJid,
-            {
-              title: event.isRequest ? '📩 Permintaan DM X' : '✉️ DM X Masuk',
-              body: [
-                `Dari: ${senderLine} · \`${timeLabel}\``,
-                '',
-                bodyPreview,
-              ].join('\n'),
-              footer: `↩️ Reply pesan ini langsung untuk balas di X · RelayHub Bridge`,
-              buttons: quickButtons,
-            },
-            undefined,
-            accountId
-          );
+          try {
+            sent = await localBaileys.sendInteractiveButtons(
+              targetJid,
+              {
+                title: event.isRequest ? '📩 Permintaan DM X' : '✉️ DM X Masuk',
+                body: [
+                  `Dari: ${senderLine} · \`${timeLabel}\``,
+                  '',
+                  bodyPreview,
+                ].join('\n'),
+                footer: `↩️ Reply pesan ini langsung untuk balas di X · RelayHub Bridge`,
+                buttons: quickButtons,
+              },
+              undefined,
+              accountId
+            );
+          } catch {
+            // Fallback to crisp plain text card so Bridge alert is never lost
+            sent = await localBaileys.sendBotMessage(targetJid, { text: cardText }, undefined, accountId);
+          }
         } else {
           sent = await localBaileys.sendBotMessage(targetJid, { text: cardText }, undefined, accountId);
         }
@@ -484,7 +489,9 @@ export class WhatsAppCommandBot {
 
     const recipients = targetChatJid
       ? [targetChatJid]
-      : this.getEffectiveXDmBridgeRecipients().map((p) => `${p}@s.whatsapp.net`);
+      : this.getEffectiveXDmBridgeRecipients().map((p) =>
+          localBaileys.resolvePhoneToPreferredJid(p, accountId, this.deps.dataDir)
+        );
     if (recipients.length === 0) {
       throw new Error('Belum ada nomor Owner penerima notifikasi Bridge.');
     }

@@ -25,6 +25,7 @@ import {
   checkSelfXChatEnabled,
   ensureXChatSession,
   fetchXChatConversationPage,
+  fetchXChatInboxConversations,
   fetchXChatPublicKeys,
   getSavedXChatPin,
   getXChatStatus,
@@ -565,6 +566,77 @@ async function resolveSelfXProfile(
   return { id: twidDigits, handle: null, name: null };
 }
 
+function mergeLegacyAndXChatConversations(
+  legacyConvs: XDmConversation[],
+  xchatConvs: XDmConversation[]
+): XDmConversation[] {
+  const byId = new Map<string, XDmConversation>();
+  for (const c of legacyConvs) {
+    byId.set(c.conversationId, { ...c });
+  }
+  for (const xc of xchatConvs) {
+    const prev = byId.get(xc.conversationId);
+    if (!prev) {
+      byId.set(xc.conversationId, { ...xc, isXChat: true });
+      continue;
+    }
+    const prevMs = new Date(prev.lastAt).getTime();
+    const xcMs = new Date(xc.lastAt).getTime();
+    const xcHasRealMsg = Boolean(xc.lastMessageId) && Number.isFinite(xcMs) && xcMs > 1_000_000_000_000;
+    const xcIsNewer = xcHasRealMsg && (!Number.isFinite(prevMs) || xcMs >= prevMs);
+    byId.set(xc.conversationId, {
+      ...prev,
+      title: xc.title && xc.title !== xc.conversationId ? xc.title : prev.title,
+      handle: xc.handle ?? prev.handle,
+      avatarUrl: xc.avatarUrl ?? prev.avatarUrl,
+      participants: xc.participants.length > 0 ? xc.participants : prev.participants,
+      trusted: prev.trusted || xc.trusted,
+      isXChat: true,
+      ...(xcIsNewer
+        ? {
+            lastMessage: xc.lastMessage,
+            lastMessageId: xc.lastMessageId,
+            lastSenderId: xc.lastSenderId,
+            lastDirection: xc.lastDirection,
+            lastAt: xc.lastAt,
+            unread: prev.unread || (xc.lastDirection === 'in' && xcMs > prevMs),
+          }
+        : {}),
+    });
+  }
+  return [...byId.values()].sort((a, b) => new Date(b.lastAt).getTime() - new Date(a.lastAt).getTime());
+}
+
+function dedupeAndMergeMessages(legacyMsgs: XDmMessage[], xchatMsgs: XDmMessage[]): XDmMessage[] {
+  const combined: XDmMessage[] = [];
+  const seenIds = new Set<string>();
+
+  // Prefer XChat decrypted messages first (they carry full E2EE history + exact ms timestamps)
+  for (const m of xchatMsgs) {
+    if (seenIds.has(m.id)) continue;
+    seenIds.add(m.id);
+    combined.push(m);
+  }
+
+  for (const lm of legacyMsgs) {
+    if (seenIds.has(lm.id)) continue;
+    const lmMs = new Date(lm.createdAt).getTime();
+    const lmNorm = lm.text.trim();
+    const isDupOfXChat = combined.some((xm) => {
+      if (xm.senderId !== lm.senderId) return false;
+      const xmMs = new Date(xm.createdAt).getTime();
+      if (Math.abs(xmMs - lmMs) > 12_000) return false;
+      return xm.text.trim() === lmNorm;
+    });
+    if (isDupOfXChat) continue;
+    seenIds.add(lm.id);
+    combined.push(lm);
+  }
+
+  combined.sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+  return combined;
+}
+
 export async function fetchXDmInbox(
   repo: RelayRepository,
   workspaceId = 'default',
@@ -674,8 +746,18 @@ export async function fetchXDmInbox(
           const rawCursor = (json?.inbox_initial_state as { cursor?: string } | undefined)?.cursor ?? null;
           const parsed = parseXInboxInitialState(json, selfProfile.id);
           const effectiveSelfId = parsed.selfUserId ?? selfProfile.id;
+
+          let mergedConvs = parsed.conversations;
           if (effectiveSelfId) {
             await checkSelfXChatEnabled(repo, creds, effectiveSelfId);
+            try {
+              const xchatConvs = await fetchXChatInboxConversations(repo, creds, effectiveSelfId);
+              if (xchatConvs.length > 0) {
+                mergedConvs = mergeLegacyAndXChatConversations(parsed.conversations, xchatConvs);
+              }
+            } catch (err) {
+              logger.debug({ err }, 'XChat inbox merge skipped');
+            }
           }
 
           const response: XDmInboxResponse = {
@@ -683,8 +765,8 @@ export async function fetchXDmInbox(
             selfUserId: effectiveSelfId,
             selfHandle: parsed.selfHandle ?? selfProfile.handle,
             selfName: parsed.selfName ?? selfProfile.name,
-            conversations: parsed.conversations,
-            unreadCount: parsed.unreadCount,
+            conversations: mergedConvs,
+            unreadCount: mergedConvs.filter((c) => c.unread).length,
             fetchedAt: new Date().toISOString(),
             stale: false,
             rateLimit: buildRateLimitInfo(repo),
@@ -751,6 +833,7 @@ export async function unlockXDmXChat(
         throw new Error('Tidak dapat mendeteksi User ID akun X kamu. Verifikasi cookie X dulu di Settings → Koneksi X.');
       }
       const status = await unlockXChatSession(repo, creds, selfProfile.id, pin, persistPin);
+      invalidateXDmCaches();
       hubEvents.publish('x_dm.updated', { xchatUnlocked: true });
       return status;
     },
@@ -809,25 +892,43 @@ export async function fetchXDmConversation(
         signal: AbortSignal.timeout(15_000),
       });
 
-      if (!res.ok) {
+      let legacyMessages: XDmMessage[] = [];
+      let participants: XDmParticipant[] = [];
+      let legacyLastId: string | null = null;
+      let legacyErr: Error | null = null;
+
+      if (res.ok) {
+        const json = (await res.json()) as Record<string, unknown>;
+        const parsed = parseXConversationTimeline(json, cleanId, selfProfile.id);
+        legacyMessages = parsed.messages;
+        participants = parsed.participants;
+        legacyLastId = parsed.lastMessageId;
+      } else {
         const bodyText = await res.text().catch(() => '');
-        const err = Object.assign(
+        legacyErr = Object.assign(
           new Error(`Gagal memuat chat DM X (HTTP ${res.status}): ${bodyText.slice(0, 160)}`),
           { status: res.status, headers: res.headers }
         );
-        throw err;
       }
 
-      const json = (await res.json()) as Record<string, unknown>;
-      const parsed = parseXConversationTimeline(json, cleanId, selfProfile.id);
+      // Seed participants from cached inbox if legacy timeline was empty or unavailable (XChat-only thread)
+      if (participants.length === 0) {
+        for (const entry of inboxCache.values()) {
+          const foundConv = entry.response.conversations.find((c) => c.conversationId === cleanId);
+          if (foundConv && foundConv.participants.length > 0) {
+            participants = foundConv.participants;
+            break;
+          }
+        }
+      }
 
-      // Merge any newer XChat E2EE messages if this conversation uses XChat
-      let mergedMessages = [...parsed.messages];
+      // Fetch & decrypt full XChat E2EE conversation history (works even when legacy timeline 404s!)
+      let xchatMessages: XDmMessage[] = [];
       let xchatEncrypted = false;
       let xchatUnlocked = false;
       if (selfProfile.id) {
         try {
-          const participantsMap = new Map(parsed.participants.map((p) => [p.id, p]));
+          const participantsMap = new Map(participants.map((p) => [p.id, p]));
           const xchatPage = await fetchXChatConversationPage(
             repo,
             creds,
@@ -837,25 +938,24 @@ export async function fetchXDmConversation(
           );
           xchatEncrypted = xchatPage.hasEncryptedEvents;
           xchatUnlocked = xchatPage.decrypted;
-          if (xchatPage.messages.length > 0) {
-            const byId = new Map<string, XDmMessage>();
-            for (const m of mergedMessages) byId.set(m.id, m);
-            for (const m of xchatPage.messages) byId.set(m.id, m);
-            mergedMessages = [...byId.values()].sort(
-              (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
-            );
-          }
+          xchatMessages = xchatPage.messages;
         } catch (err) {
           logger.debug({ err, cleanId }, 'XChat page fetch skipped');
         }
       }
 
+      if (legacyErr && !xchatEncrypted && xchatMessages.length === 0) {
+        throw legacyErr;
+      }
+
+      const mergedMessages = dedupeAndMergeMessages(legacyMessages, xchatMessages);
+
       const result = {
         conversationId: cleanId,
         selfUserId: selfProfile.id,
         messages: mergedMessages,
-        participants: parsed.participants,
-        lastMessageId: mergedMessages.length > 0 ? mergedMessages[mergedMessages.length - 1].id : parsed.lastMessageId,
+        participants,
+        lastMessageId: mergedMessages.length > 0 ? mergedMessages[mergedMessages.length - 1].id : legacyLastId,
         xchatEncrypted,
         xchatUnlocked,
       };
@@ -1568,6 +1668,30 @@ export class XDmLivePoller {
         if (Date.now() - this.lastFullSnapshotAt < 90_000) return;
         this.lastFullSnapshotAt = Date.now();
         inbox = await fetchXDmInbox(this.repo, 'default', { forceRefresh: true });
+      } else if (inbox.selfUserId) {
+        // Merge fresh XChat E2EE updates so XChat-only messages also arrive in real time!
+        try {
+          const creds = getXAuthCreds(this.repo, 'default');
+          const xchatConvs = await fetchXChatInboxConversations(this.repo, creds, inbox.selfUserId);
+          if (xchatConvs.length > 0) {
+            const merged = mergeLegacyAndXChatConversations(inbox.conversations, xchatConvs);
+            inbox = {
+              ...inbox,
+              conversations: merged,
+              unreadCount: merged.filter((c) => c.unread).length,
+              fetchedAt: new Date().toISOString(),
+              xchat: getXChatStatus(this.repo, inbox.selfUserId),
+            };
+            const authKey = `default:${creds.authToken.slice(0, 12)}`;
+            const cachedEntry = inboxCache.get(authKey);
+            if (cachedEntry) {
+              cachedEntry.response = inbox;
+              cachedEntry.fetchedAtMs = Date.now();
+            }
+          }
+        } catch {
+          // keep legacy delta snapshot
+        }
       }
       if (!inbox.configured || inbox.stale) return;
 
