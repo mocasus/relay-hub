@@ -16,6 +16,7 @@ import {
 import { runDestCommand, runRoutesCommand, runSourcesCommand } from './resources.js';
 import {
   runAnalyticsCommand,
+  runBackupCommand,
   runBroadcastsCommand,
   runComposeCommand,
   runQueueCommand,
@@ -71,6 +72,7 @@ export function renderHelpText(color: boolean): string {
     '  compose --text "..." --dest id  Kirim atau jadwalkan broadcast (+ --file)',
     '  broadcasts list|run|toggle|rm   Kelola jadwal broadcast',
     '  analytics                       Ringkasan analitik 7 hari',
+    '  backup list|create|rm           Snapshot database SQLite (backup & retensi)',
     '  lookup [nomor|tag|history]      Cek identitas WA, operator & tag kontak nomor HP',
     '  settings get|set|set-x-cookie|set-proxy|set-password|test-x|cleanup|export|import|diagnostics',
     '  logs [--raw]                    Stream event SSE secara live',
@@ -189,6 +191,9 @@ export async function runCli(
         return await runBroadcastsCommand(parsed, ctx);
       case 'analytics':
         return await runAnalyticsCommand(parsed, ctx);
+      case 'backup':
+      case 'backups':
+        return await runBackupCommand(parsed, ctx);
       case 'lookup':
       case 'cek':
       case 'phone':

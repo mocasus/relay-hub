@@ -1,5 +1,6 @@
 import type { DestinationRecord, DiscordConfig } from '../../../shared/types.js';
 import type { DestinationAdapter, PreparedMediaAttachment, PublishPayload } from './types.js';
+import { DestinationRateLimitError, parseRetryAfterHeader } from './rate-limit.js';
 
 export const MAX_DISCORD_UPLOAD_BYTES = 10 * 1024 * 1024;
 
@@ -115,6 +116,20 @@ export const discordAdapter: DestinationAdapter = {
 
     if (!res.ok) {
       const errText = await res.text().catch(() => '');
+      if (res.status === 429) {
+        let bodyRetryAfter: number | null = null;
+        try {
+          const parsed = JSON.parse(errText) as { retry_after?: number };
+          if (typeof parsed?.retry_after === 'number') bodyRetryAfter = parsed.retry_after;
+        } catch {
+          // not JSON — fall back to the Retry-After header below
+        }
+        const retryAfter = parseRetryAfterHeader(res) ?? bodyRetryAfter ?? 30;
+        throw new DestinationRateLimitError(
+          `Discord Webhook rate limited (429): ${errText.slice(0, 200)}`,
+          retryAfter
+        );
+      }
       throw new Error(`Discord Webhook ${res.status}: ${errText.slice(0, 200)}`);
     }
 

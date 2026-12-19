@@ -1,5 +1,6 @@
 import type { DestinationRecord, TelegramConfig } from '../../../shared/types.js';
 import type { DestinationAdapter, PublishPayload } from './types.js';
+import { DestinationRateLimitError, parseRetryAfterHeader } from './rate-limit.js';
 
 export const telegramAdapter: DestinationAdapter = {
   type: 'telegram',
@@ -114,10 +115,20 @@ export const telegramAdapter: DestinationAdapter = {
 
     const data = (await res.json()) as {
       ok?: boolean;
+      error_code?: number;
       description?: string;
+      parameters?: { retry_after?: number };
       result?: { message_id?: number } | Array<{ message_id?: number }>;
     };
     if (!res.ok || !data.ok) {
+      if (res.status === 429 || data.error_code === 429) {
+        const retryAfter =
+          data.parameters?.retry_after ?? parseRetryAfterHeader(res) ?? 30;
+        throw new DestinationRateLimitError(
+          `Telegram rate limit (429): ${data.description ?? res.statusText}`,
+          retryAfter
+        );
+      }
       throw new Error(`Telegram error: ${data.description ?? res.statusText}`);
     }
 

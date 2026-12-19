@@ -14,4 +14,6 @@ export const envConfig = {
   xProxyUrl: (process.env.X_PROXY_URL ?? '').trim(),
   dashboardPassword: (process.env.DASHBOARD_PASSWORD ?? '').trim(),
   minSendDelayMs: Number(process.env.MIN_SEND_DELAY_MS ?? 15000),
+  backupIntervalHours: Number(process.env.BACKUP_INTERVAL_HOURS ?? 24),
+  backupKeep: Number(process.env.BACKUP_KEEP ?? 7),
 };

@@ -680,3 +680,54 @@ export async function runSettingsCommand(parsed: ParsedArgs, ctx: CommandContext
     await rt.close();
   }
 }
+
+export async function runBackupCommand(parsed: ParsedArgs, ctx: CommandContext): Promise<number> {
+  const action = parsed.positionals[1] ?? 'list';
+  const rt = await ctx.openRuntime({ startLoops: false });
+  try {
+    if (action === 'list' || action === 'ls') {
+      const { backups } = await rt.client.listBackups();
+      if (ctx.json) ctx.printJson({ backups });
+      else if (backups.length === 0) ctx.io.stdout('Belum ada backup database.\n');
+      else {
+        const rows = backups.map((b) => [
+          b.filename,
+          `${(b.sizeBytes / 1024).toFixed(0)} KB`,
+          b.createdAt.slice(0, 19).replace('T', ' '),
+        ]);
+        ctx.io.stdout(`${formatTable(['FILE', 'SIZE', 'CREATED'], rows, { color: ctx.color })}\n`);
+      }
+      return 0;
+    }
+
+    if (action === 'create' || action === 'now') {
+      const keep = getIntFlag(parsed.flags, 'keep');
+      const res = await rt.client.createBackup(keep);
+      if (ctx.json) ctx.printJson(res);
+      else {
+        ctx.io.stdout(`Backup dibuat: ${res.backup.filename} (${(res.backup.sizeBytes / 1024).toFixed(0)} KB)\n`);
+        if (res.removed.length > 0) {
+          ctx.io.stdout(`Dihapus (retensi): ${res.removed.join(', ')}\n`);
+        }
+      }
+      return 0;
+    }
+
+    if (action === 'rm' || action === 'delete') {
+      const filename = parsed.positionals[2];
+      if (!filename) {
+        ctx.io.stderr('Gunakan: relayhub backup rm <filename>\n');
+        return 2;
+      }
+      const res = await rt.client.deleteBackup(filename);
+      if (ctx.json) ctx.printJson(res);
+      else ctx.io.stdout(`Backup dihapus: ${res.deleted}\n`);
+      return 0;
+    }
+
+    ctx.io.stderr(`Subcommand backup tidak dikenal: ${action}\n`);
+    return 2;
+  } finally {
+    await rt.close();
+  }
+}

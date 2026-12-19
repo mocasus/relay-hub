@@ -656,6 +656,34 @@ export class RelayHubClient {
     });
   }
 
+  listBackups(): Promise<{
+    backups: Array<{ filename: string; sizeBytes: number; createdAt: string }>;
+  }> {
+    return this.request('/api/maintenance/backups');
+  }
+
+  createBackup(keep?: number): Promise<{
+    ok: boolean;
+    backup: { filename: string; sizeBytes: number; createdAt: string };
+    removed: string[];
+    backups: Array<{ filename: string; sizeBytes: number; createdAt: string }>;
+  }> {
+    return this.request('/api/maintenance/backups', {
+      method: 'POST',
+      body: JSON.stringify(keep !== undefined ? { keep } : {}),
+    });
+  }
+
+  deleteBackup(filename: string): Promise<{
+    ok: boolean;
+    deleted: string;
+    backups: Array<{ filename: string; sizeBytes: number; createdAt: string }>;
+  }> {
+    return this.request(`/api/maintenance/backups/${encodeURIComponent(filename)}`, {
+      method: 'DELETE',
+    });
+  }
+
   exportConfig(): Promise<Record<string, unknown>> {
     return this.request('/api/config/export');
   }

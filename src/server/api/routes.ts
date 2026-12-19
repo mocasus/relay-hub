@@ -15,6 +15,14 @@ import type {
 } from '../../shared/types.js';
 import { parseXCookieInput } from '../../shared/x-cookie.js';
 import type { RelayRepository } from '../db/repositories.js';
+import type { DatabaseSync } from 'node:sqlite';
+import {
+  createBackup as createDatabaseBackupSnapshot,
+  deleteBackup,
+  listBackups,
+  pruneBackups,
+  DEFAULT_BACKUP_KEEP,
+} from '../engine/backup.js';
 import type { SourcePoller } from '../engine/poller.js';
 import type { BroadcastScheduler } from '../engine/broadcast-scheduler.js';
 import { getSourceAdapter, listSourceAdapters } from '../adapters/sources/registry.js';
@@ -335,6 +343,7 @@ function errorMessage(err: unknown): string {
 
 export function createApiRouter(deps: {
   repo: RelayRepository;
+  db: DatabaseSync;
   poller: SourcePoller;
   scheduler?: BroadcastScheduler;
   waBot?: WhatsAppCommandBot;
@@ -347,6 +356,7 @@ export function createApiRouter(deps: {
 }) {
   const {
     repo,
+    db,
     poller,
     scheduler,
     waBot,
@@ -2974,6 +2984,32 @@ export function createApiRouter(deps: {
     } catch (err) {
       res.status(400).json({ error: errorMessage(err) });
     }
+  });
+
+  // Database snapshots (SQLite VACUUM INTO) — safe while the server is running
+  router.get('/maintenance/backups', (_req, res) => {
+    res.json({ backups: listBackups(dataDir) });
+  });
+
+  router.post('/maintenance/backups', (req, res) => {
+    try {
+      const keepRaw = req.body?.keep;
+      const keep =
+        keepRaw !== undefined && Number.isFinite(Number(keepRaw))
+          ? Math.max(1, Math.min(100, Math.floor(Number(keepRaw))))
+          : DEFAULT_BACKUP_KEEP;
+      const backup = createDatabaseBackupSnapshot(db, dataDir);
+      const removed = pruneBackups(dataDir, keep);
+      res.status(201).json({ ok: true, backup, removed, backups: listBackups(dataDir) });
+    } catch (err) {
+      res.status(400).json({ error: errorMessage(err) });
+    }
+  });
+
+  router.delete('/maintenance/backups/:filename', (req, res) => {
+    const deleted = deleteBackup(dataDir, req.params.filename);
+    if (!deleted) return res.status(404).json({ error: 'Backup tidak ditemukan' });
+    res.json({ ok: true, deleted: req.params.filename, backups: listBackups(dataDir) });
   });
 
   // Config Backup Export / Import (secrets stripped by default)

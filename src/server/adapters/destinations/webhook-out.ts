@@ -1,5 +1,6 @@
 import type { DestinationRecord, OutboundWebhookConfig } from '../../../shared/types.js';
 import type { DestinationAdapter, PublishPayload } from './types.js';
+import { DestinationRateLimitError, parseRetryAfterHeader } from './rate-limit.js';
 
 export const outboundWebhookAdapter: DestinationAdapter = {
   type: 'webhook-out',
@@ -57,6 +58,12 @@ export const outboundWebhookAdapter: DestinationAdapter = {
 
     if (!res.ok) {
       const errText = await res.text().catch(() => '');
+      if (res.status === 429) {
+        throw new DestinationRateLimitError(
+          `Webhook rate limited (429): ${errText.slice(0, 200)}`,
+          parseRetryAfterHeader(res) ?? 30
+        );
+      }
       throw new Error(`Webhook HTTP ${res.status}: ${errText.slice(0, 200)}`);
     }
 

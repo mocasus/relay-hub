@@ -1469,6 +1469,31 @@ export class RelayRepository {
     return this.getDelivery(id);
   }
 
+  /**
+   * Reschedule a delivery that could not be attempted because the destination
+   * is rate-limited. Does not consume a retry attempt — the platform, not the
+   * destination config, owns the backoff.
+   */
+  rescheduleRateLimitedDelivery(
+    id: string,
+    errorMessage: string,
+    retryDelaySec: number
+  ): DeliveryRecord | null {
+    const delaySec = Math.max(1, Math.floor(retryDelaySec));
+    this.db
+      .prepare(
+        `UPDATE deliveries
+         SET status = 'PENDING',
+             attempts = CASE WHEN attempts > 0 THEN attempts - 1 ELSE 0 END,
+             last_error = ?,
+             next_attempt_at = datetime('now', '+' || ? || ' seconds'),
+             updated_at = datetime('now')
+         WHERE id = ?`
+      )
+      .run(errorMessage, delaySec, id);
+    return this.getDelivery(id);
+  }
+
   retryDelivery(id: string): DeliveryRecord | null {
     this.db
       .prepare(

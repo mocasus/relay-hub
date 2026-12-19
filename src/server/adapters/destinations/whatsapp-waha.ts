@@ -6,6 +6,7 @@ import type {
   WhatsAppSessionStatus,
 } from '../../../shared/types.js';
 import type { PublishPayload } from './types.js';
+import { DestinationRateLimitError, parseRetryAfterHeader } from './rate-limit.js';
 
 const REQUEST_TIMEOUT_MS = 35_000;
 const STATUS_TIMEOUT_MS = 6_000;
@@ -82,6 +83,12 @@ export class WahaClient {
 
     if (!res.ok) {
       const text = await res.text().catch(() => '');
+      if (res.status === 429) {
+        throw new DestinationRateLimitError(
+          `WAHA rate limit (429) (${path}): ${text.slice(0, 240)}`,
+          parseRetryAfterHeader(res) ?? 30
+        );
+      }
       throw new Error(`WAHA ${res.status} (${path}): ${text.slice(0, 240)}`);
     }
 

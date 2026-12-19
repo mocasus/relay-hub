@@ -3,6 +3,7 @@ import type { DestinationType } from '../../shared/types.js';
 import type { RelayRepository } from '../db/repositories.js';
 import { getDestinationAdapter } from '../adapters/destinations/registry.js';
 import type { DestinationAdapter } from '../adapters/destinations/types.js';
+import { isDestinationRateLimitError } from '../adapters/destinations/rate-limit.js';
 import { hubEvents } from './events.js';
 import { sendSystemAlert } from './alerts.js';
 import { prepareMediaWithWatermark } from './watermark.js';
@@ -14,10 +15,29 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/**
+ * Minimum gap between two sends to the same destination.
+ *
+ * A destination may carry `minSendDelayMs` in its own config to override the
+ * workspace-level `settings.minSendDelayMs` (e.g. Telegram 1000ms, WhatsApp
+ * 15000ms). Pacing applies to every destination type, not just WhatsApp.
+ */
+export function resolveDestinationPacingMs(
+  destination: { type: DestinationType; config: unknown },
+  settings: { minSendDelayMs: number }
+): number {
+  const cfg = (destination.config ?? {}) as { minSendDelayMs?: unknown };
+  if (typeof cfg.minSendDelayMs === 'number' && Number.isFinite(cfg.minSendDelayMs)) {
+    return Math.max(0, Math.floor(cfg.minSendDelayMs));
+  }
+  return Math.max(0, Math.floor(settings.minSendDelayMs));
+}
+
 export class DeliveryWorker {
   private timer: NodeJS.Timeout | null = null;
   private processing = false;
   private readonly lastSentByDest = new Map<string, number>();
+  private readonly rateLimitUntilByDest = new Map<string, number>();
 
   constructor(
     private readonly repo: RelayRepository,
@@ -58,9 +78,24 @@ export class DeliveryWorker {
       const settings = this.repo.getSettings(dest.workspaceId);
       const effectiveWatermark = this.repo.getEffectiveWatermark(dest);
 
-      if (!opts?.skipDelay && (dest.type === 'whatsapp-channel' || dest.type === 'whatsapp-group')) {
+      // Destination is still cooling down from an earlier 429: defer the job
+      // without consuming a retry attempt instead of hammering the platform.
+      const cooldownUntil = this.rateLimitUntilByDest.get(dest.id) ?? 0;
+      if (cooldownUntil > Date.now()) {
+        const waitSec = Math.max(1, Math.ceil((cooldownUntil - Date.now()) / 1000));
+        const note = `Rate-limited by ${dest.name}; retry in ~${waitSec}s`;
+        this.repo.rescheduleRateLimitedDelivery(job.id, note, waitSec);
+        hubEvents.publish('delivery.updated', {
+          deliveryId: job.id,
+          status: 'PENDING',
+          error: note,
+        });
+        return true;
+      }
+
+      if (!opts?.skipDelay) {
         const lastSent = this.lastSentByDest.get(dest.id) ?? 0;
-        const minGap = Math.max(0, settings.minSendDelayMs);
+        const minGap = resolveDestinationPacingMs(dest, settings);
         const maxJitter = Math.max(0, settings.maxSendJitterMs);
         const jitter = maxJitter > 0 ? Math.floor(Math.random() * maxJitter) : 0;
         const waitMs = lastSent + minGap + jitter - Date.now();
@@ -117,7 +152,16 @@ export class DeliveryWorker {
         const msg = error instanceof Error ? error.message : String(error);
         logger.error({ err: error, deliveryId: job.id, attempts: job.attempts }, 'Delivery failed');
 
-        if (job.attempts < job.maxAttempts) {
+        if (isDestinationRateLimitError(error)) {
+          const retryAfterSec = error.retryAfterSec;
+          this.rateLimitUntilByDest.set(dest.id, Date.now() + retryAfterSec * 1000);
+          this.repo.rescheduleRateLimitedDelivery(job.id, msg, retryAfterSec);
+          hubEvents.publish('delivery.updated', {
+            deliveryId: job.id,
+            status: 'PENDING',
+            error: `${msg} (retry dalam ${retryAfterSec}s)`,
+          });
+        } else if (job.attempts < job.maxAttempts) {
           const delaySec =
             RETRY_BACKOFF_SECONDS[Math.min(job.attempts - 1, RETRY_BACKOFF_SECONDS.length - 1)] ?? 600;
           this.repo.markDeliveryFailed(job.id, msg, delaySec);

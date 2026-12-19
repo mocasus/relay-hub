@@ -15,6 +15,7 @@ import { XTweetCleaner } from './engine/x-cleaner.js';
 import { attachSystemAlertListeners } from './engine/alerts.js';
 import { createApiRouter } from './api/routes.js';
 import { localBaileys } from './adapters/destinations/whatsapp-baileys.js';
+import { BackupScheduler } from './engine/backup.js';
 
 export function createApp(opts?: {
   dbPath?: string;
@@ -40,6 +41,15 @@ export function createApp(opts?: {
   const xDmPoller = new XDmLivePoller(repo, 30_000, async (event) => {
     await waBot.handleNewXDmNotification(event);
   });
+  const backupScheduler = new BackupScheduler(
+    db,
+    dataDir,
+    envConfig.backupIntervalHours,
+    envConfig.backupKeep,
+    (info) => {
+      logger.info({ backup: info.filename, sizeBytes: info.sizeBytes }, 'Database backup created');
+    }
+  );
 
   const app = express();
   app.use(express.json({ limit: '2mb' }));
@@ -58,6 +68,7 @@ export function createApp(opts?: {
     '/api',
     createApiRouter({
       repo,
+      db,
       poller,
       scheduler,
       waBot,
@@ -100,6 +111,7 @@ export function createApp(opts?: {
     scheduler.start();
     waBot.start();
     xDmPoller.start();
+    backupScheduler.start();
 
     // Auto-resume all local Baileys accounts that have saved credentials
     const settings = repo.getSettings();
