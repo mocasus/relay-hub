@@ -92,6 +92,7 @@ function countComplexRules(f: {
   regexExclude: string;
   quietHoursStart: string;
   quietHoursEnd: string;
+  digestWindowMin: number;
   stripUrls: boolean;
   hashtagMode: HashtagMode;
   hashtagAllowlistCount: number;
@@ -104,6 +105,7 @@ function countComplexRules(f: {
   if (f.regexInclude.trim()) count += 1;
   if (f.regexExclude.trim()) count += 1;
   if (f.quietHoursStart.trim() && f.quietHoursEnd.trim()) count += 1;
+  if (f.digestWindowMin > 0) count += 1;
   if (f.stripUrls) count += 1;
   if (f.hashtagMode !== 'keep') count += 1;
   else if (f.hashtagAllowlistCount > 0) count += 1;
@@ -131,6 +133,7 @@ function countActiveRouteRules(f: RouteFilters): number {
     regexExclude: f.regexExclude ?? '',
     quietHoursStart: f.quietHoursStart ?? '',
     quietHoursEnd: f.quietHoursEnd ?? '',
+    digestWindowMin: f.digestWindowMin ?? 0,
     stripUrls: Boolean(f.stripUrls),
     hashtagMode: resolvedHashtagMode,
     hashtagAllowlistCount: f.hashtagAllowlist?.length ?? 0,
@@ -188,6 +191,9 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
   const [replaceRaw, setReplaceRaw] = useState('');
   const [quietHoursStart, setQuietHoursStart] = useState('');
   const [quietHoursEnd, setQuietHoursEnd] = useState('');
+  const [digestWindowMin, setDigestWindowMin] = useState(0);
+  const [digestMaxItems, setDigestMaxItems] = useState(10);
+  const [digestHeader, setDigestHeader] = useState('');
 
   const [submitting, setSubmitting] = useState(false);
   const [togglingId, setTogglingId] = useState<string | null>(null);
@@ -265,6 +271,9 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
     setReplaceRaw(serializeReplaceRules(route.filters.replaceRules));
     setQuietHoursStart(route.filters.quietHoursStart ?? '');
     setQuietHoursEnd(route.filters.quietHoursEnd ?? '');
+    setDigestWindowMin(route.filters.digestWindowMin ?? 0);
+    setDigestMaxItems(route.filters.digestMaxItems ?? 10);
+    setDigestHeader(route.filters.digestHeader ?? '');
     setSandboxMode('latest');
     setSandboxCustomText('');
     setPreviewData(null);
@@ -299,6 +308,9 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
     setReplaceRaw('');
     setQuietHoursStart('');
     setQuietHoursEnd('');
+    setDigestWindowMin(0);
+    setDigestMaxItems(10);
+    setDigestHeader('');
     setSandboxMode('latest');
     setSandboxCustomText('');
     setPreviewData(null);
@@ -316,6 +328,7 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
     regexExclude,
     quietHoursStart,
     quietHoursEnd,
+    digestWindowMin,
     stripUrls,
     hashtagMode,
     hashtagAllowlistCount: parseHashtagAllowlist(hashtagAllowlistText).length,
@@ -351,6 +364,9 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
       replaceRules: parsedReplaces,
       quietHoursStart: quietHoursStart.trim(),
       quietHoursEnd: quietHoursEnd.trim(),
+      digestWindowMin: Math.max(0, Number(digestWindowMin) || 0),
+      digestMaxItems: Math.min(50, Math.max(1, Number(digestMaxItems) || 10)),
+      digestHeader: digestHeader.trim(),
     };
   }, [
     skipReplies,
@@ -373,6 +389,9 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
     parsedReplaces,
     quietHoursStart,
     quietHoursEnd,
+    digestWindowMin,
+    digestMaxItems,
+    digestHeader,
   ]);
 
   const selectedSourceId = sourceIds[0] || undefined;
@@ -1351,6 +1370,11 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
                           Quiet {f.quietHoursStart}–{f.quietHoursEnd}
                         </span>
                       )}
+                      {(f.digestWindowMin ?? 0) > 0 && (
+                        <span className="rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[var(--fg-secondary)]">
+                          Digest {f.digestWindowMin}m
+                        </span>
+                      )}
                       {f.regexInclude && (
                         <span className="rounded border border-[var(--signal-live-border)] bg-[var(--signal-live-bg)] px-1.5 py-0.5 text-[var(--signal-live)]">
                           /{f.regexInclude}/
@@ -1977,6 +2001,54 @@ export function RoutesTab({ routes, sources, destinations, onReload, onNotify }:
               </div>
               <p className="-mt-2 text-[11px] text-[var(--fg-secondary)]">
                 Post yang masuk pada jam tenang (misal 23:00–06:00) otomatis ditahan dan terkirim saat jam selesai.
+              </p>
+
+              <div className="grid gap-3 sm:grid-cols-3">
+                <div>
+                  <label htmlFor="route-digest-window" className="mb-1 block text-xs text-[var(--fg-secondary)]">
+                    Digest Window (menit)
+                  </label>
+                  <input
+                    id="route-digest-window"
+                    type="number"
+                    min={0}
+                    max={1440}
+                    step={5}
+                    value={digestWindowMin}
+                    onChange={(e) => setDigestWindowMin(Number(e.target.value) || 0)}
+                    className="field-input font-mono text-xs"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="route-digest-max" className="mb-1 block text-xs text-[var(--fg-secondary)]">
+                    Maks Item per Digest
+                  </label>
+                  <input
+                    id="route-digest-max"
+                    type="number"
+                    min={1}
+                    max={50}
+                    value={digestMaxItems}
+                    onChange={(e) => setDigestMaxItems(Number(e.target.value) || 10)}
+                    className="field-input font-mono text-xs"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="route-digest-header" className="mb-1 block text-xs text-[var(--fg-secondary)]">
+                    Header Digest ({'{{count}}'})
+                  </label>
+                  <input
+                    id="route-digest-header"
+                    type="text"
+                    value={digestHeader}
+                    onChange={(e) => setDigestHeader(e.target.value)}
+                    placeholder="📰 {{count}} update terbaru"
+                    className="field-input text-xs"
+                  />
+                </div>
+              </div>
+              <p className="-mt-2 text-[11px] text-[var(--fg-secondary)]">
+                Digest 0 = nonaktif. Bila {'>'} 0, beberapa item digabung jadi satu pesan setiap window (atau saat batas item tercapai).
               </p>
 
               <label className="flex cursor-pointer items-center gap-2.5 text-xs text-[var(--fg-primary)]">

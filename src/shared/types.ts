@@ -179,6 +179,12 @@ export interface RouteFilters {
   replaceRules?: TextReplaceRule[];
   quietHoursStart?: string;
   quietHoursEnd?: string;
+  /** Batch window (minutes) — 0/undefined disables digest mode. */
+  digestWindowMin?: number;
+  /** Flush early once this many pending items are collected (default 10). */
+  digestMaxItems?: number;
+  /** Optional header line for the digest message ({count} is replaced). */
+  digestHeader?: string;
 }
 
 export interface DiagnosticsResponse {

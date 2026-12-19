@@ -283,6 +283,7 @@ Per-route filter and transform options:
 - **Keywords & Regex**: `includeKeywords`, `excludeKeywords`, `regexInclude`, `regexExclude`
 - **Text Transforms**: `stripUrls`, `hashtagMode` (`keep` \| `remove` \| `unhash`, plus `hashtagAllowlist`; legacy `stripHashtags: true` resolves to `remove`), `stripRtPrefix`, `replaceRules` (`find => replace` pairs)
 - **Quiet Hours**: `quietHoursStart` – `quietHoursEnd` (`HH:MM`, supports overnight ranges such as `23:00` → `06:00`)
+- **Digest Mode (anti-flood)**: `digestWindowMin` (`0` = off), `digestMaxItems` (default `10`), `digestHeader` (default `📰 {{count}} update terbaru`). When `digestWindowMin > 0`, queued items are collected per route+destination and delivered as a single numbered digest once the window elapses or the item cap is reached.
 
 </details>
 
@@ -303,7 +304,9 @@ Runtime settings can also be edited live from **Settings** (persisted in SQLite,
 | `X_COOKIE_CT0` | _(empty)_ | Browser `ct0` CSRF cookie paired with `auth_token` |
 | `X_PROXY_URL` | _(empty)_ | Optional HTTP/HTTPS/SOCKS proxy URL for X polling |
 | `DASHBOARD_PASSWORD` | _(empty)_ | Optional password to lock the dashboard and API (`HttpOnly` cookie / Bearer token) |
-| `MIN_SEND_DELAY_MS` | `15000` | Minimum anti-spam gap (ms) + random jitter per channel |
+| `MIN_SEND_DELAY_MS` | `15000` | Minimum anti-spam gap (ms) + random jitter per destination (override per destination via `config.minSendDelayMs`) |
+| `BACKUP_INTERVAL_HOURS` | `24` | Interval for automatic SQLite backups (`0` disables the scheduler) |
+| `BACKUP_KEEP` | `7` | How many backup snapshots to retain under `data/backups/` |
 
 </details>
 

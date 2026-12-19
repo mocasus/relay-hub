@@ -266,6 +266,9 @@ const filtersSchema = z
       .optional(),
     quietHoursStart: z.string().max(5).optional(),
     quietHoursEnd: z.string().max(5).optional(),
+    digestWindowMin: z.number().int().min(0).max(1440).optional(),
+    digestMaxItems: z.number().int().min(1).max(50).optional(),
+    digestHeader: z.string().max(200).optional(),
   })
   .optional();
 

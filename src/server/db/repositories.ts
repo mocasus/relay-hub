@@ -69,6 +69,9 @@ export const DEFAULT_FILTERS: RouteFilters = {
   replaceRules: [],
   quietHoursStart: '',
   quietHoursEnd: '',
+  digestWindowMin: 0,
+  digestMaxItems: 10,
+  digestHeader: '',
 };
 
 function parseJson<T>(raw: unknown, fallback: T): T {
@@ -1412,10 +1415,12 @@ export class RelayRepository {
         `SELECT d.id FROM deliveries d
          LEFT JOIN destinations dest ON dest.id = d.destination_id
          LEFT JOIN workspaces w ON w.id = dest.workspace_id
+         LEFT JOIN routes r ON r.id = d.route_id
          WHERE d.status = 'PENDING'
            AND datetime(d.next_attempt_at) <= datetime('now')
            AND COALESCE(w.relay_mode, 'autopilot') != 'paused'
-         ORDER BY d.created_at ASC
+           AND COALESCE(json_extract(r.filters_json, '$.digestWindowMin'), 0) <= 0
+         ORDER BY d.created_at ASC, d.rowid ASC
          LIMIT 1`
       )
       .get() as { id: string } | undefined;
@@ -1443,6 +1448,86 @@ export class RelayRepository {
       )
       .run(externalMessageId, id);
     return this.getDelivery(id);
+  }
+
+  /** Mark several deliveries as delivered by the same digest message. */
+  markDeliveriesSucceeded(ids: string[], externalMessageId: string): void {
+    if (ids.length === 0) return;
+    const stmt = this.db.prepare(
+      `UPDATE deliveries
+       SET status = 'DELIVERED', external_message_id = ?, last_error = NULL, updated_at = datetime('now')
+       WHERE id = ?`
+    );
+    for (const id of ids) stmt.run(externalMessageId, id);
+  }
+
+  /**
+   * Record a failed digest attempt: bump the attempt counter for each delivery
+   * and reschedule with backoff, or mark FAILED once attempts are exhausted.
+   */
+  recordDigestFailure(id: string, errorMessage: string, retryDelaySec?: number): DeliveryRecord | null {
+    const current = this.getDelivery(id);
+    if (!current) return null;
+    const attempts = current.attempts + 1;
+    if (retryDelaySec !== undefined && attempts < current.maxAttempts) {
+      this.db
+        .prepare(
+          `UPDATE deliveries
+           SET status = 'PENDING',
+               attempts = ?,
+               last_error = ?,
+               next_attempt_at = datetime('now', '+' || ? || ' seconds'),
+               updated_at = datetime('now')
+           WHERE id = ?`
+        )
+        .run(attempts, errorMessage, Math.max(1, Math.floor(retryDelaySec)), id);
+    } else {
+      this.db
+        .prepare(
+          `UPDATE deliveries
+           SET status = 'FAILED', attempts = ?, last_error = ?, updated_at = datetime('now')
+           WHERE id = ?`
+        )
+        .run(attempts, errorMessage, id);
+    }
+    return this.getDelivery(id);
+  }
+
+  /**
+   * Pending deliveries belonging to digest-enabled routes, ordered oldest first
+   * so the scheduler can batch them per route+destination.
+   */
+  listPendingDeliveriesForDigest(): DeliveryRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT d.*,
+                i.source_id AS item_source_id,
+                i.external_id AS item_external_id,
+                i.author_handle AS item_author_handle,
+                i.author_name AS item_author_name,
+                i.text AS item_text,
+                i.url AS item_url,
+                i.media_json AS item_media_json,
+                i.metadata_json AS item_metadata_json,
+                i.published_at AS item_published_at,
+                i.fetched_at AS item_fetched_at,
+                dest.name AS destination_name,
+                dest.type AS destination_type,
+                s.name AS source_name
+         FROM deliveries d
+         JOIN routes r ON r.id = d.route_id
+         LEFT JOIN items i ON i.id = d.item_id
+         LEFT JOIN destinations dest ON dest.id = d.destination_id
+         LEFT JOIN sources s ON s.id = i.source_id
+         WHERE d.status = 'PENDING'
+           AND r.enabled = 1
+           AND COALESCE(json_extract(r.filters_json, '$.digestWindowMin'), 0) > 0
+           AND datetime(d.next_attempt_at) <= datetime('now')
+         ORDER BY d.created_at ASC, d.rowid ASC
+         LIMIT 500`
+      )
+      .all() as Record<string, unknown>[];
+    return rows.map(mapDelivery);
   }
 
   markDeliveryFailed(id: string, errorMessage: string, retryDelaySec?: number): DeliveryRecord | null {

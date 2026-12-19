@@ -16,6 +16,7 @@ import { attachSystemAlertListeners } from './engine/alerts.js';
 import { createApiRouter } from './api/routes.js';
 import { localBaileys } from './adapters/destinations/whatsapp-baileys.js';
 import { BackupScheduler } from './engine/backup.js';
+import { DigestScheduler } from './engine/digest.js';
 
 export function createApp(opts?: {
   dbPath?: string;
@@ -50,6 +51,7 @@ export function createApp(opts?: {
       logger.info({ backup: info.filename, sizeBytes: info.sizeBytes }, 'Database backup created');
     }
   );
+  const digestScheduler = new DigestScheduler(repo, dataDir);
 
   const app = express();
   app.use(express.json({ limit: '2mb' }));
@@ -112,6 +114,7 @@ export function createApp(opts?: {
     waBot.start();
     xDmPoller.start();
     backupScheduler.start();
+    digestScheduler.start();
 
     // Auto-resume all local Baileys accounts that have saved credentials
     const settings = repo.getSettings();
