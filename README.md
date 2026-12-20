@@ -122,7 +122,21 @@ RelayHub ships with a double-buffered **Split Ops Console TUI** and scriptable s
 
 ### Optional Global Command (`relayhub`)
 
-Run `npm link` once to use `relayhub` from any directory. Every subcommand supports `--json` and respects `NO_COLOR`.
+Run `scripts/install-global.sh` once to use `relayhub` from any directory. It builds when `dist/cli/index.js` is missing, installs into npm's global prefix (or relocates the prefix to `~/.npm-global` if that one is root-owned), and falls back to `~/.local/bin/relayhub` if npm global linking isn't possible. Every subcommand supports `--json` and respects `NO_COLOR`.
+
+```bash
+bash scripts/install-global.sh          # build + install (idempotent)
+bash scripts/install-global.sh --uninstall
+```
+
+Equivalent manual steps:
+
+```bash
+npm run build
+npm link
+```
+
+If `npm link` fails with `EACCES` (typical when npm's global prefix is owned by root), use the script or run `npm config set prefix ~/.npm-global` and add `~/.npm-global/bin` to your `PATH`.
 
 | Command | Action |
 | :--- | :--- |

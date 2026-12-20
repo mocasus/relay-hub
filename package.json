@@ -43,7 +43,8 @@
     "server": "node --no-warnings=ExperimentalWarning dist/server/index.js",
     "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.web.json --noEmit",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "postbuild": "node scripts/chmod-cli.mjs"
   },
   "dependencies": {
     "@animate-ui/react": "^2.5.1",
